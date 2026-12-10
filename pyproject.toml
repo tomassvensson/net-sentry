@@ -38,8 +38,8 @@ dev = [
     "pytest-cov>=4.1,<8.0",
     "pytest-timeout>=2.3",
     "pytest-asyncio>=0.23",
-    "ruff==0.15.13",
-    "mypy==2.1.0",
+    "ruff==0.17.6",
+    "mypy==2.4.1",
     "types-pyyaml>=6.0",
     "types-tabulate>=0.9",
     "httpx2>=2.18.1",
@@ -48,7 +48,7 @@ dev = [
     "scapy>=2.5",
     "pre-commit>=3.7",
     # Integration tests (TestContainers)
-    "testcontainers[postgres]>=4.8.0",
+    "testcontainers[postgres]>=4.15.0",
     "pg8000>=1.31.0",
     "docker>=7.0.0",
     # E2E tests (Playwright — Apache 2.0)
