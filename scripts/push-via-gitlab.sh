@@ -5,7 +5,7 @@
 #
 # Usage: scripts/push-via-gitlab.sh [options]
 #   --gitlab-only     Push to GitLab and wait for the pipeline; never push to GitHub
-#   --no-windows      Skip the Windows test jobs on GitLab (they take ~8 min each)
+#   --windows         Also run the Windows tests on GitLab (adds ~8 min; GitHub always runs them)
 #   --no-watch        Don't wait for the GitHub Actions run after pushing to GitHub
 #   --force           Force-push (--force-with-lease) to both remotes
 #   -h, --help        Show this help
@@ -28,7 +28,7 @@ PIPELINE_TIMEOUT="${PIPELINE_TIMEOUT:-3600}"
 LOG_LINES="${LOG_LINES:-150}"
 
 gitlab_only=false
-no_windows=false
+windows=false
 watch_github=true
 force=false
 
@@ -40,7 +40,7 @@ die() { printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2; exit 1; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --gitlab-only) gitlab_only=true ;;
-    --no-windows) no_windows=true ;;
+    --windows) windows=true ;;
     --no-watch) watch_github=false ;;
     --force) force=true ;;
     -h | --help) usage; exit 0 ;;
@@ -91,10 +91,10 @@ if [[ "$existing_path" != "$GITLAB_PROJECT" ]]; then
     -f "description=CI proving ground for $github_url. Pushed via scripts/push-via-gitlab.sh." >/dev/null ||
     die "Could not create $GITLAB_PROJECT (a project scheduled for deletion may still hold the path)"
 fi
-# --no-windows passes a pipeline variable via git push option. New projects let no one
+# --windows passes a pipeline variable via git push option. New projects let no one
 # do that and GitLab silently drops the pipeline, so allow it for maintainers.
 glab api -X PUT "projects/$project_id" -f ci_pipeline_variables_minimum_override_role=maintainer >/dev/null ||
-  warn "Could not allow pipeline variables on $GITLAB_PROJECT; --no-windows may not work"
+  warn "Could not allow pipeline variables on $GITLAB_PROJECT; --windows may not work"
 
 gitlab_url="$gitlab_web.git"
 if current_url="$(git remote get-url "$GITLAB_REMOTE" 2>/dev/null)"; then
@@ -110,7 +110,7 @@ $force && push_flags+=(--force-with-lease)
 # --- Push to GitLab and wait for the pipeline ---------------------------------
 
 gitlab_push_opts=()
-$no_windows && gitlab_push_opts+=(-o 'ci.variable=SKIP_WINDOWS=1')
+$windows && gitlab_push_opts+=(-o 'ci.variable=RUN_WINDOWS=1')
 
 log "Pushing $branch ($short_sha) to GitLab: $gitlab_web"
 git push "${push_flags[@]}" "${gitlab_push_opts[@]}" "$GITLAB_REMOTE" "HEAD:refs/heads/$branch"
