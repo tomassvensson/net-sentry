@@ -335,6 +335,7 @@ class TestRunScan:
         ]
 
         config = AppConfig()
+        config.scan.ble_enabled = False
         config.scan.mdns_enabled = False
         config.scan.ssdp_enabled = False
         config.scan.netbios_enabled = False
@@ -369,6 +370,7 @@ class TestRunScan:
         mock_arp_scan.return_value = []
 
         config = AppConfig()
+        config.scan.ble_enabled = False
         config.scan.mdns_enabled = False
         config.scan.ssdp_enabled = False
         config.scan.netbios_enabled = False

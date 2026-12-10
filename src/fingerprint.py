@@ -204,12 +204,11 @@ def fingerprint_from_ssdp_server(mac_address: str, server_string: str) -> Device
                 fp.os_family = name
                 fp.os_version = version
                 fp.add_evidence("ssdp", "os_family", part, 0.5)
-            elif "upnp" not in name_lower:
+            elif "upnp" not in name_lower and not fp.manufacturer:
                 # Likely a product identifier
-                if not fp.manufacturer:
-                    fp.manufacturer = name
-                    fp.device_model = f"{name}/{version}"
-                    fp.add_evidence("ssdp", "manufacturer", part, 0.4)
+                fp.manufacturer = name
+                fp.device_model = f"{name}/{version}"
+                fp.add_evidence("ssdp", "manufacturer", part, 0.4)
 
     return fp
 
