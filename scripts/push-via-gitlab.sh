@@ -79,7 +79,7 @@ gitlab_web="https://gitlab.com/$GITLAB_PROJECT"
 
 # A project scheduled for deletion is renamed to <path>-deletion_scheduled-<id> but
 # still answers on the old path, so match on the real path, not on a 200 response.
-existing_path="$(glab api "projects/$project_id" 2>/dev/null | jq -r '.path_with_namespace // empty')"
+existing_path="$(glab api "projects/$project_id" 2>/dev/null | jq -r '.path_with_namespace // empty')" || existing_path=""
 if [[ "$existing_path" != "$GITLAB_PROJECT" ]]; then
   visibility="$(gh repo view "$github_repo" --json visibility -q '.visibility | ascii_downcase' 2>/dev/null || echo private)"
   log "Creating GitLab project $GITLAB_PROJECT ($visibility)"

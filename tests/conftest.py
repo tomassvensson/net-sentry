@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.pool import StaticPool
 
 if TYPE_CHECKING:
@@ -53,6 +53,22 @@ def assert_asyncio_mode_strict(pytestconfig: pytest.Config) -> None:
 # ---------------------------------------------------------------------------
 # In-memory database fixture
 # ---------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _dispose_sqlite_engines() -> Generator[None]:
+    """Close every SQLite engine a test connected to, so no connection outlives its test."""
+    engines: set[Engine] = set()
+
+    def track(connection) -> None:
+        if connection.engine.url.get_backend_name() == "sqlite":
+            engines.add(connection.engine)
+
+    event.listen(Engine, "engine_connect", track)
+    yield
+    event.remove(Engine, "engine_connect", track)
+    for engine in engines:
+        engine.dispose()
 
 
 @pytest.fixture()

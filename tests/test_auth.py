@@ -28,7 +28,7 @@ def test_create_and_decode_access_token():
     """Round-trip: encode then decode a token and recover the subject."""
     from src.auth import create_access_token, decode_access_token
 
-    secret = "test-secret"
+    secret = "test-secret-with-at-least-32-bytes"
     token = create_access_token({"sub": "alice"}, secret=secret, algorithm="HS256", expires_minutes=10)
     claims = decode_access_token(token, secret=secret, algorithm="HS256")
     assert claims["sub"] == "alice"
@@ -51,9 +51,9 @@ def test_decode_wrong_secret_raises():
 
     from src.auth import create_access_token, decode_access_token
 
-    token = create_access_token({"sub": "bob"}, secret="secret-a", algorithm="HS256", expires_minutes=5)
+    token = create_access_token({"sub": "bob"}, secret="secret-a" * 4, algorithm="HS256", expires_minutes=5)
     with pytest.raises(HTTPException) as exc_info:
-        decode_access_token(token, secret="secret-b", algorithm="HS256")
+        decode_access_token(token, secret="secret-b" * 4, algorithm="HS256")
     assert exc_info.value.status_code == 401
 
 
@@ -170,7 +170,7 @@ def test_require_auth_enabled_valid_token(monkeypatch):
     """require_auth returns username when a valid token is provided."""
     import src.auth as auth_mod
 
-    secret = "unit-test-secret"
+    secret = "unit-test-secret-with-at-least-32-bytes"
     token = auth_mod.create_access_token({"sub": "admin"}, secret=secret, expires_minutes=5)
     monkeypatch.setattr(auth_mod, "_auth_enabled", True)
     monkeypatch.setattr(auth_mod, "_jwt_secret", secret)
