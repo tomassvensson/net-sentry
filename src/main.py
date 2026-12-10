@@ -1637,7 +1637,7 @@ def _run_cli_export() -> None:  # noqa: PLR0912
                 buf: io.StringIO | io.TextIOWrapper = io.StringIO()
             else:
                 buf = stack.enter_context(
-                    open(args.output, "w", newline="", encoding="utf-8")  # noqa: SIM115
+                    open(args.output, "w", newline="", encoding="utf-8")  # noqa: SIM115  # NOSONAR — operator's own CLI path
                 )
 
             if args.export == "csv":
