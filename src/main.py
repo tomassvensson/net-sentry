@@ -8,6 +8,7 @@ import csv
 import ipaddress
 import json
 import logging
+import os
 import platform
 import re
 import signal
@@ -66,8 +67,16 @@ _shutdown_requested = False
 def _handle_shutdown(signum: int, frame: object) -> None:
     """Handle shutdown signals for graceful exit."""
     global _shutdown_requested  # noqa: PLW0603
+    if _shutdown_requested:
+        logger.warning("Second shutdown signal (%d). Exiting now.", signum)
+        os._exit(128 + signum)
     _shutdown_requested = True
-    logger.info("Shutdown requested (signal %d). Finishing current scan...", signum)
+    logger.info("Shutdown requested (signal %d). Finishing current scan; signal again to exit now.", signum)
+
+
+def _is_shutdown_requested() -> bool:
+    """Return True once a shutdown signal has been received."""
+    return _shutdown_requested
 
 
 def _friendly_vendor(vendor: str | None, mac: str) -> str:
@@ -463,7 +472,7 @@ def _build_scanner_tasks(
         )
     if config.scan.mdns_enabled:
         allowed = config.mdns.service_types or None
-        tasks["mDNS"] = lambda: _import_and_scan_mdns(allowed_types=allowed)
+        tasks["mDNS"] = lambda: _import_and_scan_mdns(allowed_types=allowed, should_stop=_is_shutdown_requested)
     if config.scan.ssdp_enabled:
         tasks["SSDP"] = _import_and_scan_ssdp
     if config.scan.ipv6_enabled:
@@ -707,11 +716,14 @@ def _merge_bluetooth_devices(
     return ordered_devices
 
 
-def _import_and_scan_mdns(allowed_types: list[str] | None = None) -> list[MdnsDevice]:
+def _import_and_scan_mdns(
+    allowed_types: list[str] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> list[MdnsDevice]:
     """Import and run the mDNS scanner."""
     from src.mdns_scanner import scan_mdns_services
 
-    return scan_mdns_services(allowed_types=allowed_types)
+    return scan_mdns_services(allowed_types=allowed_types, should_stop=should_stop)
 
 
 def _import_and_scan_ssdp() -> list[SsdpDevice]:
@@ -731,6 +743,7 @@ def _import_and_scan_monitor(config: AppConfig) -> list[MonitorModeDevice]:
         duration_seconds=settings.capture_duration_seconds,
         channel_hop=settings.channel_hop,
         hop_interval_seconds=settings.hop_interval_seconds,
+        should_stop=_is_shutdown_requested,
     )
 
 

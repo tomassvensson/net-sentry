@@ -327,7 +327,7 @@ class TestChannelHopper:
 class TestMainIntegration:
     def test_tasks_use_configured_settings(self) -> None:
         from src.config import AppConfig
-        from src.main import _build_scanner_tasks
+        from src.main import _build_scanner_tasks, _is_shutdown_requested
 
         config = AppConfig()
         config.scan.monitor_mode_enabled = True
@@ -338,7 +338,11 @@ class TestMainIntegration:
         with patch("src.monitor_scanner.scan_monitor_mode", return_value=[]) as scan:
             _build_scanner_tasks(config, [])["Monitor"]()
         scan.assert_called_once_with(
-            interface="wlan7mon", duration_seconds=5, channel_hop=False, hop_interval_seconds=1.5
+            interface="wlan7mon",
+            duration_seconds=5,
+            channel_hop=False,
+            hop_interval_seconds=1.5,
+            should_stop=_is_shutdown_requested,
         )
 
     def test_results_are_stored(self, db_session) -> None:

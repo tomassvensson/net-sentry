@@ -11,6 +11,7 @@ import select
 import socket
 import struct
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -94,12 +95,16 @@ def _query_all_service_types(
     sock: socket.socket,
     all_service_types: list[str],
     timeout: float,
+    should_stop: Callable[[], bool] | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Query every service type and collect all DNS records and PTR targets."""
     all_records: list[dict] = []
     ptr_targets: list[str] = []
     last_progress_log = time.monotonic()
     for index, stype in enumerate(all_service_types, start=1):
+        if should_stop is not None and should_stop():
+            logger.info("mDNS scan stopped early at service type %d/%d.", index, len(all_service_types))
+            break
         now = time.monotonic()
         if index == 1 or index == len(all_service_types) or now - last_progress_log >= 30:
             logger.info("mDNS progress: querying service type %d/%d (%s).", index, len(all_service_types), stype)
@@ -113,7 +118,11 @@ def _query_all_service_types(
     return all_records, ptr_targets
 
 
-def scan_mdns_services(timeout: float = _BROWSE_TIMEOUT, allowed_types: list[str] | None = None) -> list[MdnsDevice]:
+def scan_mdns_services(
+    timeout: float = _BROWSE_TIMEOUT,
+    allowed_types: list[str] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> list[MdnsDevice]:
     """Discover devices advertising mDNS services on the local network.
 
     Sends DNS PTR queries for common service types via multicast UDP
@@ -124,6 +133,8 @@ def scan_mdns_services(timeout: float = _BROWSE_TIMEOUT, allowed_types: list[str
         allowed_types: If non-empty, only these service types are scanned.
             When empty or None, all built-in types plus DNS-SD-discovered
             types are scanned.
+        should_stop: Optional callable checked before each service type; the scan ends
+            early and returns what it has once this returns True.
 
     Returns:
         List of discovered MdnsDevice objects.
@@ -141,7 +152,7 @@ def scan_mdns_services(timeout: float = _BROWSE_TIMEOUT, allowed_types: list[str
             logger.info("DNS-SD enumeration found %d additional service types", len(dynamic_service_types))
         all_service_types = allowed_types or list(_SERVICE_TYPES) + dynamic_service_types
         logger.info("mDNS querying %d service type(s).", len(all_service_types))
-        all_records, ptr_targets = _query_all_service_types(sock, all_service_types, timeout)
+        all_records, ptr_targets = _query_all_service_types(sock, all_service_types, timeout, should_stop)
     finally:
         sock.close()
 

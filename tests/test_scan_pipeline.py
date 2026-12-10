@@ -3,8 +3,6 @@
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from src.config import AppConfig
 from src.main import _execute_all_scanners, _run_single_scan, _ScanData
 from src.network_discovery import NetworkDevice
@@ -63,3 +61,24 @@ class TestPresenceTimezone:
 
         assert passed[0].utcoffset() is not None
         assert abs((passed[0] - datetime.now(UTC)).total_seconds()) < 60
+
+
+class TestShutdown:
+    def test_mdns_stops_before_the_next_service_type(self) -> None:
+        from src.mdns_scanner import _query_all_service_types
+
+        with patch("src.mdns_scanner._query_service_type", return_value=[]) as query:
+            answers = iter([False, True])
+            _query_all_service_types(MagicMock(), ["_a._tcp.local.", "_b._tcp.local."], 1.0, lambda: next(answers))
+        assert query.call_count == 1
+
+    def test_first_signal_asks_to_finish_and_second_exits(self, monkeypatch) -> None:
+        import src.main as main_module
+
+        monkeypatch.setattr(main_module, "_shutdown_requested", False)
+        with patch("src.main.os._exit") as force_exit:
+            main_module._handle_shutdown(15, None)
+            assert main_module._is_shutdown_requested() is True
+            force_exit.assert_not_called()
+            main_module._handle_shutdown(15, None)
+        force_exit.assert_called_once_with(143)

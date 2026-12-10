@@ -213,7 +213,9 @@ def _has_bad_checksum(pkt: object) -> bool:
     if not pkt.haslayer(RadioTap):  # type: ignore[attr-defined]
         return False
     flags = getattr(pkt.getlayer(RadioTap), "Flags", None)  # type: ignore[attr-defined]
-    return bool(flags) and bool(flags.badFCS)
+    if not flags:
+        return False
+    return bool(flags.badFCS)
 
 
 def _extract_ssid(pkt: object) -> str | None:
