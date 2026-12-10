@@ -97,7 +97,8 @@ jobs:
         continue-on-error: true
 
   e2e:
-    runs-on: ubuntu-latest
+    # Keep Playwright's browser dependencies stable across runner image upgrades.
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     continue-on-error: true
@@ -146,33 +147,38 @@ jobs:
   sonarcloud:
     needs: test
     runs-on: ubuntu-latest
-    if: github.actor != 'dependabot[bot]'
+    # OIDC identifies the bound repository; fork pull requests cannot request a token.
+    if: >-
+      (github.repository == 'tomassvensson/net-sentry' || vars.SONAR_PROJECT_KEY != '') &&
+      github.actor != 'dependabot[bot]' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
     permissions:
       contents: read
-    # Forks and clones have no SONAR_TOKEN; skip the scan there instead of failing.
-    env:
-      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      id-token: write
     steps:
       - uses: actions/checkout@v6
-        if: env.SONAR_TOKEN != ''
         with:
           fetch-depth: 0
       - name: Download coverage report
-        if: env.SONAR_TOKEN != ''
         uses: actions/download-artifact@v8
         with:
           name: coverage-report
+      - name: Authenticate to SonarCloud with GitHub OIDC
+        id: sonar-auth
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        with:
+          project-key: ${{ vars.SONAR_PROJECT_KEY || 'tomassvensson_btwf' }}
+          export-env: false
       - name: SonarCloud Scan
-        if: env.SONAR_TOKEN != ''
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
         with:
           args: >
             -Dsonar.host.url=https://sonarcloud.io
-            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || 'tomassvensson_btwf' }}
-            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION || 'tomassvensson' }}
-      - name: Skipped (no SONAR_TOKEN)
-        if: env.SONAR_TOKEN == ''
-        run: echo "SONAR_TOKEN is not set for this repository; SonarCloud scan skipped."
+            -Dsonar.projectKey=${{ steps.sonar-auth.outputs.project-key }}
+            -Dsonar.organization=${{ steps.sonar-auth.outputs.organization }}
 
   security:
     runs-on: ubuntu-latest
