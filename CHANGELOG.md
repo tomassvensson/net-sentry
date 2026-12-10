@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `[observability]` optional extra documented in `README.md`.
 
 ### Security
+- Docker Compose no longer ships default PostgreSQL, pgAdmin and Grafana passwords: set them in `.env` (see `.env.example`). The `postgres` profile will not start without them.
+- CI and the Docker image install exact dependency versions from a committed `uv.lock`, using wheels only in the image. Third-party GitHub Actions are pinned to commit SHAs.
+- The generated systemd unit, which contains `DATABASE_URL`, is no longer world-readable.
 - Replaced `python-jose` with `PyJWT` for JWT handling: `python-jose` (PYSEC-2026-4298) and its `ecdsa` dependency (PYSEC-2026-1325) have no fixed release. Existing tokens remain valid.
 
 ### Changed
@@ -41,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /api/v1/auth/token` rate limit tightened from 10/minute to 5/minute.
 
 ### Fixed
+- The Docker image now includes FastAPI, Uvicorn and the other project dependencies that were missing from `requirements.txt`, so the API can start in the container.
 - Vendor lookups no longer fail silently when scanner threads call `mac-vendor-lookup` at the same time, from a thread running an event loop, or after the event loop it adopted is closed.
 - `scripts/push-via-gitlab.sh` no longer exits silently when the GitLab project does not exist yet.
 - Resolved build, test and CI deprecation warnings: SPDX `license` field (setuptools >= 77), `httpx2` for the Starlette test client, Alembic `path_separator`, pytest-asyncio fixture loop scope, Lighthouse CI 0.17 on Node 24, and SQLite connections left open by tests.

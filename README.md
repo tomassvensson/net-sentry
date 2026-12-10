@@ -285,7 +285,8 @@ docker compose --profile dashboards up
 
 ```bash
 docker compose --profile postgres up
-# Set DATABASE_URL=postgresql+pg8000://net-sentry:net-sentry@localhost:5432/net-sentry
+# First set POSTGRES_PASSWORD and PGADMIN_DEFAULT_PASSWORD in .env (see .env.example)
+# Set DATABASE_URL=postgresql+pg8000://net-sentry:<POSTGRES_PASSWORD>@localhost:5432/net-sentry
 ```
 
 ---
@@ -322,6 +323,11 @@ pre-commit run --all-files
 # Update hook versions
 pre-commit autoupdate
 ```
+
+### Dependencies
+
+`uv.lock` pins every dependency for CI and the Docker image. After changing dependencies in
+`pyproject.toml`, run `uv lock` and commit the result; CI fails if the two disagree.
 
 ### Pushing changes
 

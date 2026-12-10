@@ -23,38 +23,37 @@ stages:
 
 variables:
   PYTHON_VERSION: "3.13"
-  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
-  PIP_DISABLE_PIP_VERSION_CHECK: "1"
-  PIP_ROOT_USER_ACTION: "ignore"
+  UV_VERSION: "0.13.13"
+  UV_CACHE_DIR: "$CI_PROJECT_DIR/.cache/uv"
 
 .python:
   stage: check
   image: python:${PYTHON_VERSION}
   interruptible: true
   cache:
-    key: pip-$CI_JOB_NAME_SLUG
+    key: uv-$CI_JOB_NAME_SLUG
     paths:
-      - .cache/pip
+      - .cache/uv
   before_script:
-    - python -m pip install --upgrade pip
-    - pip install -e ".[dev]"
+    - pip install --root-user-action=ignore --disable-pip-version-check "uv==$UV_VERSION"
+    - uv sync --frozen --extra dev
+    - export PATH="$PWD/.venv/bin:$PATH"
 
 lint:
   extends: .python
   script:
+    - uv lock --check
     - ruff check src/ tests/
     - ruff format --check src/ tests/
 
 type-check:
   extends: .python
   script:
-    - pip install types-tabulate
     - mypy src/ --ignore-missing-imports
 
 test:linux:
   extends: .python
   script:
-    - pip install types-tabulate
     - pytest tests/ -m "not integration" --timeout=120 --cov=src --cov-report=xml --cov-report=term-missing
   coverage: '/^TOTAL.*\s+(\d+(?:\.\d+)?)%/'
   artifacts:
@@ -65,7 +64,7 @@ test:linux:
         path: coverage.xml
 
 # GitLab.com hosted Windows runner (PowerShell). Takes ~8 min.
-# Python is installed with uv because the runner image ships none.
+# Python comes from uv because the runner image ships none.
 # Skip with: scripts/push-via-gitlab.sh --no-windows
 test:windows:
   stage: check
@@ -77,20 +76,15 @@ test:windows:
       when: never
     - when: on_success
   script:
-    - irm https://astral.sh/uv/install.ps1 | iex
+    - irm "https://astral.sh/uv/$env:UV_VERSION/install.ps1" | iex
     - $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
-    - uv python install $env:PYTHON_VERSION
-    - uv venv --seed --python $env:PYTHON_VERSION .venv
+    - uv sync --frozen --extra dev --python $env:PYTHON_VERSION
     - $env:Path = "$env:CI_PROJECT_DIR\.venv\Scripts;$env:Path"
-    - python -m pip install --upgrade pip
-    - pip install -e ".[dev]"
-    - pip install types-tabulate
     - pytest tests/ -m "not integration" --timeout=120 --cov=src --cov-report=xml --cov-report=term-missing
 
 security:
   extends: .python
   script:
-    - pip install pip-audit
     - pip-audit --strict --desc on 2>&1 || true
     - bandit -r src/ -ll -q -f json -o bandit-report.json 2>&1 || true
     - bandit -r src/ -ll -q 2>&1 || true
