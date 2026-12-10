@@ -23,7 +23,7 @@ scan:
   # Enable/disable individual scan types
   wifi_enabled: true        # Windows: netsh, Linux: nmcli/iw
   bluetooth_enabled: true   # Classic Bluetooth (Windows PowerShell backend)
-  ble_enabled: true         # BLE scanning on Linux via bleak/BlueZ
+  ble_enabled: true         # BLE scanning on Linux (BlueZ) and Windows via bleak
   arp_enabled: true
   mdns_enabled: true
   ssdp_enabled: true

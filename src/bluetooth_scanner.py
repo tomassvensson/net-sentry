@@ -45,6 +45,9 @@ class BluetoothDevice:
             self.is_randomized = is_randomized_mac(self.mac_address)
 
 
+# Platforms where bleak can scan for BLE devices and the scanner is supported.
+BLE_PLATFORMS = frozenset({"linux", "windows"})
+
 # PowerShell script to discover Bluetooth devices via PnP / WMI
 _BT_DISCOVERY_SCRIPT = r"""
 $ErrorActionPreference = 'SilentlyContinue'
@@ -161,18 +164,23 @@ def scan_ble_devices(
     timeout_seconds: float = 10.0,
     scanning_mode: Literal["active", "passive"] = "passive",
 ) -> list[BluetoothDevice]:
-    """Scan for BLE devices on Linux using bleak.
+    """Scan for BLE devices on Linux or Windows using bleak.
 
     Args:
         timeout_seconds: How long to scan.
         scanning_mode: ``"passive"`` (default, no connection established) or
             ``"active"`` (sends scan-request packets to elicit scan-responses).
+            BlueZ cannot do an unfiltered passive scan, so Linux always scans actively.
 
     Returns:
         List of discovered BluetoothDevice objects.
     """
-    if platform.system().lower() != "linux":
+    system_name = platform.system().lower()
+    if system_name not in BLE_PLATFORMS:
         return []
+    if system_name == "linux" and scanning_mode == "passive":
+        logger.debug("BlueZ needs advertisement filters for passive scanning; using active mode.")
+        scanning_mode = "active"
     if _is_wsl():
         logger.info("Skipping BLE scan: direct Bluetooth access is not typically available under WSL")
         return []
@@ -184,7 +192,7 @@ def scan_ble_devices(
         logger.info("Skipping BLE scan: bleak is not installed")
         return []
     except Exception as exc:
-        logger.info("Skipping BLE scan: %s", exc)
+        logger.warning("Skipping BLE scan: %s", exc)
         return []
 
     devices = _parse_ble_discovery_results(discovered_devices)

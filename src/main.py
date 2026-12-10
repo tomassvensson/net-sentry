@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session as DbSession
 from tabulate import tabulate
 
 from src.alert import AlertManager
-from src.bluetooth_scanner import BluetoothDevice, scan_ble_devices, scan_bluetooth_devices
+from src.bluetooth_scanner import BLE_PLATFORMS, BluetoothDevice, scan_ble_devices, scan_bluetooth_devices
 from src.categorizer import categorize_device, get_category_label
 from src.config import AppConfig, load_config
 from src.database import get_session, init_database
@@ -459,7 +459,7 @@ def _build_scanner_tasks(
         tasks["WiFi"] = scan_wifi_networks
     if config.scan.bluetooth_enabled:
         tasks["Bluetooth"] = scan_bluetooth_devices
-    if config.scan.ble_enabled and platform.system().lower() == "linux":
+    if config.scan.ble_enabled and platform.system().lower() in BLE_PLATFORMS:
         tasks["BLE"] = lambda: scan_ble_devices(scanning_mode=config.scan.ble_scanning_mode)
     if config.scan.arp_enabled:
         tasks["ARP"] = scan_arp_table

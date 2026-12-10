@@ -111,3 +111,42 @@ class TestScanBleDevices:
     @pytest.mark.timeout(30)
     def test_wsl_returns_empty(self, _mock_platform, _mock_wsl) -> None:
         assert scan_ble_devices() == []
+
+
+class TestBleScanningMode:
+    """The mode passed to bleak must be one the platform's backend accepts."""
+
+    @staticmethod
+    def _scan_on(system: str, mode: str) -> dict[str, object]:
+        seen: dict[str, object] = {}
+
+        class FakeBleakScanner:
+            def __init__(self, **kwargs: object) -> None:
+                seen.update(kwargs)
+
+            async def discover(self, timeout: float) -> list[object]:
+                return []
+
+        with (
+            patch("src.bluetooth_scanner._is_wsl", return_value=False),
+            patch("src.bluetooth_scanner.platform.system", return_value=system),
+            patch.dict("sys.modules", {"bleak": types.SimpleNamespace(BleakScanner=FakeBleakScanner)}),
+        ):
+            scan_ble_devices(timeout_seconds=0.1, scanning_mode=mode)  # type: ignore[arg-type]
+        return seen
+
+    def test_linux_uses_active_because_bluez_rejects_plain_passive(self) -> None:
+        assert self._scan_on("Linux", "passive") == {"scanning_mode": "active"}
+
+    def test_windows_scans_and_keeps_passive(self) -> None:
+        assert self._scan_on("Windows", "passive") == {"scanning_mode": "passive"}
+
+    def test_other_platforms_do_not_scan(self) -> None:
+        assert self._scan_on("Darwin", "passive") == {}
+
+    def test_scanner_is_scheduled_on_windows(self) -> None:
+        from src.config import AppConfig
+        from src.main import _build_scanner_tasks
+
+        with patch("src.main.platform.system", return_value="Windows"):
+            assert "BLE" in _build_scanner_tasks(AppConfig(), [])
