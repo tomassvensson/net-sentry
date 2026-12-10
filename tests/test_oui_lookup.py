@@ -1,7 +1,11 @@
 """Tests for OUI/vendor lookup module."""
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
+import src.oui_lookup as oui_module
 from src.oui_lookup import (
     _load_oui_csv,
     get_oui_prefix,
@@ -263,3 +267,55 @@ class TestLoadOuiCsv:
         first = _load_oui_csv()
         second = _load_oui_csv()
         assert first is second  # same dict object — cached
+
+
+class TestMacVendorLookupEventLoop:
+    """The library's sync wrapper must survive threads and foreign event loops."""
+
+    @pytest.fixture()
+    def fake_library(self, monkeypatch):
+        """Use the real ``MacLookup`` wrapper over a fake async backend (no vendor database)."""
+        mac_vendor_lookup = pytest.importorskip("mac_vendor_lookup")
+
+        class _FakeAsyncLookup:
+            async def lookup(self, _mac: str) -> str:
+                await asyncio.sleep(0.001)
+                return "Acme"
+
+        monkeypatch.setattr(mac_vendor_lookup, "AsyncMacLookup", _FakeAsyncLookup)
+        monkeypatch.setattr(oui_module, "_mac_lookup", None)
+        monkeypatch.setattr(oui_module, "_INIT_ATTEMPTED", False)
+
+    @pytest.mark.usefixtures("fake_library")
+    def test_concurrent_lookups_all_succeed(self):
+        """Scanner threads share one wrapper; none may lose its result to a busy event loop."""
+        macs = [f"3C:5A:B4:00:{high:02X}:{low:02X}" for high in range(2) for low in range(100)]
+
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            vendors = list(pool.map(lookup_vendor, macs))
+
+        assert vendors == ["Acme"] * len(macs)
+
+    @pytest.mark.usefixtures("fake_library")
+    def test_lookup_from_running_event_loop(self):
+        """A caller whose thread is already running an event loop still gets a result."""
+
+        async def lookup_inside_loop() -> str | None:
+            return lookup_vendor("3C:5A:B4:00:00:03")
+
+        # On its own thread: asyncio.run() refuses to start if pytest plugins left a loop running here.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            assert pool.submit(asyncio.run, lookup_inside_loop()).result() == "Acme"
+
+    @pytest.mark.usefixtures("fake_library")
+    def test_lookup_survives_closed_current_loop(self):
+        """Closing the thread's current event loop must not break later lookups."""
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        try:
+            assert lookup_vendor("3C:5A:B4:00:00:01") == "Acme"
+            loop.close()
+            assert lookup_vendor("3C:5A:B4:00:00:02") == "Acme"
+        finally:
+            loop.close()
+            asyncio.set_event_loop(None)
