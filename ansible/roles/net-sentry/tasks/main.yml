@@ -62,18 +62,9 @@
   become: true
   become_user: "{{ net_sentry_user }}"
 
-- name: Install Python dependencies
+- name: Install the net-sentry package and its dependencies (editable)
   ansible.builtin.pip:
-    requirements: "{{ net_sentry_home }}/requirements.txt"
-    virtualenv: "{{ net_sentry_venv }}"
-    state: present
-  become: true
-  become_user: "{{ net_sentry_user }}"
-  notify: Restart net-sentry
-
-- name: Install the net-sentry package itself (editable)
-  ansible.builtin.pip:
-    name: "{{ net_sentry_home }}"
+    name: "{{ net_sentry_home }}[tracing]"
     extra_args: "-e"
     virtualenv: "{{ net_sentry_venv }}"
     state: present
