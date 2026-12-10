@@ -57,6 +57,44 @@ def test_decode_wrong_secret_raises():
     assert exc_info.value.status_code == 401
 
 
+def test_decode_expired_token_raises():
+    """decode_access_token raises HTTP 401 for an expired token."""
+    from fastapi import HTTPException
+
+    from src.auth import create_access_token, decode_access_token
+
+    token = create_access_token({"sub": "bob"}, secret="s" * 32, algorithm="HS256", expires_minutes=-1)
+    with pytest.raises(HTTPException) as exc_info:
+        decode_access_token(token, secret="s" * 32, algorithm="HS256")
+    assert exc_info.value.status_code == 401
+
+
+def test_decode_unsigned_token_raises():
+    """decode_access_token rejects an ``alg: none`` token."""
+    import jwt
+    from fastapi import HTTPException
+
+    from src.auth import decode_access_token
+
+    token = jwt.encode({"sub": "mallory"}, key=None, algorithm="none")
+    with pytest.raises(HTTPException) as exc_info:
+        decode_access_token(token, secret="s" * 32, algorithm="HS256")
+    assert exc_info.value.status_code == 401
+
+
+def test_decode_other_algorithm_raises():
+    """decode_access_token rejects a token signed with a non-configured algorithm."""
+    from fastapi import HTTPException
+
+    from src.auth import create_access_token, decode_access_token
+
+    secret = "s" * 64
+    token = create_access_token({"sub": "bob"}, secret=secret, algorithm="HS512", expires_minutes=5)
+    with pytest.raises(HTTPException) as exc_info:
+        decode_access_token(token, secret=secret, algorithm="HS256")
+    assert exc_info.value.status_code == 401
+
+
 def test_verify_password_correct():
     """verify_password returns True for a matching bcrypt hash."""
     import bcrypt  # type: ignore[import-untyped]
