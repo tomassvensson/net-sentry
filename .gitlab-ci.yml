@@ -6,7 +6,7 @@
 # Job map (GitHub -> GitLab):
 #   lint          -> lint
 #   type-check    -> type-check
-#   test          -> test:linux + test:windows (Python 3.13, like the GitHub matrix)
+#   test          -> test:linux + test:windows on request (Python 3.13, like the GitHub matrix)
 #   security      -> security (pip-audit, bandit) + trivy (filesystem scan)
 #   integration   -> not mirrored (needs Docker; continue-on-error on GitHub)
 #   e2e           -> not mirrored (Playwright; continue-on-error on GitHub)
@@ -63,18 +63,16 @@ test:linux:
         coverage_format: cobertura
         path: coverage.xml
 
-# GitLab.com hosted Windows runner (PowerShell). Takes ~8 min.
-# Python comes from uv because the runner image ships none.
-# Skip with: scripts/push-via-gitlab.sh --no-windows
+# GitLab.com hosted Windows runner (PowerShell). Takes ~9 min, mostly VM start-up and a cold
+# dependency download, so it only runs on request: scripts/push-via-gitlab.sh --windows
+# GitHub Actions runs the same tests on Windows on every push to main, in about a minute.
 test:windows:
   stage: check
   interruptible: true
   tags:
     - saas-windows-medium-amd64
   rules:
-    - if: $SKIP_WINDOWS == "1"
-      when: never
-    - when: on_success
+    - if: $RUN_WINDOWS == "1"
   script:
     - irm "https://astral.sh/uv/$env:UV_VERSION/install.ps1" | iex
     - $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"

@@ -168,6 +168,8 @@ jobs:
         with:
           args: >
             -Dsonar.host.url=https://sonarcloud.io
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || 'tomassvensson_btwf' }}
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION || 'tomassvensson' }}
       - name: Skipped (no SONAR_TOKEN)
         if: env.SONAR_TOKEN == ''
         run: echo "SONAR_TOKEN is not set for this repository; SonarCloud scan skipped."
