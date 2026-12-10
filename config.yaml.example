@@ -23,7 +23,7 @@ scan:
   # Enable/disable individual scan types
   wifi_enabled: true        # Windows: netsh, Linux: nmcli/iw
   bluetooth_enabled: true   # Classic Bluetooth (Windows PowerShell backend)
-  ble_enabled: true         # BLE scanning on Linux via bleak/BlueZ
+  ble_enabled: true         # BLE scanning on Linux (BlueZ) and Windows via bleak
   arp_enabled: true
   mdns_enabled: true
   ssdp_enabled: true
@@ -33,14 +33,6 @@ scan:
   # Set dhcp_enabled to true if you run an ISC DHCP server locally
   dhcp_enabled: false
   dhcp_lease_file: /var/lib/dhcp/dhcpd.leases
-
-arp:
-  resolve_hostnames: true
-  max_concurrent: 10
-  timeout_seconds: 2.0
-  min_delay_seconds: 0.05
-  max_delay_seconds: 0.2
-  jitter: true
 
 # Ping sweep for discovering hosts on remote subnets (useful in WSL2/NAT)
 ping_sweep:
@@ -74,14 +66,11 @@ database:
   url: "sqlite:///net-sentry.db"
   # Number of days to keep visibility windows.  Set to 0 to keep forever (default).
   retention_days: 0
-  # Run VACUUM on SQLite after a purge to reclaim disk space.
-  vacuum_on_cleanup: true
 
 alert:
   enabled: true
   log_new_devices: true
   log_file: null
-  sound_enabled: false
   cooldown_seconds: 300
   # Configurable alert rules (E):
   #   disappearance — fire if a specific device has not been seen for > threshold_minutes
@@ -104,11 +93,6 @@ whitelist: []
   #   category: "mobile"
   #   trusted: true
 
-oui:
-  auto_update: true
-  update_interval_hours: 168  # 1 week
-  cache_file: "src/data/oui_cache.txt"
-
 # mDNS scanner settings
 mdns:
   # Restrict scanning to specific service types. Leave empty to scan all built-in types.
@@ -128,11 +112,11 @@ presence_watches: []
   #   notify_on_appear: true
   #   notify_on_disappear: true
 
+# Requires scan.monitor_mode_enabled, the "monitor" extra (pip install "net-sentry[monitor]"), root or
+# CAP_NET_RAW, and an adapter already in monitor mode. Linux only.
 monitor_mode:
   interface: "wlan0mon"
-  use_docker: true
-  docker_image: "btwifi-monitor:latest"
-  channel_hop: true
+  channel_hop: true         # Uses iw and needs CAP_NET_ADMIN (Linux)
   hop_interval_seconds: 0.5
   capture_duration_seconds: 30
 

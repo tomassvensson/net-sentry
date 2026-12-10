@@ -48,6 +48,13 @@ class TestIsScapyAvailable:
         assert is_scapy_available() is False
 
 
+@pytest.fixture()
+def _usable_interface():
+    with patch("src.monitor_scanner._interface_problem", return_value=None):
+        yield
+
+
+@pytest.mark.usefixtures("_usable_interface")
 class TestScanMonitorMode:
     """Tests for scan_monitor_mode function."""
 
@@ -65,7 +72,7 @@ class TestScanMonitorMode:
         result = scan_monitor_mode(interface="wlan0mon", duration_seconds=10)
         assert len(result) == 1
         assert result[0].mac_address == "AA:BB:CC:DD:EE:FF"
-        mock_capture.assert_called_once_with("wlan0mon", 10, True)
+        mock_capture.assert_called_once_with("wlan0mon", 10, True, 0.5, None)
 
     @patch("src.monitor_scanner._capture_frames", side_effect=PermissionError("denied"))
     @patch("src.monitor_scanner.is_scapy_available", return_value=True)
@@ -111,7 +118,7 @@ class TestCaptureFrames:
             },
         ):
             # Mock sniff to call the prn callback with a fake packet
-            def call_prn(iface, prn, timeout, store):
+            def call_prn(iface, prn, timeout, store, stop_filter=None):
                 pkt = MagicMock()
                 pkt.haslayer.return_value = True
 
@@ -129,3 +136,244 @@ class TestCaptureFrames:
             # Since scapy types are mocked, actual behavior depends on import
             # Just verify no exception was raised
             assert isinstance(result, list)
+
+
+class TestRealFrames:
+    """Parse frames built by scapy, since mocks hid bugs in this code."""
+
+    AP = "02:aa:bb:cc:dd:01"
+    PHONE = "04:aa:bb:cc:dd:02"
+
+    @staticmethod
+    def _process(*frames):
+        pytest.importorskip("scapy")
+        from datetime import UTC, datetime
+
+        from scapy.all import RadioTap
+
+        from src.monitor_scanner import _process_dot11_packet
+
+        devices: dict[str, MonitorModeDevice] = {}
+        for frame in frames:
+            _process_dot11_packet(RadioTap(bytes(frame)), devices, datetime.now(UTC))
+        return devices
+
+    @staticmethod
+    def _beacon(mac, ssid=b"Home", **radiotap):
+        from scapy.all import Dot11, Dot11Beacon, Dot11Elt, RadioTap
+
+        return (
+            RadioTap(**radiotap)
+            / Dot11(type=0, subtype=8, addr1="ff:ff:ff:ff:ff:ff", addr2=mac, addr3=mac)
+            / Dot11Beacon()
+            / Dot11Elt(ID=0, info=ssid)
+        )
+
+    @staticmethod
+    def _probe(mac, ssid):
+        from scapy.all import Dot11, Dot11Elt, Dot11ProbeReq, RadioTap
+
+        return (
+            RadioTap()
+            / Dot11(type=0, subtype=4, addr1="ff:ff:ff:ff:ff:ff", addr2=mac, addr3="ff:ff:ff:ff:ff:ff")
+            / Dot11ProbeReq()
+            / Dot11Elt(ID=0, info=ssid)
+        )
+
+    def test_beacon_is_an_access_point_with_signal(self) -> None:
+        pytest.importorskip("scapy")
+        devices = self._process(self._beacon(self.AP, present="dBm_AntSignal", dBm_AntSignal=-42))
+        device = devices[self.AP.upper()]
+        assert device.is_access_point is True
+        assert device.ssid == "Home"
+        assert device.signal_dbm == pytest.approx(-42)
+
+    def test_frame_without_signal_field_is_kept(self) -> None:
+        pytest.importorskip("scapy")
+        assert self._process(self._beacon(self.AP))[self.AP.upper()].signal_dbm is None
+
+    def test_hidden_ssid_is_none(self) -> None:
+        pytest.importorskip("scapy")
+        assert self._process(self._beacon(self.AP, ssid=b"\x00\x00\x00"))[self.AP.upper()].ssid is None
+
+    def test_corrupted_frame_is_ignored(self) -> None:
+        pytest.importorskip("scapy")
+        assert self._process(self._beacon(self.AP, present="Flags", Flags="badFCS")) == {}
+
+    def test_control_frame_is_ignored(self) -> None:
+        pytest.importorskip("scapy")
+        from scapy.all import Dot11, RadioTap
+
+        assert self._process(RadioTap() / Dot11(type=1, subtype=11, addr1=self.AP, addr2=self.PHONE)) == {}
+
+    def test_group_address_transmitter_is_ignored(self) -> None:
+        pytest.importorskip("scapy")
+        assert self._process(self._beacon("01:00:5e:00:00:01")) == {}
+
+    def test_probes_are_collected_and_stay_clients(self) -> None:
+        pytest.importorskip("scapy")
+        devices = self._process(self._probe(self.PHONE, b"Cafe"), self._probe(self.PHONE, b"Office"))
+        device = devices[self.PHONE.upper()]
+        assert device.is_access_point is False
+        assert device.probed_ssids == ["Cafe", "Office"]
+
+    def test_malformed_frame_does_not_abort_capture(self) -> None:
+        pytest.importorskip("scapy")
+        from src.monitor_scanner import _capture_frames
+
+        def fake_sniff(prn, **_kwargs):
+            prn(object())
+            prn(self._rebuilt(self._beacon(self.AP)))
+
+        with patch("scapy.all.sniff", fake_sniff), patch("src.monitor_scanner._process_dot11_packet") as process:
+            process.side_effect = [ValueError("bad frame"), None]
+            assert _capture_frames("wlan0mon", 1, channel_hop=False) == []
+        assert process.call_count == 2
+
+    @staticmethod
+    def _rebuilt(frame):
+        from scapy.all import RadioTap
+
+        return RadioTap(bytes(frame))
+
+
+class TestInterfaceProblem:
+    @patch("src.monitor_scanner.platform.system", return_value="Linux")
+    def test_missing_interface(self, _system) -> None:
+        from src.monitor_scanner import _interface_problem
+
+        assert "does not exist" in _interface_problem("no-such-interface-xyz")
+
+    @patch("src.monitor_scanner.platform.system", return_value="Linux")
+    @patch("src.monitor_scanner.Path.read_text", return_value="1\n")
+    def test_managed_mode_interface(self, _read, _system) -> None:
+        from src.monitor_scanner import _interface_problem
+
+        assert "not in monitor mode" in _interface_problem("wlan0")
+
+    @patch("src.monitor_scanner.platform.system", return_value="Linux")
+    @patch("src.monitor_scanner.Path.read_text", return_value="803\n")
+    def test_radiotap_interface_is_usable(self, _read, _system) -> None:
+        from src.monitor_scanner import _interface_problem
+
+        assert _interface_problem("wlan0mon") is None
+
+    def test_missing_interface_skips_capture(self) -> None:
+        with (
+            patch("src.monitor_scanner.is_scapy_available", return_value=True),
+            patch("src.monitor_scanner._interface_problem", return_value="nope"),
+            patch("src.monitor_scanner._capture_frames") as capture,
+        ):
+            assert scan_monitor_mode() == []
+        capture.assert_not_called()
+
+
+class TestChannelHopper:
+    @staticmethod
+    def _run_hopper(run_result):
+        from src.monitor_scanner import _ChannelHopper
+
+        with (
+            patch("src.monitor_scanner.shutil.which", return_value="/usr/sbin/iw"),
+            patch("src.monitor_scanner.subprocess.run", side_effect=run_result) as run,
+        ):
+            hopper = _ChannelHopper("wlan0mon", 0)
+            hopper._run()
+        return run
+
+    def test_visits_channels_with_iw(self) -> None:
+        from src.monitor_scanner import _ChannelHopper
+
+        seen: list[list[str]] = []
+        hopper = _ChannelHopper("wlan0mon", 0)
+
+        def record(command, **_kwargs):
+            seen.append(command)
+            if len(seen) == 3:
+                hopper._stop.set()
+            return MagicMock(returncode=0)
+
+        with (
+            patch("src.monitor_scanner.shutil.which", return_value="/usr/sbin/iw"),
+            patch("src.monitor_scanner.subprocess.run", side_effect=record),
+        ):
+            hopper._run()
+        assert seen[0] == ["/usr/sbin/iw", "dev", "wlan0mon", "set", "channel", "1"]
+        assert seen[1][-1] == "2"
+
+    def test_gives_up_when_no_channel_can_be_set(self, caplog) -> None:
+        run = self._run_hopper(lambda *_a, **_k: MagicMock(returncode=1))
+        assert run.call_count == 21
+        assert "Could not change channel" in caplog.text
+
+    def test_without_iw_only_warns(self, caplog) -> None:
+        from src.monitor_scanner import _ChannelHopper
+
+        with patch("src.monitor_scanner.shutil.which", return_value=None):
+            _ChannelHopper("wlan0mon", 0)._run()
+        assert "needs the iw command" in caplog.text
+
+    def test_capture_hops_only_when_enabled(self) -> None:
+        pytest.importorskip("scapy")
+        from src.monitor_scanner import _capture_frames
+
+        with patch("scapy.all.sniff"), patch("src.monitor_scanner._ChannelHopper") as hopper:
+            _capture_frames("wlan0mon", 1, channel_hop=False)
+            hopper.assert_not_called()
+            _capture_frames("wlan0mon", 1, channel_hop=True, hop_interval_seconds=2.0)
+            hopper.assert_called_once_with("wlan0mon", 2.0)
+
+
+class TestMainIntegration:
+    def test_tasks_use_configured_settings(self) -> None:
+        from src.config import AppConfig
+        from src.main import _build_scanner_tasks, _is_shutdown_requested
+
+        config = AppConfig()
+        config.scan.monitor_mode_enabled = True
+        config.monitor_mode.interface = "wlan7mon"
+        config.monitor_mode.capture_duration_seconds = 5
+        config.monitor_mode.channel_hop = False
+        config.monitor_mode.hop_interval_seconds = 1.5
+        with patch("src.monitor_scanner.scan_monitor_mode", return_value=[]) as scan:
+            _build_scanner_tasks(config, [])["Monitor"]()
+        scan.assert_called_once_with(
+            interface="wlan7mon",
+            duration_seconds=5,
+            channel_hop=False,
+            hop_interval_seconds=1.5,
+            should_stop=_is_shutdown_requested,
+        )
+
+    def test_results_are_stored(self, db_session) -> None:
+        from src.main import _ScanData, _store_scan_results
+        from src.models import Device, VisibilityWindow
+
+        data = _ScanData()
+        data.monitor_devices = [
+            MonitorModeDevice(mac_address="02:AA:BB:CC:DD:01", ssid="Home", signal_dbm=-40.0, is_access_point=True),
+            MonitorModeDevice(mac_address="AC:BC:32:CC:DD:02", ssid="Cafe", probed_ssids=["Cafe"]),
+        ]
+        alerts = MagicMock()
+        whitelist = MagicMock()
+        whitelist.is_known.return_value = False
+
+        _store_scan_results(db_session, data, whitelist, alerts, 300)
+        db_session.flush()
+
+        access_point = db_session.query(Device).filter_by(mac_address="02:AA:BB:CC:DD:01").one()
+        client = db_session.query(Device).filter_by(mac_address="AC:BC:32:CC:DD:02").one()
+        assert (access_point.device_type, access_point.ssid) == ("wifi_ap", "Home")
+        assert (client.device_type, client.ssid) == ("wifi_client", None)
+        assert client.extra_info == "Probed SSIDs: Cafe"
+        assert db_session.query(VisibilityWindow).count() == 2
+        # The access point's randomized-looking address raises no alert; the client's real one does.
+        alerted = [call.kwargs["mac_address"] for call in alerts.on_new_device.call_args_list]
+        assert alerted == ["AC:BC:32:CC:DD:02"]
+
+
+def test_other_platforms_explain_that_monitor_mode_is_linux_only() -> None:
+    from src.monitor_scanner import _interface_problem
+
+    with patch("src.monitor_scanner.platform.system", return_value="Windows"):
+        assert "only supported on Linux" in _interface_problem("Wi-Fi")

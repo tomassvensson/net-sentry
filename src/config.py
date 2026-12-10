@@ -42,18 +42,6 @@ class ScanConfig:
 
 
 @dataclass
-class ArpConfig:
-    """ARP hostname resolution settings."""
-
-    resolve_hostnames: bool = True
-    max_concurrent: int = 10
-    timeout_seconds: float = 2.0
-    min_delay_seconds: float = 0.05
-    max_delay_seconds: float = 0.2
-    jitter: bool = True
-
-
-@dataclass
 class SnmpConfig:
     """SNMP discovery settings."""
 
@@ -119,7 +107,6 @@ class DatabaseConfig:
 
     url: str = "sqlite:///net-sentry.db"
     retention_days: int = 0  # 0 = keep forever
-    vacuum_on_cleanup: bool = True
 
 
 @dataclass
@@ -152,7 +139,6 @@ class AlertConfig:
     enabled: bool = True
     log_new_devices: bool = True
     log_file: str | None = None
-    sound_enabled: bool = False
     cooldown_seconds: int = 300  # Minimum seconds between alerts for the same MAC address
     rules: list[AlertRule] = field(default_factory=list)
     # Webhook URL for outbound alert notifications.  Leave empty to disable.
@@ -185,15 +171,6 @@ class PresenceWatchEntry:
 
 
 @dataclass
-class OuiConfig:
-    """OUI database update settings."""
-
-    auto_update: bool = True
-    update_interval_hours: int = 168  # 1 week
-    cache_file: str = "src/data/oui_cache.txt"
-
-
-@dataclass
 class MdnsConfig:
     """mDNS scanner settings."""
 
@@ -207,8 +184,6 @@ class MonitorModeConfig:
     """Monitor mode (scapy) settings."""
 
     interface: str = "wlan0mon"
-    use_docker: bool = True
-    docker_image: str = "net-sentry-monitor:latest"
     channel_hop: bool = True
     hop_interval_seconds: float = 0.5
     capture_duration_seconds: int = 30
@@ -276,13 +251,11 @@ class AppConfig:
     """Root application configuration."""
 
     scan: ScanConfig = field(default_factory=ScanConfig)
-    arp: ArpConfig = field(default_factory=ArpConfig)
     ping_sweep: PingSweepConfig = field(default_factory=PingSweepConfig)
     snmp: SnmpConfig = field(default_factory=SnmpConfig)
     database: DatabaseConfig = field(default_factory=DatabaseConfig)
     alert: AlertConfig = field(default_factory=AlertConfig)
     whitelist: list[WhitelistEntry] = field(default_factory=list)
-    oui: OuiConfig = field(default_factory=OuiConfig)
     mdns: MdnsConfig = field(default_factory=MdnsConfig)
     monitor_mode: MonitorModeConfig = field(default_factory=MonitorModeConfig)
     api: ApiConfig = field(default_factory=ApiConfig)
@@ -447,7 +420,6 @@ def _parse_alert_section(al: dict, default: AlertConfig) -> AlertConfig:
         enabled=al.get("enabled", default.enabled),
         log_new_devices=al.get("log_new_devices", default.log_new_devices),
         log_file=al.get("log_file", default.log_file),
-        sound_enabled=al.get("sound_enabled", default.sound_enabled),
         cooldown_seconds=al.get("cooldown_seconds", default.cooldown_seconds),
         rules=_parse_alert_rules(al.get("rules", [])),
         webhook_url=al.get("webhook_url", default.webhook_url),
@@ -501,17 +473,6 @@ def _parse_raw_config(raw: dict) -> AppConfig:
             dhcp_lease_file=s.get("dhcp_lease_file", config.scan.dhcp_lease_file),
         )
 
-    if "arp" in raw:
-        a = raw["arp"]
-        config.arp = ArpConfig(
-            resolve_hostnames=a.get("resolve_hostnames", config.arp.resolve_hostnames),
-            max_concurrent=a.get("max_concurrent", config.arp.max_concurrent),
-            timeout_seconds=a.get("timeout_seconds", config.arp.timeout_seconds),
-            min_delay_seconds=a.get("min_delay_seconds", config.arp.min_delay_seconds),
-            max_delay_seconds=a.get("max_delay_seconds", config.arp.max_delay_seconds),
-            jitter=a.get("jitter", config.arp.jitter),
-        )
-
     if "ping_sweep" in raw:
         ps = raw["ping_sweep"]
         config.ping_sweep = PingSweepConfig(
@@ -561,7 +522,6 @@ def _parse_raw_config(raw: dict) -> AppConfig:
         config.database = DatabaseConfig(
             url=db.get("url", config.database.url),
             retention_days=db.get("retention_days", config.database.retention_days),
-            vacuum_on_cleanup=db.get("vacuum_on_cleanup", config.database.vacuum_on_cleanup),
         )
 
     if "alert" in raw:
@@ -570,14 +530,6 @@ def _parse_raw_config(raw: dict) -> AppConfig:
 
     if "whitelist" in raw:
         config.whitelist = _parse_whitelist_entries(raw["whitelist"])
-
-    if "oui" in raw:
-        o = raw["oui"]
-        config.oui = OuiConfig(
-            auto_update=o.get("auto_update", config.oui.auto_update),
-            update_interval_hours=o.get("update_interval_hours", config.oui.update_interval_hours),
-            cache_file=o.get("cache_file", config.oui.cache_file),
-        )
 
     if "mdns" in raw:
         md = raw["mdns"]
@@ -639,8 +591,6 @@ def _apply_output_settings(raw: dict, config: AppConfig) -> None:
         mm = raw["monitor_mode"]
         config.monitor_mode = MonitorModeConfig(
             interface=mm.get("interface", config.monitor_mode.interface),
-            use_docker=mm.get("use_docker", config.monitor_mode.use_docker),
-            docker_image=mm.get("docker_image", config.monitor_mode.docker_image),
             channel_hop=mm.get("channel_hop", config.monitor_mode.channel_hop),
             hop_interval_seconds=mm.get("hop_interval_seconds", config.monitor_mode.hop_interval_seconds),
             capture_duration_seconds=mm.get("capture_duration_seconds", config.monitor_mode.capture_duration_seconds),

@@ -8,10 +8,8 @@ import pytest
 from src.config import (
     AlertConfig,
     AppConfig,
-    ArpConfig,
     DatabaseConfig,
     MonitorModeConfig,
-    OuiConfig,
     ScanConfig,
     SnmpConfig,
     _apply_env_overrides,
@@ -46,12 +44,10 @@ class TestAppConfigDefaults:
     def test_defaults(self) -> None:
         config = AppConfig()
         assert isinstance(config.scan, ScanConfig)
-        assert isinstance(config.arp, ArpConfig)
         assert isinstance(config.snmp, SnmpConfig)
         assert isinstance(config.database, DatabaseConfig)
         assert isinstance(config.alert, AlertConfig)
         assert config.whitelist == []
-        assert isinstance(config.oui, OuiConfig)
         assert isinstance(config.monitor_mode, MonitorModeConfig)
         assert config.database.url == "sqlite:///net-sentry.db"
         assert config.snmp.timeout_seconds == pytest.approx(2.0)
@@ -118,13 +114,6 @@ class TestParseRawConfig:
         assert config.whitelist[0].name == "Valid"
 
     @pytest.mark.timeout(30)
-    def test_arp_section(self) -> None:
-        raw = {"arp": {"resolve_hostnames": False, "timeout_seconds": 5.0}}
-        config = _parse_raw_config(raw)
-        assert config.arp.resolve_hostnames is False
-        assert config.arp.timeout_seconds == pytest.approx(5.0)
-
-    @pytest.mark.timeout(30)
     def test_snmp_section(self) -> None:
         raw = {"snmp": {"community": "private", "version": 3}}
         config = _parse_raw_config(raw)
@@ -157,18 +146,23 @@ class TestParseRawConfig:
         assert config.snmp.target_hosts == ["192.168.1.1"]
 
     @pytest.mark.timeout(30)
-    def test_oui_section(self) -> None:
-        raw = {"oui": {"auto_update": False, "update_interval_hours": 48}}
-        config = _parse_raw_config(raw)
-        assert config.oui.auto_update is False
-        assert config.oui.update_interval_hours == 48
+    def test_removed_settings_are_ignored(self) -> None:
+        """Configs written for older versions must keep loading."""
+        raw = {
+            "arp": {"max_concurrent": 5},
+            "oui": {"auto_update": False},
+            "alert": {"sound_enabled": True},
+            "database": {"vacuum_on_cleanup": False},
+            "monitor_mode": {"use_docker": False, "docker_image": "x"},
+        }
+        assert _parse_raw_config(raw).scan.wifi_enabled is True
 
     @pytest.mark.timeout(30)
     def test_monitor_mode_section(self) -> None:
-        raw = {"monitor_mode": {"interface": "wlan1", "use_docker": False}}
+        raw = {"monitor_mode": {"interface": "wlan1", "channel_hop": False}}
         config = _parse_raw_config(raw)
         assert config.monitor_mode.interface == "wlan1"
-        assert config.monitor_mode.use_docker is False
+        assert config.monitor_mode.channel_hop is False
 
     def test_presence_watches_section(self) -> None:
         raw = {

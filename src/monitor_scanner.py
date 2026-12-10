@@ -4,9 +4,11 @@ Captures raw 802.11 frames in monitor mode to detect devices
 that are not associated with the network (probe requests, beacons, etc.).
 
 Requires:
-- A monitor-mode capable adapter (e.g. Goshyda AR9271)
-- Root/admin privileges
+- A monitor-mode capable adapter (e.g. Goshyda AR9271) already switched to
+  monitor mode, for example: ``sudo iw dev wlan0 set type monitor``
+- Root privileges, or CAP_NET_RAW for capture and CAP_NET_ADMIN for channel hopping
 - scapy (pip install net-sentry[monitor])
+- ``iw`` for channel hopping (Linux)
 
 IMPORTANT: Devices detected this way do NOT get network access.
 The adapter operates in passive receive-only monitor mode.
@@ -14,10 +16,23 @@ The adapter operates in passive receive-only monitor mode.
 
 import contextlib
 import logging
+import platform
+import shutil
+import subprocess
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+# Channels to hop through. Ones the adapter or regulatory domain rejects are dropped at runtime.
+_HOP_CHANNELS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 36, 40, 44, 48, 149, 153, 157, 161)
+# Linux link types for monitor mode: ARPHRD_IEEE80211, ARPHRD_IEEE80211_PRISM, ARPHRD_IEEE80211_RADIOTAP.
+_MONITOR_LINK_TYPES = frozenset({"801", "802", "803"})
+_DOT11_MANAGEMENT = 0
+_DOT11_DATA = 2
 
 
 @dataclass
@@ -33,6 +48,8 @@ class MonitorModeDevice:
     scan_time: datetime = field(default_factory=lambda: datetime.now(UTC))
     probed_ssids: list[str] = field(default_factory=list)
     """All unique SSIDs this device was observed probing for."""
+    is_access_point: bool = False
+    """True once the device has sent a beacon or probe response."""
 
     def __repr__(self) -> str:
         """Return string representation."""
@@ -74,10 +91,72 @@ def is_scapy_available() -> bool:
         return False
 
 
+def _interface_problem(interface: str) -> str | None:
+    """Return why *interface* cannot capture 802.11 frames, or ``None`` if it looks usable."""
+    if platform.system().lower() != "linux":
+        return "monitor mode capture is only supported on Linux"
+    link_type_file = Path("/sys/class/net") / interface / "type"
+    try:
+        link_type = link_type_file.read_text(encoding="ascii").strip()
+    except OSError:
+        return f"interface {interface} does not exist"
+    if link_type not in _MONITOR_LINK_TYPES:
+        return f"interface {interface} is not in monitor mode (try: sudo iw dev {interface} set type monitor)"
+    return None
+
+
+class _ChannelHopper:
+    """Cycle a monitor-mode interface through WiFi channels on a background thread."""
+
+    def __init__(self, interface: str, interval_seconds: float) -> None:
+        self._interface = interface
+        self._interval_seconds = interval_seconds
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True, name="wifi-channel-hopper")
+
+    def __enter__(self) -> "_ChannelHopper":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
+
+    def _set_channel(self, iw_path: str, channel: int) -> bool:
+        command = [iw_path, "dev", self._interface, "set", "channel", str(channel)]
+        try:
+            return subprocess.run(command, capture_output=True, timeout=5, check=False).returncode == 0  # noqa: S603
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def _run(self) -> None:
+        iw_path = shutil.which("iw")
+        if iw_path is None:
+            logger.warning("Channel hopping needs the iw command; capturing on the current channel only.")
+            return
+        channels = list(_HOP_CHANNELS)
+        while channels and not self._stop.is_set():
+            for channel in list(channels):
+                if self._stop.is_set():
+                    return
+                if not self._set_channel(iw_path, channel):
+                    channels.remove(channel)
+                    continue
+                self._stop.wait(self._interval_seconds)
+        if not channels:
+            logger.warning(
+                "Could not change channel on %s; capturing on the current channel only. "
+                "Hopping needs root or CAP_NET_ADMIN.",
+                self._interface,
+            )
+
+
 def scan_monitor_mode(
     interface: str = "wlan0mon",
     duration_seconds: int = 30,
     channel_hop: bool = True,
+    hop_interval_seconds: float = 0.5,
+    should_stop: Callable[[], bool] | None = None,
 ) -> list[MonitorModeDevice]:
     """Capture WiFi frames in monitor mode.
 
@@ -89,6 +168,8 @@ def scan_monitor_mode(
         interface: Monitor mode interface name.
         duration_seconds: How long to capture.
         channel_hop: Whether to hop channels during capture.
+        hop_interval_seconds: Time to stay on each channel when hopping.
+        should_stop: Optional callable checked per frame; capture ends once it returns True.
 
     Returns:
         List of detected devices.
@@ -99,10 +180,15 @@ def scan_monitor_mode(
         )
         return []
 
+    problem = _interface_problem(interface)
+    if problem:
+        logger.warning("Monitor mode scanning skipped: %s.", problem)
+        return []
+
     try:
-        return _capture_frames(interface, duration_seconds, channel_hop)
+        return _capture_frames(interface, duration_seconds, channel_hop, hop_interval_seconds, should_stop)
     except PermissionError:
-        logger.error("Monitor mode requires root/admin privileges. Run with sudo or as administrator.")
+        logger.error("Monitor mode requires root privileges or CAP_NET_RAW.")
         return []
     except Exception:
         logger.exception("Monitor mode capture failed on interface %s", interface)
@@ -114,32 +200,47 @@ def _extract_signal(pkt: object) -> float | None:
     from scapy.all import RadioTap
 
     if pkt.haslayer(RadioTap):  # type: ignore[attr-defined]
-        radiotap = pkt.getlayer(RadioTap)  # type: ignore[attr-defined]
-        if hasattr(radiotap, "dBm_AntSignal"):
-            return float(radiotap.dBm_AntSignal)
+        signal = getattr(pkt.getlayer(RadioTap), "dBm_AntSignal", None)  # type: ignore[attr-defined]
+        if signal is not None:
+            return float(signal)
+    return None
+
+
+def _has_bad_checksum(pkt: object) -> bool:
+    """Return True if the driver flagged the frame as corrupted, which would yield a bogus MAC."""
+    from scapy.all import RadioTap
+
+    if not pkt.haslayer(RadioTap):  # type: ignore[attr-defined]
+        return False
+    flags = getattr(pkt.getlayer(RadioTap), "Flags", None)  # type: ignore[attr-defined]
+    if not flags:
+        return False
+    return bool(flags.badFCS)
+
+
+def _extract_ssid(pkt: object) -> str | None:
+    """Return the frame's SSID, or ``None`` if it is missing or hidden (blank or all zero bytes)."""
+    from scapy.all import Dot11Elt
+
+    elt = pkt.getlayer(Dot11Elt)  # type: ignore[attr-defined]
+    if not elt or elt.ID != 0:
+        return None
+    with contextlib.suppress(AttributeError):
+        return elt.info.replace(b"\x00", b"").decode("utf-8", errors="replace") or None
     return None
 
 
 def _extract_frame_info(pkt: object) -> tuple[str, str | None]:
     """Return (frame_type, ssid) for a Dot11 packet."""
-    from scapy.all import Dot11Beacon, Dot11Elt, Dot11ProbeReq
+    from scapy.all import Dot11Beacon, Dot11ProbeReq, Dot11ProbeResp
 
-    ssid: str | None = None
     if pkt.haslayer(Dot11Beacon):  # type: ignore[attr-defined]
-        frame_type = "beacon"
-        elt = pkt.getlayer(Dot11Elt)  # type: ignore[attr-defined]
-        if elt and elt.ID == 0:
-            with contextlib.suppress(UnicodeDecodeError, AttributeError):
-                ssid = elt.info.decode("utf-8", errors="replace")
-    elif pkt.haslayer(Dot11ProbeReq):  # type: ignore[attr-defined]
-        frame_type = "probe_request"
-        elt = pkt.getlayer(Dot11Elt)  # type: ignore[attr-defined]
-        if elt and elt.ID == 0:
-            with contextlib.suppress(UnicodeDecodeError, AttributeError):
-                ssid = elt.info.decode("utf-8", errors="replace")
-    else:
-        frame_type = "data"
-    return frame_type, ssid
+        return "beacon", _extract_ssid(pkt)
+    if pkt.haslayer(Dot11ProbeResp):  # type: ignore[attr-defined]
+        return "probe_response", _extract_ssid(pkt)
+    if pkt.haslayer(Dot11ProbeReq):  # type: ignore[attr-defined]
+        return "probe_request", _extract_ssid(pkt)
+    return "data", None
 
 
 def _update_existing_device(
@@ -151,7 +252,7 @@ def _update_existing_device(
     """Update signal, frame_type, and ssid on an existing device entry."""
     if signal is not None and (existing.signal_dbm is None or signal > existing.signal_dbm):
         existing.signal_dbm = signal
-    if frame_type in ("beacon", "probe_request"):
+    if frame_type != "data":
         existing.frame_type = frame_type
     if ssid and not existing.ssid:
         existing.ssid = ssid
@@ -189,6 +290,8 @@ def _update_device(
         )
     else:
         _update_existing_device(devices[src_mac], signal, frame_type, ssid)
+    if frame_type in ("beacon", "probe_response"):
+        devices[src_mac].is_access_point = True
     _track_probed_ssid(devices, src_mac, frame_type, ssid)
 
 
@@ -205,10 +308,11 @@ def _process_dot11_packet(
     if not pkt.haslayer(Dot11):
         return
     dot11 = pkt.getlayer(Dot11)  # type: ignore[attr-defined]
-    if dot11 is None:
+    if dot11 is None or dot11.type not in (_DOT11_MANAGEMENT, _DOT11_DATA) or _has_bad_checksum(pkt):
         return
     src_mac = dot11.addr2
-    if not src_mac or src_mac == "ff:ff:ff:ff:ff:ff":
+    # The group bit is never set on a real transmitter address.
+    if not src_mac or int(src_mac[:2], 16) & 1:
         return
     src_mac = src_mac.upper()
     signal = _extract_signal(pkt)
@@ -220,6 +324,8 @@ def _capture_frames(
     interface: str,
     duration_seconds: int,
     channel_hop: bool,
+    hop_interval_seconds: float = 0.5,
+    should_stop: Callable[[], bool] | None = None,
 ) -> list[MonitorModeDevice]:
     """Perform the actual frame capture using scapy.
 
@@ -227,6 +333,8 @@ def _capture_frames(
         interface: Monitor mode interface.
         duration_seconds: Capture duration.
         channel_hop: Whether to hop channels.
+        hop_interval_seconds: Time to stay on each channel when hopping.
+        should_stop: Optional callable checked per frame; capture ends once it returns True.
 
     Returns:
         List of detected devices.
@@ -243,13 +351,23 @@ def _capture_frames(
         channel_hop,
     )
 
+    def handle_frame(pkt: object) -> None:
+        # One malformed frame must not abort the capture and lose every device found so far.
+        try:
+            _process_dot11_packet(pkt, devices, scan_time)
+        except Exception:
+            logger.debug("Skipping malformed 802.11 frame", exc_info=True)
+
+    hopper = _ChannelHopper(interface, hop_interval_seconds) if channel_hop else contextlib.nullcontext()
     try:
-        sniff(
-            iface=interface,
-            prn=lambda pkt: _process_dot11_packet(pkt, devices, scan_time),
-            timeout=duration_seconds,
-            store=False,
-        )
+        with hopper:
+            sniff(
+                iface=interface,
+                prn=handle_frame,
+                timeout=duration_seconds,
+                store=False,
+                stop_filter=(lambda _pkt: should_stop()) if should_stop else None,
+            )
     except OSError:
         logger.exception("Cannot open interface %s", interface)
         return []
@@ -280,15 +398,14 @@ def scan_probe_requests(
     devices = scan_monitor_mode(interface=interface, duration_seconds=duration_seconds, channel_hop=False)
     probe_records: list[ProbeRequest] = []
     for dev in devices:
-        if dev.frame_type == "probe_request":
-            for ssid in dev.probed_ssids:
-                probe_records.append(
-                    ProbeRequest(
-                        mac_address=dev.mac_address,
-                        probed_ssid=ssid,
-                        signal_dbm=dev.signal_dbm,
-                        scan_time=dev.scan_time,
-                    )
+        for ssid in dev.probed_ssids:
+            probe_records.append(
+                ProbeRequest(
+                    mac_address=dev.mac_address,
+                    probed_ssid=ssid,
+                    signal_dbm=dev.signal_dbm,
+                    scan_time=dev.scan_time,
                 )
+            )
     logger.info("Probe request scan: %d unique (mac, ssid) pairs", len(probe_records))
     return probe_records
