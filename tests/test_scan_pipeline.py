@@ -48,3 +48,18 @@ class TestDhcpResults:
         ):
             data = _execute_all_scanners(config)
         assert [(d.ip_address, d.hostname) for d in data.arp_devices] == [("192.168.1.50", "printer")]
+
+
+class TestPresenceTimezone:
+    def test_recent_device_is_present_when_compared_with_the_time_main_passes(self, in_memory_engine) -> None:
+        """Windows are stored in UTC, so the check must use UTC too, whatever the local timezone."""
+        passed: list[datetime] = []
+        monitor = MagicMock(spec=PresenceMonitor)
+        monitor.check.side_effect = lambda _session, _gap, now: passed.append(now)
+        config = _only_enabled(AppConfig())
+        config.metrics.enabled = False
+        with patch("src.main._execute_all_scanners", return_value=_ScanData()):
+            _run_single_scan(in_memory_engine, config, MagicMock(), MagicMock(), monitor)
+
+        assert passed[0].utcoffset() is not None
+        assert abs((passed[0] - datetime.now(UTC)).total_seconds()) < 60

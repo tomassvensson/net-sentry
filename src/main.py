@@ -339,7 +339,7 @@ def _run_single_scan(
         )
         _categorize_all_devices(session, whitelist)
         _alert_new_tracked_devices(wifi_results + bt_results, whitelist, alert_mgr)
-        presence_monitor.check(session, gap, datetime.now())
+        presence_monitor.check(session, gap, datetime.now(UTC))
         session.flush()
         _display_results(session, whitelist)
 
