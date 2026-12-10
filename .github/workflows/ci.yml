@@ -97,7 +97,8 @@ jobs:
         continue-on-error: true
 
   e2e:
-    runs-on: ubuntu-latest
+    # Keep Playwright's browser dependencies stable across runner image upgrades.
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     continue-on-error: true
