@@ -489,7 +489,7 @@ def _parse_netsh_output(output: str) -> list[WifiNetwork]:
             continue
 
         # BSSID line — this starts a new access point entry
-        bssid_match = re.match(r"^BSSID\s*\d*\s*:\s*([0-9a-f:]{17})", line, re.IGNORECASE)
+        bssid_match = re.match(r"^BSSID\s*(?:\d+\s*)?:\s*([0-9a-f:]{17})", line, re.IGNORECASE)
         if bssid_match:
             network = _parse_bssid_entry(
                 bssid_match.group(1).strip(),
@@ -647,11 +647,9 @@ def get_wifi_interfaces() -> list[dict[str, str]]:
                 current = {}
             continue
 
-        match = re.match(r"^(.+?)\s*:\s*(.+)$", line)
-        if match:
-            key = match.group(1).strip()
-            value = match.group(2).strip()
-            current[key] = value
+        key, _, value = line.partition(":")
+        if key.strip() and value.strip():
+            current[key.strip()] = value.strip()
 
     if current:
         interfaces.append(current)

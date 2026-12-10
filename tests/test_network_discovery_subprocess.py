@@ -178,7 +178,9 @@ class TestIpToPseudoMac:
 
     @pytest.mark.timeout(30)
     def test_deterministic(self) -> None:
-        assert _ip_to_pseudo_mac("10.0.0.1") == _ip_to_pseudo_mac("10.0.0.1")
+        first_call = _ip_to_pseudo_mac("10.0.0.1")
+        second_call = _ip_to_pseudo_mac("10.0.0.1")
+        assert first_call == second_call == "02:00:0A:00:00:01"
 
     @pytest.mark.timeout(30)
     def test_different_ips_different_macs(self) -> None:

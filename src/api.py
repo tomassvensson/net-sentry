@@ -145,12 +145,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     # Start background data-retention/vacuum job
     task = asyncio.create_task(_retention_task())
 
-    yield
-
-    task.cancel()
-    with suppress(asyncio.CancelledError):
-        await task
-    logger.info("API server shutting down")
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        logger.info("API server shutting down")
 
 
 async def _retention_task() -> None:

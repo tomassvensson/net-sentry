@@ -89,7 +89,7 @@ def _parse_windows_output(output: str) -> list[Ipv6Neighbor]:
     scan_time = datetime.now(UTC)
 
     # Match "Interface N: <name>"
-    iface_pattern = re.compile(r"^Interface\s+\d+:\s+(.+)$", re.IGNORECASE)
+    iface_pattern = re.compile(r"^Interface\s+\d+:\s+(\S.*)$", re.IGNORECASE)
     # Match IPv6 + MAC line
     entry_pattern = re.compile(
         r"^\s*([\da-fA-F:%.]+)\s+([\da-fA-F]{2}(?:-[\da-fA-F]{2}){5})\s+(\S+)",
