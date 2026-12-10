@@ -23,7 +23,7 @@ jobs:
           python-version: "3.13"
           activate-environment: true
       - name: Install dependencies
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --extra dev --no-build
       - name: Check uv.lock matches pyproject.toml
         run: uv lock --check
       - name: Ruff lint
@@ -44,7 +44,7 @@ jobs:
           python-version: "3.13"
           activate-environment: true
       - name: Install dependencies
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --extra dev --no-build
       - name: Mypy
         run: mypy src/ --ignore-missing-imports
 
@@ -66,7 +66,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           activate-environment: true
       - name: Install dependencies
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --extra dev --no-build
       - name: Run tests with coverage
         run: |
           pytest tests/ -m "not integration" --timeout=120 --cov=src --cov-report=xml --cov-report=term-missing
@@ -90,7 +90,7 @@ jobs:
           python-version: "3.13"
           activate-environment: true
       - name: Install dependencies
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --extra dev --no-build
       - name: Run integration tests (TestContainers)
         run: |
           pytest tests/test_database_integration.py -m integration -v --timeout=180
@@ -110,7 +110,7 @@ jobs:
           python-version: "3.13"
           activate-environment: true
       - name: Install dependencies
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --extra dev --no-build
       - name: Install Playwright browsers
         run: playwright install --with-deps chromium
       - name: Run E2E tests
@@ -131,7 +131,7 @@ jobs:
           python-version: "3.13"
           activate-environment: true
       - name: Install dependencies
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --extra dev --no-build
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
@@ -185,7 +185,7 @@ jobs:
           python-version: "3.13"
           activate-environment: true
       - name: Install dependencies
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --extra dev --no-build
       - name: pip-audit (known CVEs in dependencies)
         run: pip-audit --strict --desc on 2>&1 || true
       - name: Bandit SAST scan
@@ -231,7 +231,7 @@ jobs:
           python-version: "3.13"
           activate-environment: true
       - name: Install dependencies
-        run: uv sync --frozen --extra dev
+        run: uv sync --frozen --extra dev --no-build
       - name: Start API server
         run: |
           uvicorn src.api:app --host 0.0.0.0 --port 8000 &

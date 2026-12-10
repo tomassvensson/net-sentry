@@ -36,7 +36,7 @@ variables:
       - .cache/uv
   before_script:
     - pip install --root-user-action=ignore --disable-pip-version-check "uv==$UV_VERSION"
-    - uv sync --frozen --extra dev
+    - uv sync --frozen --extra dev --no-build
     - export PATH="$PWD/.venv/bin:$PATH"
 
 lint:
@@ -78,7 +78,7 @@ test:windows:
   script:
     - irm "https://astral.sh/uv/$env:UV_VERSION/install.ps1" | iex
     - $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
-    - uv sync --frozen --extra dev --python $env:PYTHON_VERSION
+    - uv sync --frozen --extra dev --no-build --python $env:PYTHON_VERSION
     - $env:Path = "$env:CI_PROJECT_DIR\.venv\Scripts;$env:Path"
     - pytest tests/ -m "not integration" --timeout=120 --cov=src --cov-report=xml --cov-report=term-missing
 
