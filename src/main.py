@@ -5,6 +5,7 @@ then stores results in the database and displays a human-readable table.
 """
 
 import csv
+import functools
 import ipaddress
 import json
 import logging
@@ -41,10 +42,11 @@ from src.mdns_scanner import MdnsDevice
 from src.models import Device, VisibilityWindow
 from src.monitor_scanner import MonitorModeDevice
 from src.network_discovery import NetworkDevice, discover_subnets_from_routing_table, ping_sweep, scan_arp_table
-from src.oui_lookup import is_multicast_mac, is_randomized_mac, lookup_vendor
+from src.oui_lookup import is_multicast_mac, is_randomized_mac, lookup_vendor, normalize_mac
 from src.platform_utils import configure_output_streams
 from src.port_scanner import OpenPort, decode_open_ports, encode_open_ports, scan_host_ports
 from src.presence_monitor import PresenceMonitor
+from src.scanner_plugin import ScannerPlugin, ScanResult, load_scanner_plugins
 from src.ssdp_scanner import SsdpDevice
 from src.tracing import setup_tracing
 from src.whitelist import WhitelistManager
@@ -59,6 +61,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 _FULL_TCP_PORTS = list(range(1, 65536))
+_PLUGIN_TASK_PREFIX = "Plugin "
 
 
 # Flag for graceful shutdown in continuous mode
@@ -408,6 +411,7 @@ class _ScanData:
         "ipv6_neighbors",
         "monitor_devices",
         "dhcp_devices",
+        "plugin_results",
     )
 
     def __init__(self) -> None:
@@ -421,6 +425,7 @@ class _ScanData:
         self.ipv6_neighbors: list[Ipv6Neighbor] = []
         self.monitor_devices: list[MonitorModeDevice] = []
         self.dhcp_devices: list[NetworkDevice] = []
+        self.plugin_results: list[ScanResult] = []
 
 
 @dataclass
@@ -484,7 +489,16 @@ def _build_scanner_tasks(
         tasks["Monitor"] = lambda: _import_and_scan_monitor(config)
     if config.scan.dhcp_enabled:
         tasks["DHCP"] = lambda: _import_and_scan_dhcp(config.scan.dhcp_lease_file)
+    for plugin in _available_plugins():
+        if plugin.is_enabled(config):
+            tasks[f"{_PLUGIN_TASK_PREFIX}{plugin.name}"] = functools.partial(plugin.scan, config)
     return tasks
+
+
+@functools.lru_cache(maxsize=1)
+def _available_plugins() -> tuple[ScannerPlugin, ...]:
+    """Load the installed scanner plugins once per process."""
+    return tuple(load_scanner_plugins())
 
 
 def _dispatch_scanner_result(name: str, result: list, data: "_ScanData") -> None:
@@ -507,6 +521,8 @@ def _dispatch_scanner_result(name: str, result: list, data: "_ScanData") -> None
         data.monitor_devices = result
     elif name == "DHCP":
         data.dhcp_devices = result
+    elif name.startswith(_PLUGIN_TASK_PREFIX):
+        data.plugin_results.extend(result)
 
 
 def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False) -> _ScanData:
@@ -845,6 +861,9 @@ def _store_scan_results(
 
     for monitor_dev in data.monitor_devices:
         _upsert_monitor_device(session, monitor_dev, whitelist, alert_mgr, gap)
+
+    for plugin_result in data.plugin_results:
+        _upsert_plugin_result(session, plugin_result, whitelist, alert_mgr, gap)
 
     return wifi_results, bt_results
 
@@ -1272,6 +1291,67 @@ def _upsert_monitor_device(
         mac_address=mac,
         scan_time=monitor_dev.scan_time,
         signal_dbm=monitor_dev.signal_dbm,
+        gap_seconds=gap_seconds,
+    )
+
+
+def _upsert_plugin_result(
+    session: DbSession,
+    result: ScanResult,
+    whitelist: WhitelistManager,
+    alert_mgr: AlertManager,
+    gap_seconds: int,
+) -> None:
+    """Insert/update a device reported by a scanner plugin.
+
+    Args:
+        session: Database session.
+        result: Observation returned by the plugin.
+        whitelist: Whitelist manager.
+        alert_mgr: Alert manager.
+        gap_seconds: Visibility gap threshold.
+    """
+    try:
+        mac = normalize_mac(result.mac_address)
+    except ValueError:
+        logger.warning("Scanner plugin %s returned an invalid MAC address; skipping it.", result.source)
+        return
+
+    details = ", ".join(f"{key}: {value}" for key, value in result.extra.items() if value)
+    extra_info = f"{result.source}: {details}" if details else None
+    existing = session.query(Device).filter_by(mac_address=mac).first()
+
+    if existing is None:
+        vendor = result.vendor or lookup_vendor(mac)
+        session.add(
+            Device(
+                mac_address=mac,
+                device_type=result.device_type,
+                vendor=vendor,
+                device_name=result.device_name,
+                ip_address=result.ip_address,
+                extra_info=extra_info,
+            )
+        )
+        alert_mgr.on_new_device(
+            mac_address=mac,
+            device_type=result.device_type,
+            vendor=vendor,
+            device_name=result.device_name,
+            is_whitelisted=whitelist.is_known(mac),
+        )
+    else:
+        existing.vendor = result.vendor or existing.vendor
+        existing.device_name = existing.device_name or result.device_name
+        existing.ip_address = result.ip_address or existing.ip_address
+        if extra_info and extra_info not in (existing.extra_info or ""):
+            existing.extra_info = f"{existing.extra_info} | {extra_info}" if existing.extra_info else extra_info
+
+    update_visibility(
+        session,
+        mac_address=mac,
+        scan_time=result.scan_time,
+        signal_dbm=result.signal_dbm,
         gap_seconds=gap_seconds,
     )
 
