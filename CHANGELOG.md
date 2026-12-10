@@ -40,12 +40,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replaced `python-jose` with `PyJWT` for JWT handling: `python-jose` (PYSEC-2026-4298) and its `ecdsa` dependency (PYSEC-2026-1325) have no fixed release. Existing tokens remain valid.
 
 ### Changed
+- Removed settings that never had any effect: `arp.*`, `oui.*`, `alert.sound_enabled`, `database.vacuum_on_cleanup`, `monitor_mode.use_docker` and `monitor_mode.docker_image`. Configs containing them still load.
 - Removed `requirements.txt` and `requirements-dev.txt`: `pyproject.toml` and `uv.lock` are the only dependency sources, and the Ansible role installs from `pyproject.toml`.
 - GitLab's Windows test job now runs only with `scripts/push-via-gitlab.sh --windows`, cutting the pipeline from about 9 minutes to about 1. GitHub Actions still tests Windows on every push to `main`.
 - `config.yaml.example`: `api.auth_enabled` default changed from `false` to `true`.
 - `POST /api/v1/auth/token` rate limit tightened from 10/minute to 5/minute.
 
 ### Fixed
+- Monitor mode: captured devices are now stored, its settings are honoured, channel hopping works, and corrupted frames no longer create bogus devices.
+- SNMP and scanner plugins now run, and SNMP works with pysnmp 7. `snmp.target_hosts` and `scan.snmp_enabled` are honoured.
+- DHCP lease scanning results are now used.
+- Presence monitoring compares times in UTC, so watched devices no longer look gone or present because of the local timezone.
+- BLE scanning now runs on Windows and works with the default settings on Linux.
+- mDNS and SSDP now query every network adapter, so they find devices on PCs that also have a VPN or virtual adapter.
+- Windows: non-English console output no longer breaks scanners or logging, translated `arp`, `route` and `netsh` output is parsed, and the PC's own Bluetooth radio is no longer listed as a device.
+- Shutdown takes seconds instead of up to about 2 minutes, and a second signal exits immediately. mDNS scans are about three times faster.
 - The `net-sentry` command now works after installing: packages were built without the `src` package or dashboard templates, so it failed with `No module named 'src'`.
 - The Docker image now includes FastAPI, Uvicorn and the other project dependencies that were missing from `requirements.txt`, so the API can start in the container.
 - Vendor lookups no longer fail silently when scanner threads call `mac-vendor-lookup` at the same time, from a thread running an event loop, or after the event loop it adopted is closed.

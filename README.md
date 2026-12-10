@@ -23,8 +23,8 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 
 | Feature | Details |
 | --- | --- |
-| **WiFi scanning** | Discovers nearby access points (SSID, BSSID, signal, channel, encryption). Uses `netsh` on Windows, `nmcli`/`iw` on Linux |
-| **Bluetooth / BLE** | Classic Bluetooth via PowerShell (Windows) or BlueZ; BLE via `bleak` on Linux |
+| **WiFi scanning** | Discovers nearby access points (SSID, BSSID, signal, channel, encryption). Uses `netsh` on Windows, `nmcli`/`iw` on Linux. Lists access points, not the devices connected to them |
+| **Bluetooth / BLE** | BLE discovery of nearby devices via `bleak` on Windows and Linux. On Windows, also lists Bluetooth devices the PC already knows, such as paired ones |
 | **ARP table** | Reads the kernel ARP cache for currently-reachable LAN devices |
 | **Ping sweep** | ICMP sweep of configured subnets (useful in NAT/WSL2 setups) |
 | **Network segments** | Label subnets (`192.168.1.0/24` → `"office"`) for display grouping |
@@ -33,8 +33,8 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 | **SSDP / UPnP** | Discovers UPnP-advertising devices |
 | **NetBIOS** | Reverse-resolves Windows hostnames from IP |
 | **IPv6 NDP** | Reads IPv6 neighbour discovery table |
-| **Monitor mode** | Passive 802.11 packet capture via Scapy (Linux / Docker) |
-| **SNMP** | Polls SNMP-capable devices for system description |
+| **Monitor mode** | Passive 802.11 capture via Scapy, including devices not connected to any network (Linux, with a suitable adapter) |
+| **SNMP** | Polls SNMP-capable devices for system description (set `snmp.enabled` and `snmp.subnet` or `snmp.target_hosts`) |
 | **Home Assistant** | Enriches device names and areas from HA `device_tracker.*` entities |
 | **OUI vendor lookup** | Maps MAC OUI prefix to manufacturer name |
 | **Visibility windows** | Only start/end of each presence window is stored (efficient, not every ping) |
@@ -43,7 +43,7 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 | **Prometheus metrics** | Scraped at `http://localhost:8000/metrics` |
 | **Grafana dashboard** | Pre-provisioned dashboard (included in repo) |
 | **MQTT** | Publishes device events to an MQTT broker |
-| **Alerts** | Log, sound or webhook (Slack / PagerDuty format) on new device discovery |
+| **Alerts** | Log or webhook (Slack / PagerDuty format) on new device discovery |
 | **Presence monitoring** | Notifies when a watched device appears or disappears after a stable period |
 | **DHCP leases** | Imports device and hostname info from ISC DHCP lease files |
 | **Whitelist** | Mark trusted devices; unknown devices are flagged |
@@ -60,9 +60,9 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 ### Prerequisites
 
 - Python 3.13+
-- Linux (recommended) or Windows
-- For Bluetooth scanning: BlueZ (Linux) or PowerShell (Windows)
-- For monitor mode: compatible wireless adapter in monitor mode + Scapy (`pip install -e ".[monitor]"`)
+- Windows or Linux. Under WSL or in a container on Windows, Net Sentry cannot see your LAN, WiFi or Bluetooth, so run it directly on Windows
+- For BLE scanning: Bluetooth turned on, and BlueZ on Linux
+- For monitor mode (Linux only): a wireless adapter that supports it + Scapy (`pip install -e ".[monitor]"`). See [Monitor mode](#monitor-mode)
 
 ### Install
 
@@ -180,6 +180,32 @@ mqtt:
   broker_port: 1883
   topic_prefix: "net-sentry"
 ```
+
+### Monitor mode
+
+Monitor mode also finds devices that are not connected to any network. It only runs on Linux, and most
+built-in adapters do not support it. Put the adapter in monitor mode first, then enable the scanner:
+
+```bash
+pip install -e ".[monitor]"
+sudo ip link set wlan1 down
+sudo iw dev wlan1 set type monitor
+sudo ip link set wlan1 up
+```
+
+```yaml
+scan:
+  monitor_mode_enabled: true
+monitor_mode:
+  interface: "wlan1"
+  channel_hop: true             # Needs iw and CAP_NET_ADMIN
+  hop_interval_seconds: 0.5
+  capture_duration_seconds: 30
+```
+
+Capturing needs root or `CAP_NET_RAW`. It also picks up devices that are not yours, so check that this
+is allowed where you are. Phones randomize their MAC addresses while probing, so one phone can appear
+as several devices.
 
 ---
 
