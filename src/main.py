@@ -395,6 +395,7 @@ class _ScanData:
         "netbios_names",
         "ipv6_neighbors",
         "monitor_devices",
+        "dhcp_devices",
     )
 
     def __init__(self) -> None:
@@ -407,6 +408,7 @@ class _ScanData:
         self.netbios_names: dict[str, str] = {}
         self.ipv6_neighbors: list[Ipv6Neighbor] = []
         self.monitor_devices: list[MonitorModeDevice] = []
+        self.dhcp_devices: list[NetworkDevice] = []
 
 
 @dataclass
@@ -491,6 +493,8 @@ def _dispatch_scanner_result(name: str, result: list, data: "_ScanData") -> None
         data.ipv6_neighbors = result
     elif name == "Monitor":
         data.monitor_devices = result
+    elif name == "DHCP":
+        data.dhcp_devices = result
 
 
 def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False) -> _ScanData:
@@ -538,6 +542,10 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
         refreshed_arp = _run_scanner("ARP refresh", scan_arp_table)
         data.arp_devices = _merge_network_devices_by_mac(data.arp_devices, refreshed_arp)
         logger.info("ARP refresh finished: %d total ARP device(s).", len(data.arp_devices))
+
+    # Merge after any ARP refresh, with ARP last so a live address beats the one in a lease.
+    if data.dhcp_devices:
+        data.arp_devices = _merge_network_devices_by_mac(data.dhcp_devices, data.arp_devices)
 
     data.ping_sweep_devices = _drop_ping_sweep_devices_with_arp_match(
         data.arp_devices,
