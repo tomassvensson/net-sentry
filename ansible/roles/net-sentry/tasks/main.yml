@@ -108,7 +108,7 @@
     dest: /etc/systemd/system/net-sentry.service
     owner: root
     group: root
-    mode: "0644"
+    mode: "0640"
   become: true
   notify:
     - Reload systemd

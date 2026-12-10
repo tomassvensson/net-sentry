@@ -31,7 +31,8 @@ services:
   #
   # Access:
   #   Prometheus: http://localhost:9090
-  #   Grafana:    http://localhost:3000  (default login: admin / admin)
+  #   Grafana:    http://localhost:3000  (login: admin / GF_SECURITY_ADMIN_PASSWORD from .env;
+  #               if unset, admin / admin and Grafana asks you to change it on first login)
   #
   # Net Sentry metrics are at http://localhost:8000/metrics
   # The Grafana dashboard is auto-provisioned from grafana/provisioning/
@@ -61,7 +62,7 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_PASSWORD
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana_data:/var/lib/grafana
@@ -70,13 +71,14 @@ services:
   # -------------------------------------------------------------------------
   # "postgres" profile — PostgreSQL for heavier usage
   #
-  # Bring up with Postgres:
+  # Set POSTGRES_PASSWORD and PGADMIN_DEFAULT_PASSWORD in .env (see .env.example);
+  # both containers refuse to start without them. Then bring up with Postgres:
   #   docker compose --profile postgres up
   #
   # Set the database URL in config.yaml or environment:
-  #   DATABASE_URL=postgresql+pg8000://net-sentry:net-sentry@localhost:5432/net-sentry
+  #   DATABASE_URL=postgresql+pg8000://net-sentry:<POSTGRES_PASSWORD>@localhost:5432/net-sentry
   #
-  # Access pgAdmin: http://localhost:5050  (admin@net-sentry.local / admin)
+  # Access pgAdmin: http://localhost:5050  (admin@net-sentry.local / PGADMIN_DEFAULT_PASSWORD)
   # -------------------------------------------------------------------------
   postgres:
     image: postgres:16-alpine
@@ -87,7 +89,7 @@ services:
       - "5432:5432"
     environment:
       - POSTGRES_USER=net-sentry
-      - POSTGRES_PASSWORD=net-sentry
+      - POSTGRES_PASSWORD
       - POSTGRES_DB=net-sentry
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -106,7 +108,7 @@ services:
       - "5050:80"
     environment:
       - PGADMIN_DEFAULT_EMAIL=admin@net-sentry.local
-      - PGADMIN_DEFAULT_PASSWORD=admin
+      - PGADMIN_DEFAULT_PASSWORD
     volumes:
       - pgadmin_data:/var/lib/pgadmin
     depends_on:
