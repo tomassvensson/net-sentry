@@ -125,6 +125,14 @@ ignore_errors = true
 requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
+# The code imports itself as the "src" package, so keep that name when installed.
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
+
+[tool.setuptools.package-data]
+src = ["templates/**", "static/**", "data/*"]
+
 [tool.coverage.run]
 source = ["src"]
 omit = ["tests/*"]
