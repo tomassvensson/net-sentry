@@ -40,10 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replaced `python-jose` with `PyJWT` for JWT handling: `python-jose` (PYSEC-2026-4298) and its `ecdsa` dependency (PYSEC-2026-1325) have no fixed release. Existing tokens remain valid.
 
 ### Changed
+- Removed `requirements.txt` and `requirements-dev.txt`: `pyproject.toml` and `uv.lock` are the only dependency sources, and the Ansible role installs from `pyproject.toml`.
+- GitLab's Windows test job now runs only with `scripts/push-via-gitlab.sh --windows`, cutting the pipeline from about 9 minutes to about 1. GitHub Actions still tests Windows on every push to `main`.
 - `config.yaml.example`: `api.auth_enabled` default changed from `false` to `true`.
 - `POST /api/v1/auth/token` rate limit tightened from 10/minute to 5/minute.
 
 ### Fixed
+- The `net-sentry` command now works after installing: packages were built without the `src` package or dashboard templates, so it failed with `No module named 'src'`.
 - The Docker image now includes FastAPI, Uvicorn and the other project dependencies that were missing from `requirements.txt`, so the API can start in the container.
 - Vendor lookups no longer fail silently when scanner threads call `mac-vendor-lookup` at the same time, from a thread running an event loop, or after the event loop it adopted is closed.
 - `scripts/push-via-gitlab.sh` no longer exits silently when the GitLab project does not exist yet.

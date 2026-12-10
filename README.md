@@ -43,10 +43,14 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 | **Prometheus metrics** | Scraped at `http://localhost:8000/metrics` |
 | **Grafana dashboard** | Pre-provisioned dashboard (included in repo) |
 | **MQTT** | Publishes device events to an MQTT broker |
-| **Alerts** | Log / sound on new device discovery |
+| **Alerts** | Log, sound or webhook (Slack / PagerDuty format) on new device discovery |
+| **Presence monitoring** | Notifies when a watched device appears or disappears after a stable period |
+| **DHCP leases** | Imports device and hostname info from ISC DHCP lease files |
 | **Whitelist** | Mark trusted devices; unknown devices are flagged |
 | **Export** | CSV and JSON export via CLI flag or API endpoint |
-| **Alembic migrations** | Schema is versioned; upgrades run automatically |
+| **Alembic migrations** | Schema is versioned with Alembic; missing tables and columns are also added at startup |
+| **Observability** | Optional JSON logging and OpenTelemetry tracing |
+| **Scanner plugins** | Third-party scanners register through Python entry points |
 | **Docker** | Single-container scanner + optional Prometheus/Grafana stack |
 
 ---
@@ -55,10 +59,10 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 
 ### Prerequisites
 
-- Python 3.10+
+- Python 3.13+
 - Linux (recommended) or Windows
 - For Bluetooth scanning: BlueZ (Linux) or PowerShell (Windows)
-- For monitor mode: compatible wireless adapter in monitor mode + Scapy
+- For monitor mode: compatible wireless adapter in monitor mode + Scapy (`pip install -e ".[monitor]"`)
 
 ### Install
 
@@ -75,6 +79,8 @@ pip install -e ".[dev]"
 cp config.yaml.example config.yaml
 # edit config.yaml as needed
 ```
+
+Or install the exact versions CI uses with [uv](https://docs.astral.sh/uv/): `uv sync --extra dev`.
 
 ### Run a single scan
 
@@ -166,7 +172,7 @@ api:
   enabled: true
   host: "0.0.0.0"
   port: 8000
-  auth_enabled: false     # set true + configure api_users for production
+  auth_enabled: true      # on in config.yaml.example; off if the key is missing from your config
 
 mqtt:
   enabled: false
@@ -224,27 +230,37 @@ curl -H 'Authorization: Bearer <token>' \
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/api/v1/health` | Liveness check -> `{"status":"ok"}` |
+| `GET` | `/api/v1/health` | Health check -> `{"status":"healthy", ...}`, including database connectivity |
 | `GET` | `/api/v1/devices` | List all known devices (supports `limit`/`offset`) |
-| `GET` | `/api/v1/devices/{mac}` | Single device with visibility history |
-| `DELETE` | `/api/v1/devices/{mac}` | Remove a device record |
-| `GET` | `/api/v1/windows` | List visibility windows |
-| `GET` | `/api/v1/export/csv` | Export all devices as CSV |
-| `GET` | `/api/v1/export/json` | Export all devices as JSON |
+| `GET` | `/api/v1/devices/{mac}` | Single device |
+| `GET` | `/api/v1/devices/{mac}/windows` | Visibility windows for a device |
+| `GET` | `/api/v1/devices/{mac}/timeline` | Timeline data for a device |
+| `GET` | `/api/v1/devices/{mac}/merge-candidates` | Possible duplicates of a randomized-MAC device |
+| `PATCH` | `/api/v1/devices/{mac}/notes` | Update a device's notes |
+| `POST` | `/api/v1/devices/{mac}/photo` | Upload a device photo |
+| `GET` | `/api/v1/summary` | Summary statistics |
+| `GET` | `/api/v1/export/devices.csv` | Export all devices as CSV |
+| `GET` | `/api/v1/export/devices.json` | Export all devices as JSON |
+| `GET` | `/api/v1/export/windows.csv` | Export visibility windows as CSV |
 | `POST` | `/api/v1/auth/token` | Obtain JWT (when auth enabled) |
 | `GET` | `/metrics` | Prometheus metrics (no auth) |
 | `GET` | `/` | HTMX web dashboard |
 | `GET` | `/devices/{mac}` | Device detail page |
+| `GET` | `/devices/{mac}/timeline` | Device timeline page |
 
 ---
 
 ## Metrics & Observability
 
-Net Sentry exposes Prometheus metrics at `/metrics`:
+Net Sentry exposes Prometheus metrics at `/metrics`, including:
 
 - `net_sentry_devices_total` — gauge of known devices by type
+- `net_sentry_new_devices_total` — counter of newly discovered devices
 - `net_sentry_scans_total` — scan cycle counter
+- `net_sentry_scan_errors_total` — scan errors by scanner
 - `net_sentry_scan_duration_seconds` — scan latency histogram
+
+See `src/metrics.py` for the full list.
 
 ### Grafana
 
@@ -274,7 +290,8 @@ docker compose -f docker-compose.yml -f docker-compose.windows.yml up net-sentry
 ```yaml
 # docker-compose.yml is already in the repo
 # Prometheus: http://localhost:9090
-# Grafana:    http://localhost:3000  (admin / admin)
+# Grafana:    http://localhost:3000  (admin / GF_SECURITY_ADMIN_PASSWORD from .env;
+#             if unset, admin / admin and Grafana asks for a new password on first login)
 ```
 
 ```bash
@@ -284,9 +301,10 @@ docker compose --profile dashboards up
 ### With PostgreSQL
 
 ```bash
+# First set POSTGRES_PASSWORD and PGADMIN_DEFAULT_PASSWORD in .env (see .env.example);
+# Postgres and pgAdmin need them to start.
 docker compose --profile postgres up
-# First set POSTGRES_PASSWORD and PGADMIN_DEFAULT_PASSWORD in .env (see .env.example)
-# Set DATABASE_URL=postgresql+pg8000://net-sentry:<POSTGRES_PASSWORD>@localhost:5432/net-sentry
+# Then set DATABASE_URL=postgresql+pg8000://net-sentry:<POSTGRES_PASSWORD>@localhost:5432/net-sentry
 ```
 
 ---
@@ -303,7 +321,9 @@ alembic upgrade head
 alembic revision --autogenerate -m "my change"
 ```
 
-Migrations run automatically at startup via `init_database()`.
+At startup, `init_database()` creates missing tables and adds missing columns, but does not run
+Alembic migrations. Run `alembic upgrade head` yourself after upgrading. See
+[docs/database-migrations.md](docs/database-migrations.md).
 
 ---
 
@@ -311,7 +331,7 @@ Migrations run automatically at startup via `init_database()`.
 
 ### Pre-commit hooks
 
-Pre-commit hooks run ruff, mypy, and trailing-whitespace checks before each commit.
+Pre-commit hooks run ruff (lint and format), mypy, and bandit before each commit.
 
 ```bash
 # Install hooks (once per clone)
@@ -334,14 +354,23 @@ pre-commit autoupdate
 GitHub only receives commits that already passed CI on GitLab. Instead of `git push`, run:
 
 ```bash
-scripts/push-via-gitlab.sh              # GitLab pipeline -> green -> push to GitHub -> watch Actions
-scripts/push-via-gitlab.sh --no-windows # skip the slow Windows job on GitLab
+scripts/push-via-gitlab.sh               # GitLab pipeline -> green -> push to GitHub -> watch Actions
+scripts/push-via-gitlab.sh --windows     # also run the slow Windows tests on GitLab first
 scripts/push-via-gitlab.sh --gitlab-only
 ```
 
+The default run takes about 4 minutes. GitLab skips Windows unless you pass `--windows`, so a
+Windows-only failure first shows up on GitHub, after the commit has reached `main`.
+
 On failure the script prints the failing jobs' logs and does not touch GitHub.
-`.gitlab-ci.yml` mirrors `.github/workflows/ci.yml` job for job (SonarCloud, CodeQL, ZAP,
-Lighthouse and the Docker-based jobs stay GitHub-only); keep the two in sync when changing CI.
+`.gitlab-ci.yml` mirrors `.github/workflows/ci.yml` (SonarCloud, CodeQL, ZAP, Lighthouse and the
+Docker-based jobs stay GitHub-only); keep the two in sync when changing CI.
+
+### SonarCloud on a fork
+
+`sonar-project.properties` points at the main project. To scan a fork with its own SonarCloud project,
+add the `SONAR_TOKEN` secret and set the `SONAR_PROJECT_KEY` and `SONAR_ORGANIZATION` repository
+variables. The scan is skipped when no token is set.
 
 ### Running checks locally
 
@@ -364,8 +393,10 @@ pytest --cov=src --cov-report=term-missing
 
 ## Security
 
-- JWT authentication on the API is **disabled by default** for ease of local use.
-  Enable it for any internet-facing deployment.
+- JWT authentication on the API is **enabled in `config.yaml.example`**, but off if `api.auth_enabled`
+  is missing from your config. Keep it on for any internet-facing deployment. Net Sentry replaces the
+  placeholder `jwt_secret` with a generated one at startup.
+- Docker Compose has no default PostgreSQL or pgAdmin password: set them in `.env`.
 - The scanner requires `NET_ADMIN` / `NET_RAW` capabilities (or root) for raw-socket operations.
   The Docker container is **not** run in `privileged` mode by default.
 - See [SECURITY.md](SECURITY.md) for the vulnerability disclosure policy.
@@ -382,9 +413,14 @@ net-sentry/
 │   ├── models.py          # SQLAlchemy ORM models (Device, VisibilityWindow)
 │   ├── database.py        # DB init, session factory, retention
 │   ├── device_tracker.py  # Visibility window logic
+│   ├── mac_merge.py       # Randomized-MAC merge candidates
+│   ├── presence_monitor.py  # Watched-device appear/disappear notifications
 │   ├── api.py             # FastAPI application (REST + HTMX dashboard)
 │   ├── auth.py            # JWT auth helpers
+│   ├── templates/, static/  # Dashboard HTML and assets
 │   ├── metrics.py         # Prometheus metrics
+│   ├── tracing.py         # OpenTelemetry tracing
+│   ├── logging_setup.py   # Plain and JSON logging
 │   ├── wifi_scanner.py    # WiFi scanning
 │   ├── bluetooth_scanner.py  # Classic BT + BLE
 │   ├── network_discovery.py  # ARP table + ping sweep (network_segment support)
@@ -394,6 +430,8 @@ net-sentry/
 │   ├── ssdp_scanner.py    # SSDP/UPnP
 │   ├── netbios_scanner.py # NetBIOS name resolution
 │   ├── ipv6_scanner.py    # IPv6 NDP table
+│   ├── dhcp_scanner.py    # ISC DHCP lease files
+│   ├── scanner_plugin.py  # Third-party scanner plugin interface
 │   ├── monitor_scanner.py # 802.11 monitor mode (Scapy)
 │   ├── snmp_scanner.py    # SNMP polling
 │   ├── mqtt_publisher.py  # MQTT event publishing
@@ -406,7 +444,9 @@ net-sentry/
 ├── tests/                 # pytest unit + integration + E2E tests
 ├── grafana/               # Grafana provisioning
 ├── prometheus/            # Prometheus config
-├── docs/                  # Architecture decision records
+├── ansible/               # Deployment role
+├── scripts/               # Push, pre-push and OUI update scripts
+├── docs/                  # Architecture, migrations, decision records
 └── docker-compose.yml
 ```
 
