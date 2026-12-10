@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from src.oui_lookup import is_multicast_mac, normalize_mac
+from src.platform_utils import console_encoding
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +60,8 @@ def _scan_windows() -> list[Ipv6Neighbor]:
         ["netsh", "interface", "ipv6", "show", "neighbors"],
         capture_output=True,
         text=True,
+        encoding=console_encoding(),
+        errors="replace",
         timeout=30,
     )
 
@@ -89,7 +92,8 @@ def _parse_windows_output(output: str) -> list[Ipv6Neighbor]:
     scan_time = datetime.now(UTC)
 
     # Match "Interface N: <name>"
-    iface_pattern = re.compile(r"^Interface\s+\d+:\s+(\S.*)$", re.IGNORECASE)
+    # The label is translated (German: "Schnittstelle").
+    iface_pattern = re.compile(r"^\S+\s+\d+:\s+(\S.*)$")
     # Match IPv6 + MAC line
     entry_pattern = re.compile(
         r"^\s*([\da-fA-F:%.]+)\s+([\da-fA-F]{2}(?:-[\da-fA-F]{2}){5})\s+(\S+)",
@@ -136,6 +140,8 @@ def _scan_linux() -> list[Ipv6Neighbor]:
         ["ip", "-6", "neigh", "show"],
         capture_output=True,
         text=True,
+        encoding=console_encoding(),
+        errors="replace",
         timeout=30,
     )
 

@@ -370,3 +370,10 @@ class TestMainIntegration:
         # The access point's randomized-looking address raises no alert; the client's real one does.
         alerted = [call.kwargs["mac_address"] for call in alerts.on_new_device.call_args_list]
         assert alerted == ["AC:BC:32:CC:DD:02"]
+
+
+def test_other_platforms_explain_that_monitor_mode_is_linux_only() -> None:
+    from src.monitor_scanner import _interface_problem
+
+    with patch("src.monitor_scanner.platform.system", return_value="Windows"):
+        assert "only supported on Linux" in _interface_problem("Wi-Fi")

@@ -42,6 +42,7 @@ from src.models import Device, VisibilityWindow
 from src.monitor_scanner import MonitorModeDevice
 from src.network_discovery import NetworkDevice, discover_subnets_from_routing_table, ping_sweep, scan_arp_table
 from src.oui_lookup import is_multicast_mac, is_randomized_mac, lookup_vendor
+from src.platform_utils import configure_output_streams
 from src.port_scanner import OpenPort, decode_open_ports, encode_open_ports, scan_host_ports
 from src.presence_monitor import PresenceMonitor
 from src.ssdp_scanner import SsdpDevice
@@ -280,6 +281,8 @@ def _run_continuous_scan(
     )
     signal.signal(signal.SIGINT, _handle_shutdown)
     signal.signal(signal.SIGTERM, _handle_shutdown)
+    if hasattr(signal, "SIGBREAK"):  # Ctrl+Break on Windows
+        signal.signal(signal.SIGBREAK, _handle_shutdown)
 
     scan_number = 0
     while not _shutdown_requested:
@@ -1539,6 +1542,7 @@ def main() -> None:
     - ``--export <csv|json>``: Dump all devices to stdout and exit.
     - ``--output <path>``: Write export to file instead of stdout.
     """
+    configure_output_streams()
     # Pre-parse scan-control flags (ignore unknown so --export still works below)
     import argparse as _ap
 

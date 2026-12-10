@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from src.oui_lookup import is_randomized_mac, lookup_vendor, normalize_mac
+from src.platform_utils import console_encoding
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +81,10 @@ foreach ($dev in $btDevices) {
 
 # Method 2: WMI Bluetooth devices
 $wmiDevices = Get-CimInstance -Namespace root/cimv2 -ClassName Win32_PnPEntity -ErrorAction SilentlyContinue |
-    Where-Object { $_.PNPClass -eq 'Bluetooth' -or $_.Name -match 'Bluetooth' }
+    Where-Object {
+        ($_.PNPClass -eq 'Bluetooth' -or $_.Name -match 'Bluetooth') -and
+        $_.DeviceID -notmatch '^SWD\\RADIO'  # This PC's own radio, not a nearby device
+    }
 
 foreach ($dev in $wmiDevices) {
     $instanceId = $dev.DeviceID
@@ -143,6 +147,8 @@ def _scan_windows_bluetooth_devices() -> list[BluetoothDevice]:
             ["powershell", "-NoProfile", "-Command", _BT_DISCOVERY_SCRIPT],
             capture_output=True,
             text=True,
+            encoding=console_encoding(),
+            errors="replace",
             timeout=30,
             check=False,
         )
@@ -203,8 +209,10 @@ def scan_ble_devices(
 async def _discover_ble_devices(
     timeout_seconds: float,
     scanning_mode: Literal["active", "passive"] = "passive",
-) -> list[Any]:
-    """Run a bleak discovery round and return the raw device list.
+) -> dict[str, Any]:
+    """Run a bleak discovery round and return devices with their advertisement data.
+
+    Windows often only has a device's name in the advertisement, not on the device object.
 
     Args:
         timeout_seconds: Scan duration.
@@ -213,22 +221,24 @@ async def _discover_ble_devices(
     from bleak import BleakScanner
 
     scanner = BleakScanner(scanning_mode=scanning_mode)
-    return list(await scanner.discover(timeout=timeout_seconds))
+    return dict(await scanner.discover(timeout=timeout_seconds, return_adv=True))
 
 
-def _run_ble_discovery(timeout_seconds: float, scanning_mode: Literal["active", "passive"] = "passive") -> list[Any]:
+def _run_ble_discovery(
+    timeout_seconds: float, scanning_mode: Literal["active", "passive"] = "passive"
+) -> dict[str, Any]:
     """Run BLE discovery even when the current thread already has an event loop."""
     try:
         asyncio.get_running_loop()
     except RuntimeError:
         return asyncio.run(_discover_ble_devices(timeout_seconds, scanning_mode=scanning_mode))
 
-    result: list[Any] = []
+    result: dict[str, Any] = {}
     error: list[Exception] = []
 
     def _runner() -> None:
         try:
-            result.extend(asyncio.run(_discover_ble_devices(timeout_seconds, scanning_mode=scanning_mode)))
+            result.update(asyncio.run(_discover_ble_devices(timeout_seconds, scanning_mode=scanning_mode)))
         except Exception as exc:  # pragma: no cover  # NOSONAR
             error.append(exc)
 

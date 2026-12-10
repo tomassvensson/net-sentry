@@ -129,8 +129,7 @@ presence_watches: []
   #   notify_on_disappear: true
 
 # Requires scan.monitor_mode_enabled, the "monitor" extra (pip install "net-sentry[monitor]"), root or
-# CAP_NET_RAW, and an adapter already in monitor mode. Windows reports whether yours supports it with:
-#   netsh wlan show wirelesscapabilities
+# CAP_NET_RAW, and an adapter already in monitor mode. Linux only.
 monitor_mode:
   interface: "wlan0mon"
   channel_hop: true         # Uses iw and needs CAP_NET_ADMIN (Linux)

@@ -94,7 +94,7 @@ def is_scapy_available() -> bool:
 def _interface_problem(interface: str) -> str | None:
     """Return why *interface* cannot capture 802.11 frames, or ``None`` if it looks usable."""
     if platform.system().lower() != "linux":
-        return None
+        return "monitor mode capture is only supported on Linux"
     link_type_file = Path("/sys/class/net") / interface / "type"
     try:
         link_type = link_type_file.read_text(encoding="ascii").strip()

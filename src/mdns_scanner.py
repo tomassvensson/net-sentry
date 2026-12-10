@@ -6,6 +6,7 @@ commonly used by printers, IoT devices, Apple devices, etc.
 Uses only Python standard library — no external dependencies.
 """
 
+import contextlib
 import logging
 import select
 import socket
@@ -16,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from src.oui_lookup import is_randomized_mac, lookup_vendor
+from src.platform_utils import console_encoding, multicast_interface_addresses, open_multicast_socket
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +60,7 @@ _SERVICE_TYPES: list[str] = [
 ]
 
 # Timeout for mDNS browsing in seconds
-_BROWSE_TIMEOUT = 5.0
+_BROWSE_TIMEOUT = 1.5
 
 
 @dataclass
@@ -77,7 +79,7 @@ class MdnsDevice:
     scan_time: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
-def _discover_dynamic_service_types(sock: socket.socket, timeout: float) -> list[str]:
+def _discover_dynamic_service_types(sock: socket.socket | list[socket.socket], timeout: float) -> list[str]:
     """Query DNS-SD to discover service types not in the built-in list."""
     dynamic: list[str] = []
     enum_responses = _query_service_type(sock, _DNS_SD_SERVICES, timeout)
@@ -92,7 +94,7 @@ def _discover_dynamic_service_types(sock: socket.socket, timeout: float) -> list
 
 
 def _query_all_service_types(
-    sock: socket.socket,
+    sock: socket.socket | list[socket.socket],
     all_service_types: list[str],
     timeout: float,
     should_stop: Callable[[], bool] | None = None,
@@ -141,20 +143,21 @@ def scan_mdns_services(
     """
     logger.info("Starting mDNS service discovery (timeout=%.1fs per type)...", timeout)
 
-    sock = _create_mdns_socket()
-    if sock is None:
+    sockets = _create_mdns_sockets()
+    if not sockets:
         logger.warning("Cannot start mDNS scanner: failed to create socket")
         return []
 
     try:
-        dynamic_service_types = _discover_dynamic_service_types(sock, timeout)
+        dynamic_service_types = _discover_dynamic_service_types(sockets, timeout)
         if dynamic_service_types:
             logger.info("DNS-SD enumeration found %d additional service types", len(dynamic_service_types))
         all_service_types = allowed_types or list(_SERVICE_TYPES) + dynamic_service_types
         logger.info("mDNS querying %d service type(s).", len(all_service_types))
-        all_records, ptr_targets = _query_all_service_types(sock, all_service_types, timeout, should_stop)
+        all_records, ptr_targets = _query_all_service_types(sockets, all_service_types, timeout, should_stop)
     finally:
-        sock.close()
+        for sock in sockets:
+            sock.close()
 
     devices = _build_devices_from_records(all_records, ptr_targets, set())
     logger.info("mDNS discovery complete: found %d services.", len(devices))
@@ -366,16 +369,26 @@ def _parse_txt_rdata(rdata: bytes) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-def _create_mdns_socket() -> socket.socket | None:
+def _create_mdns_sockets() -> list[socket.socket]:
+    """Create one mDNS socket per local interface, or a single default one if none are known."""
+    interfaces: list[str | None] = list(multicast_interface_addresses()) or [None]
+    sockets = (_create_mdns_socket(interface) for interface in interfaces)
+    return [sock for sock in sockets if sock is not None]
+
+
+def _create_mdns_socket(interface: str | None = None) -> socket.socket | None:
     """Create a non-blocking UDP socket for mDNS multicast queries.
+
+    Args:
+        interface: Local IPv4 address to send through, or ``None`` to let the OS choose.
 
     Returns:
         Configured socket, or None on failure.
     """
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+        sock = open_multicast_socket(interface, ttl=255)
+        if sock is None:
+            return None
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
         sock.setblocking(False)
         return sock
@@ -385,14 +398,14 @@ def _create_mdns_socket() -> socket.socket | None:
 
 
 def _query_service_type(
-    sock: socket.socket,
+    sock: socket.socket | list[socket.socket],
     service_type: str,
     timeout: float,
 ) -> list[bytes]:
     """Send a PTR query and collect all responses within the timeout.
 
     Args:
-        sock: UDP socket (non-blocking).
+        sock: Non-blocking UDP socket, or one per interface to query them all.
         service_type: mDNS service type to query.
         timeout: How long to wait for responses (seconds).
 
@@ -402,22 +415,33 @@ def _query_service_type(
     query = _build_ptr_query(service_type)
     responses: list[bytes] = []
 
+    candidates = sock if isinstance(sock, list) else [sock]
+    sockets = [candidate for candidate in candidates if _send_query(candidate, query, service_type)]
+    if not sockets:
+        return responses
+
+    readable, _, _ = select.select(sockets, [], [], timeout)
+    while readable:
+        for ready in readable:
+            with contextlib.suppress(OSError):
+                responses.append(ready.recvfrom(4096)[0])
+                continue
+            sockets.remove(ready)
+        if not sockets:
+            break
+        readable, _, _ = select.select(sockets, [], [], 0)
+
+    return responses
+
+
+def _send_query(sock: socket.socket, query: bytes, service_type: str) -> bool:
+    """Send *query* to the mDNS group and return whether that succeeded."""
     try:
         sock.sendto(query, (_MDNS_ADDR, _MDNS_PORT))
     except OSError:
         logger.debug("Failed to send mDNS query for %s", service_type)
-        return responses
-
-    readable, _, _ = select.select([sock], [], [], timeout)
-    while readable:
-        try:
-            raw, _ = sock.recvfrom(4096)
-            responses.append(raw)
-        except OSError:
-            break
-        readable, _, _ = select.select([sock], [], [], 0)
-
-    return responses
+        return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -536,6 +560,8 @@ def _arp_lookup_mac(ip_address: str) -> str:
             ["arp", "-a", ip_address],
             capture_output=True,
             text=True,
+            encoding=console_encoding(),
+            errors="replace",
             timeout=5,
             check=False,
         )

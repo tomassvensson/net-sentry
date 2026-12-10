@@ -34,6 +34,8 @@ from datetime import UTC, datetime
 from ipaddress import IPv4Network
 from typing import Any
 
+from src.platform_utils import console_encoding
+
 logger = logging.getLogger(__name__)
 
 # Standard SNMP System MIB OIDs
@@ -87,6 +89,8 @@ def _resolve_mac_from_ip(ip_address: str) -> str | None:
             ["arp", "-n", ip_address],
             capture_output=True,
             text=True,
+            encoding=console_encoding(),
+            errors="replace",
             timeout=3,
         )
         # Look for a MAC address pattern in the output
