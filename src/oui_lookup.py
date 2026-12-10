@@ -11,12 +11,16 @@ The lookup strategy (highest priority first):
 
 from __future__ import annotations
 
+import asyncio
+import atexit
 import csv
 import functools
 import inspect
 import logging
 import re
+import threading
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -27,6 +31,10 @@ _OUI_CSV_PATH = Path(__file__).parent / "data" / "oui.csv"
 # Try to use mac_vendor_lookup if available, otherwise fall back to built-in
 _mac_lookup = None
 _INIT_ATTEMPTED = False
+_MAC_LOOKUP_INIT_LOCK = threading.Lock()
+# MacLookup's sync API blocks on one event loop, so it fails if called concurrently (scanners
+# use worker threads) or from a thread already running a loop. Give it a thread of its own.
+_MAC_LOOKUP_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mac-vendor-lookup")
 # Vendors loaded from the local OUI CSV (populated lazily on first use)
 _csv_vendors: dict[str, str] | None = None
 _CSV_LOAD_ATTEMPTED = False
@@ -80,24 +88,29 @@ def _init_mac_lookup() -> None:
     here (J: asyncio.get_event_loop deprecation fix).
     """
     global _mac_lookup, _INIT_ATTEMPTED
-    if _INIT_ATTEMPTED:
-        return
-    _INIT_ATTEMPTED = True
-    try:
-        from mac_vendor_lookup import MacLookup
+    with _MAC_LOOKUP_INIT_LOCK:
+        if _INIT_ATTEMPTED:
+            return
+        _INIT_ATTEMPTED = True
+        try:
+            from mac_vendor_lookup import MacLookup
 
-        with warnings.catch_warnings():
-            warnings.filterwarnings(
-                "ignore",
-                message="There is no current event loop",
-                category=DeprecationWarning,
-            )
-            _mac_lookup = MacLookup()
-        logger.info("MAC vendor lookup database loaded.")
-    except ImportError:
-        logger.warning("mac-vendor-lookup not installed. Vendor lookup will use built-in fallback.")
-    except Exception:
-        logger.exception("Failed to initialize MAC vendor lookup.")
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message="There is no current event loop",
+                    category=DeprecationWarning,
+                )
+                _mac_lookup = MacLookup()
+            # The constructor adopts the thread's current loop, which its owner may close.
+            private_loop = asyncio.new_event_loop()
+            atexit.register(private_loop.close)
+            _mac_lookup.loop = private_loop
+            logger.info("MAC vendor lookup database loaded.")
+        except ImportError:
+            logger.warning("mac-vendor-lookup not installed. Vendor lookup will use built-in fallback.")
+        except Exception:
+            logger.exception("Failed to initialize MAC vendor lookup.")
 
 
 # Vendor name constants to avoid string duplication
@@ -762,7 +775,7 @@ def _try_mac_vendor_lookup(normalized: str) -> str | None:
         if inspect.iscoroutinefunction(lookup):
             logger.debug("mac-vendor-lookup uses async lookup; trying CSV fallback.")
             return None
-        lookup_result = lookup(normalized)
+        lookup_result = _MAC_LOOKUP_EXECUTOR.submit(lookup, normalized).result()
         if inspect.isawaitable(lookup_result):
             close = getattr(lookup_result, "close", None)
             if callable(close):
