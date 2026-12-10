@@ -25,6 +25,7 @@ variables:
   PYTHON_VERSION: "3.13"
   PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_ROOT_USER_ACTION: "ignore"
 
 .python:
   stage: check

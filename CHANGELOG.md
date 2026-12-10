@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /api/v1/auth/token` rate limit tightened from 10/minute to 5/minute.
 
 ### Fixed
+- Vendor lookups no longer fail silently when scanner threads call `mac-vendor-lookup` at the same time, from a thread running an event loop, or after the event loop it adopted is closed.
+- `scripts/push-via-gitlab.sh` no longer exits silently when the GitLab project does not exist yet.
+- Resolved build, test and CI deprecation warnings: SPDX `license` field (setuptools >= 77), `httpx2` for the Starlette test client, Alembic `path_separator`, pytest-asyncio fixture loop scope, Lighthouse CI 0.17 on Node 24, and SQLite connections left open by tests.
 - CSP header already present in `SecurityHeadersMiddleware` (no change needed).
 - Multi-arch Docker image already built for `linux/amd64` and `linux/arm64` (no change needed).
 - `ruff-format` hook already present in `.pre-commit-config.yaml` (no change needed).

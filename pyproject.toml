@@ -4,7 +4,8 @@ version = "0.1.0"
 description = "Net Sentry — Track WiFi, Bluetooth, and network device visibility over time"
 requires-python = ">= 3.13"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 
 dependencies = [
     "sqlalchemy>=2.0",
@@ -37,7 +38,7 @@ dev = [
     "mypy==2.1.0",
     "types-pyyaml>=6.0",
     "types-tabulate>=0.9",
-    "httpx>=0.27.0",
+    "httpx2>=2.18.1",
     "bandit>=1.7",
     "pre-commit>=3.7",
     # Integration tests (TestContainers)
@@ -79,6 +80,7 @@ snmp = "src.snmp_scanner:SnmpScanner"
 testpaths = ["tests"]
 addopts = "--tb=short -q --timeout=30"
 asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: integration tests requiring Docker (deselect with -m 'not integration')",
     "e2e: end-to-end browser tests requiring Playwright (deselect with -m 'not e2e')",
@@ -115,7 +117,7 @@ module = ["alembic.*", "alembic.versions.*"]
 ignore_errors = true
 
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.coverage.run]
