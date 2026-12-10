@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CHANGELOG.md` (this file) and PyPI publish trigger on GitHub Release events.
 - `[observability]` optional extra documented in `README.md`.
 
+### Security
+- Replaced `python-jose` with `PyJWT` for JWT handling: `python-jose` (PYSEC-2026-4298) and its `ecdsa` dependency (PYSEC-2026-1325) have no fixed release. Existing tokens remain valid.
+
 ### Changed
 - `config.yaml.example`: `api.auth_enabled` default changed from `false` to `true`.
 - `POST /api/v1/auth/token` rate limit tightened from 10/minute to 5/minute.

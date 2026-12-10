@@ -1,7 +1,7 @@
 """JWT authentication for the Net Sentry API.
 
 Provides:
-- Token creation and validation using python-jose (MIT licence).
+- Token creation and validation using PyJWT (MIT licence).
 - A FastAPI dependency ``require_auth`` that is a no-op when auth is
   disabled (``api.auth_enabled = false`` in config, which is the default).
 - ``/api/v1/auth/token`` login endpoint (OAuth2 password flow).
@@ -43,26 +43,24 @@ from fastapi.security import OAuth2PasswordBearer
 logger = logging.getLogger(__name__)
 
 # Lazy imports — only required when auth is enabled.
-# This avoids hard-failing if python-jose / bcrypt are not installed
+# This avoids hard-failing if PyJWT / bcrypt are not installed
 # while auth is disabled (default).
-_jose_jwt: Any = None
+_jwt: Any = None
 _bcrypt: Any = None
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token", auto_error=False)
 
 
-def _load_jose() -> Any:
-    global _jose_jwt  # noqa: PLW0603
-    if _jose_jwt is None:
+def _load_jwt() -> Any:
+    global _jwt  # noqa: PLW0603
+    if _jwt is None:
         try:
-            from jose import jwt as jose_jwt  # noqa: F401
+            import jwt as _jwt_mod
 
-            _jose_jwt = jose_jwt
+            _jwt = _jwt_mod
         except ImportError as exc:  # pragma: no cover
-            raise RuntimeError(
-                "python-jose is required for JWT auth. Install it with: pip install python-jose[cryptography]"
-            ) from exc
-    return _jose_jwt
+            raise RuntimeError("PyJWT is required for JWT auth. Install it with: pip install PyJWT[crypto]") from exc
+    return _jwt
 
 
 def _load_bcrypt() -> Any:
@@ -94,11 +92,11 @@ def create_access_token(
     Returns:
         Encoded JWT string.
     """
-    jose_jwt = _load_jose()
+    jwt = _load_jwt()
     payload = dict(data)
     expire = datetime.now(UTC) + timedelta(minutes=expires_minutes)
     payload["exp"] = expire
-    return cast("str", jose_jwt.encode(payload, secret, algorithm=algorithm))
+    return cast("str", jwt.encode(payload, secret, algorithm=algorithm))
 
 
 def decode_access_token(token: str, secret: str, algorithm: str = "HS256") -> dict[str, Any]:
@@ -115,12 +113,10 @@ def decode_access_token(token: str, secret: str, algorithm: str = "HS256") -> di
     Raises:
         HTTPException 401: If the token is invalid or expired.
     """
-    jose_jwt = _load_jose()
+    jwt = _load_jwt()
     try:
-        from jose import JWTError
-
-        return cast("dict[str, Any]", jose_jwt.decode(token, secret, algorithms=[algorithm]))
-    except JWTError as exc:
+        return cast("dict[str, Any]", jwt.decode(token, secret, algorithms=[algorithm]))
+    except jwt.PyJWTError as exc:
         logger.debug("JWT decode error: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
