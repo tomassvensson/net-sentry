@@ -16,10 +16,13 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy dependency files first for better layer caching
-COPY pyproject.toml requirements.txt ./
+COPY pyproject.toml uv.lock ./
 
-# Install Python dependencies
-RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
+# Install the locked Python dependencies from wheels only (no setup scripts run)
+COPY --from=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af /uv /usr/local/bin/uv
+RUN uv sync --frozen --no-cache --no-install-project --no-build --extra tracing --python-preference only-system && \
+    rm /usr/local/bin/uv
+ENV PATH="/app/.venv/bin:$PATH"
 
 # Copy application source
 COPY src/ src/

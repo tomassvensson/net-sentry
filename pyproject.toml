@@ -29,6 +29,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+tracing = [
+    "opentelemetry-sdk>=1.20",
+    "opentelemetry-instrumentation-fastapi>=0.41b0",
+]
 dev = [
     "pytest>=9.0.3",
     "pytest-cov>=4.1,<8.0",
@@ -40,6 +44,7 @@ dev = [
     "types-tabulate>=0.9",
     "httpx2>=2.18.1",
     "bandit>=1.7",
+    "pip-audit>=2.10.1",
     "pre-commit>=3.7",
     # Integration tests (TestContainers)
     "testcontainers[postgres]>=4.8.0",

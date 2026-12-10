@@ -16,14 +16,16 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 # v10.4.2
         with:
+          version: "0.13.13"
           python-version: "3.13"
+          activate-environment: true
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+        run: uv sync --frozen --extra dev
+      - name: Check uv.lock matches pyproject.toml
+        run: uv lock --check
       - name: Ruff lint
         run: ruff check src/ tests/ --output-format=github
       - name: Ruff format check
@@ -35,15 +37,14 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 # v10.4.2
         with:
+          version: "0.13.13"
           python-version: "3.13"
+          activate-environment: true
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
-          pip install types-tabulate
+        run: uv sync --frozen --extra dev
       - name: Mypy
         run: mypy src/ --ignore-missing-imports
 
@@ -58,15 +59,14 @@ jobs:
         python-version: ["3.13"]
     steps:
       - uses: actions/checkout@v6
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 # v10.4.2
         with:
+          version: "0.13.13"
           python-version: ${{ matrix.python-version }}
+          activate-environment: true
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
-          pip install types-tabulate
+        run: uv sync --frozen --extra dev
       - name: Run tests with coverage
         run: |
           pytest tests/ -m "not integration" --timeout=120 --cov=src --cov-report=xml --cov-report=term-missing
@@ -83,14 +83,14 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 # v10.4.2
         with:
+          version: "0.13.13"
           python-version: "3.13"
+          activate-environment: true
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+        run: uv sync --frozen --extra dev
       - name: Run integration tests (TestContainers)
         run: |
           pytest tests/test_database_integration.py -m integration -v --timeout=180
@@ -103,14 +103,14 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 # v10.4.2
         with:
+          version: "0.13.13"
           python-version: "3.13"
+          activate-environment: true
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+        run: uv sync --frozen --extra dev
       - name: Install Playwright browsers
         run: playwright install --with-deps chromium
       - name: Run E2E tests
@@ -124,20 +124,20 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 # v10.4.2
         with:
+          version: "0.13.13"
           python-version: "3.13"
+          activate-environment: true
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+        run: uv sync --frozen --extra dev
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
           node-version: "24"
       - name: Install Lighthouse CI
-        run: npm install -g @lhci/cli@0.17.x
+        run: npm install -g --ignore-scripts @lhci/cli@0.17.0
       - name: Run Lighthouse CI
         run: lhci autorun
         env:
@@ -164,7 +164,7 @@ jobs:
           name: coverage-report
       - name: SonarCloud Scan
         if: env.SONAR_TOKEN != ''
-        uses: SonarSource/sonarqube-scan-action@v8
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         with:
           args: >
             -Dsonar.host.url=https://sonarcloud.io
@@ -178,15 +178,14 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 # v10.4.2
         with:
+          version: "0.13.13"
           python-version: "3.13"
+          activate-environment: true
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
-          pip install pip-audit
+        run: uv sync --frozen --extra dev
       - name: pip-audit (known CVEs in dependencies)
         run: pip-audit --strict --desc on 2>&1 || true
       - name: Bandit SAST scan
@@ -200,7 +199,7 @@ jobs:
           name: bandit-report
           path: bandit-report.json
       - name: Trivy filesystem scan
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -211,7 +210,7 @@ jobs:
         run: docker build -t net-sentry:ci .
         continue-on-error: true
       - name: Trivy Docker image scan
-        uses: aquasecurity/trivy-action@master
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
           image-ref: net-sentry:ci
@@ -225,20 +224,20 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2 # v10.4.2
         with:
+          version: "0.13.13"
           python-version: "3.13"
+          activate-environment: true
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+        run: uv sync --frozen --extra dev
       - name: Start API server
         run: |
           uvicorn src.api:app --host 0.0.0.0 --port 8000 &
           sleep 5
       - name: OWASP ZAP Baseline Scan
-        uses: zaproxy/action-baseline@v0.15.0
+        uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
         with:
           target: "http://localhost:8000"
           rules_file_name: ""
