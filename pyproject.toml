@@ -128,7 +128,7 @@ module = ["scapy.*"]
 follow_imports = "skip"
 
 [build-system]
-requires = ["setuptools>=77.0"]
+requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"
 
 # The code imports itself as the "src" package, so keep that name when installed.
