@@ -366,11 +366,17 @@ On failure the script prints the failing jobs' logs and does not touch GitHub.
 `.gitlab-ci.yml` mirrors `.github/workflows/ci.yml` (SonarCloud, CodeQL, ZAP, Lighthouse and the
 Docker-based jobs stay GitHub-only); keep the two in sync when changing CI.
 
-### SonarCloud on a fork
+### SonarCloud authentication
 
-`sonar-project.properties` points at the main project. To scan a fork with its own SonarCloud project,
-add the `SONAR_TOKEN` secret and set the `SONAR_PROJECT_KEY` and `SONAR_ORGANIZATION` repository
-variables. The scan is skipped when no token is set.
+GitHub Actions uses secretless analysis: GitHub OIDC is exchanged for a short-lived,
+project-scoped SonarCloud token on each run. No `SONAR_TOKEN` secret or manual renewal is needed.
+Enable **Secretless analysis for GitHub Actions** in the SonarCloud organization's
+**Administration > Organization settings > Analysis**, and bind the project to its GitHub repository.
+
+`sonar-project.properties` points at the main project. To scan a fork with its own bound SonarCloud
+project, enable secretless analysis in that organization and set the `SONAR_PROJECT_KEY` repository
+variable. The authentication action supplies the organization key automatically. Unconfigured forks,
+pull requests from forks, and Dependabot runs skip the scan.
 
 ### Running checks locally
 
