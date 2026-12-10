@@ -38,8 +38,9 @@ from src.ipv6_scanner import Ipv6Neighbor, scan_ipv6_neighbors
 from src.logging_setup import setup_logging
 from src.mdns_scanner import MdnsDevice
 from src.models import Device, VisibilityWindow
+from src.monitor_scanner import MonitorModeDevice
 from src.network_discovery import NetworkDevice, discover_subnets_from_routing_table, ping_sweep, scan_arp_table
-from src.oui_lookup import is_multicast_mac, is_randomized_mac
+from src.oui_lookup import is_multicast_mac, is_randomized_mac, lookup_vendor
 from src.port_scanner import OpenPort, decode_open_ports, encode_open_ports, scan_host_ports
 from src.presence_monitor import PresenceMonitor
 from src.ssdp_scanner import SsdpDevice
@@ -405,7 +406,7 @@ class _ScanData:
         self.ssdp_devices: list[SsdpDevice] = []
         self.netbios_names: dict[str, str] = {}
         self.ipv6_neighbors: list[Ipv6Neighbor] = []
-        self.monitor_devices: list[object] = []  # MonitorModeDevice when scapy available
+        self.monitor_devices: list[MonitorModeDevice] = []
 
 
 @dataclass
@@ -466,7 +467,7 @@ def _build_scanner_tasks(
     if config.scan.ipv6_enabled:
         tasks["IPv6"] = scan_ipv6_neighbors
     if config.scan.monitor_mode_enabled:
-        tasks["Monitor"] = _import_and_scan_monitor
+        tasks["Monitor"] = lambda: _import_and_scan_monitor(config)
     if config.scan.dhcp_enabled:
         tasks["DHCP"] = lambda: _import_and_scan_dhcp(config.scan.dhcp_lease_file)
     return tasks
@@ -712,11 +713,17 @@ def _import_and_scan_ssdp() -> list[SsdpDevice]:
     return scan_ssdp_devices()
 
 
-def _import_and_scan_monitor() -> list[object]:
-    """Import and run the monitor mode scanner."""
+def _import_and_scan_monitor(config: AppConfig) -> list[MonitorModeDevice]:
+    """Import and run the monitor mode scanner with the configured settings."""
     from src.monitor_scanner import scan_monitor_mode
 
-    return scan_monitor_mode()  # type: ignore[return-value]
+    settings = config.monitor_mode
+    return scan_monitor_mode(
+        interface=settings.interface,
+        duration_seconds=settings.capture_duration_seconds,
+        channel_hop=settings.channel_hop,
+        hop_interval_seconds=settings.hop_interval_seconds,
+    )
 
 
 def _import_and_scan_dhcp(lease_file: str) -> list[NetworkDevice]:
@@ -811,6 +818,9 @@ def _store_scan_results(
 
     for ipv6_dev in data.ipv6_neighbors:
         _upsert_ipv6_device(session, ipv6_dev, whitelist, alert_mgr, gap)
+
+    for monitor_dev in data.monitor_devices:
+        _upsert_monitor_device(session, monitor_dev, whitelist, alert_mgr, gap)
 
     return wifi_results, bt_results
 
@@ -1178,6 +1188,66 @@ def _upsert_ssdp_device(
         session,
         mac_address=ssdp_dev.mac_address,
         scan_time=ssdp_dev.scan_time,
+        gap_seconds=gap_seconds,
+    )
+
+
+def _upsert_monitor_device(
+    session: DbSession,
+    monitor_dev: MonitorModeDevice,
+    whitelist: WhitelistManager,
+    alert_mgr: AlertManager,
+    gap_seconds: int,
+) -> None:
+    """Insert/update a device seen by the WiFi monitor mode scanner.
+
+    Args:
+        session: Database session.
+        monitor_dev: Device captured in monitor mode.
+        whitelist: Whitelist manager.
+        alert_mgr: Alert manager.
+        gap_seconds: Visibility gap threshold.
+    """
+    mac = monitor_dev.mac_address
+    existing = session.query(Device).filter_by(mac_address=mac).first()
+    probes = ", ".join(ssid for ssid in monitor_dev.probed_ssids if ssid)
+    extra_info = f"Probed SSIDs: {probes}" if probes else None
+    # A client's SSID is one it asked for, not one it belongs to, so only access points store it.
+    ssid = monitor_dev.ssid if monitor_dev.is_access_point else None
+
+    if existing is None:
+        device_type = "wifi_ap" if monitor_dev.is_access_point else "wifi_client"
+        vendor = lookup_vendor(mac)
+        session.add(
+            Device(
+                mac_address=mac,
+                device_type=device_type,
+                vendor=vendor,
+                ssid=ssid,
+                device_name=ssid,
+                channel=monitor_dev.channel,
+                extra_info=extra_info,
+            )
+        )
+        # Clients rotate randomized MACs, so alerting on them would report the same phone repeatedly.
+        if not is_randomized_mac(mac):
+            alert_mgr.on_new_device(
+                mac_address=mac,
+                device_type=device_type,
+                vendor=vendor,
+                device_name=ssid,
+                is_whitelisted=whitelist.is_known(mac),
+            )
+    else:
+        existing.ssid = ssid or existing.ssid
+        if extra_info and extra_info not in (existing.extra_info or ""):
+            existing.extra_info = f"{existing.extra_info} | {extra_info}" if existing.extra_info else extra_info
+
+    update_visibility(
+        session,
+        mac_address=mac,
+        scan_time=monitor_dev.scan_time,
+        signal_dbm=monitor_dev.signal_dbm,
         gap_seconds=gap_seconds,
     )
 

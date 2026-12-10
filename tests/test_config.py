@@ -165,10 +165,10 @@ class TestParseRawConfig:
 
     @pytest.mark.timeout(30)
     def test_monitor_mode_section(self) -> None:
-        raw = {"monitor_mode": {"interface": "wlan1", "use_docker": False}}
+        raw = {"monitor_mode": {"interface": "wlan1", "channel_hop": False}}
         config = _parse_raw_config(raw)
         assert config.monitor_mode.interface == "wlan1"
-        assert config.monitor_mode.use_docker is False
+        assert config.monitor_mode.channel_hop is False
 
     def test_presence_watches_section(self) -> None:
         raw = {

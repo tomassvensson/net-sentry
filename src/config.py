@@ -207,8 +207,6 @@ class MonitorModeConfig:
     """Monitor mode (scapy) settings."""
 
     interface: str = "wlan0mon"
-    use_docker: bool = True
-    docker_image: str = "net-sentry-monitor:latest"
     channel_hop: bool = True
     hop_interval_seconds: float = 0.5
     capture_duration_seconds: int = 30
@@ -639,8 +637,6 @@ def _apply_output_settings(raw: dict, config: AppConfig) -> None:
         mm = raw["monitor_mode"]
         config.monitor_mode = MonitorModeConfig(
             interface=mm.get("interface", config.monitor_mode.interface),
-            use_docker=mm.get("use_docker", config.monitor_mode.use_docker),
-            docker_image=mm.get("docker_image", config.monitor_mode.docker_image),
             channel_hop=mm.get("channel_hop", config.monitor_mode.channel_hop),
             hop_interval_seconds=mm.get("hop_interval_seconds", config.monitor_mode.hop_interval_seconds),
             capture_duration_seconds=mm.get("capture_duration_seconds", config.monitor_mode.capture_duration_seconds),
