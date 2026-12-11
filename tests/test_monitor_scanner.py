@@ -480,7 +480,7 @@ class TestWindowsMonitorMode:
 
         registry = MagicMock()
         registry.QueryValueEx.return_value = (enabled, 4)
-        with patch.dict("sys.modules", {"winreg": registry}):
+        with patch.dict("sys.modules", {"winreg": registry}), patch("src.monitor_scanner.sys.platform", "win32"):
             assert _windows_raw_capture_enabled() is bool(enabled)
 
     def test_missing_registry_option_is_disabled(self) -> None:
@@ -488,5 +488,5 @@ class TestWindowsMonitorMode:
 
         registry = MagicMock()
         registry.OpenKey.side_effect = OSError("not installed")
-        with patch.dict("sys.modules", {"winreg": registry}):
+        with patch.dict("sys.modules", {"winreg": registry}), patch("src.monitor_scanner.sys.platform", "win32"):
             assert _windows_raw_capture_enabled() is False

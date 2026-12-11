@@ -21,6 +21,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -132,6 +133,8 @@ def _windows_wlan_helper() -> str | None:
 
 def _windows_raw_capture_enabled() -> bool:
     """Check Npcap's raw 802.11 installation option without changing the driver."""
+    if sys.platform != "win32":
+        return False
     import winreg
 
     try:
