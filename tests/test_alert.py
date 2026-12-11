@@ -359,3 +359,43 @@ class TestOnReturningDevice:
         mgr.on_returning_device("AA:BB:CC:DD:EE:FF", "wifi_ap", 20.0)
         mgr.on_returning_device("AA:BB:CC:DD:EE:FF", "wifi_ap", 20.0)
         assert mgr.alert_count == 1
+
+
+class TestAlertLogPrivacy:
+    def test_returning_rules_and_cooldowns_do_not_log_private_identifiers(self, caplog, tmp_path) -> None:
+        from datetime import timedelta
+        from unittest.mock import patch
+
+        mac = "AA:BB:CC:DD:EE:FF"
+        unseen_mac = "10:20:30:40:50:60"
+        label = "Private Office Sensor"
+        log_path = tmp_path / "private-alerts.log"
+        rules = [
+            AlertRule(rule_type="time_window", start_hour=0, end_hour=24, label=label),
+            AlertRule(rule_type="disappearance", mac_address=mac, threshold_minutes=30, label=label),
+            AlertRule(rule_type="disappearance", mac_address=unseen_mac, threshold_minutes=30),
+        ]
+        manager = AlertManager(
+            AlertConfig(log_file=str(log_path), rules=rules, warn_returning_after_days=1, cooldown_seconds=300)
+        )
+        caplog.set_level(logging.DEBUG)
+        now = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+        with patch("src.alert.datetime") as clock:
+            clock.now.return_value = now
+            manager.on_new_device(mac, "network", vendor="Private Vendor", device_name=label)
+            manager.on_new_device(mac, "network")
+            manager.on_returning_device(mac, "network", days_absent=7)
+            manager.on_returning_device(mac, "network", days_absent=7)
+            manager.check_disappearance({mac: now - timedelta(minutes=60)})
+
+        for handler in logging.getLogger("net_sentry.alerts").handlers:
+            handler.flush()
+        for output in (caplog.text, log_path.read_text(encoding="utf-8")):
+            for private_value in (mac, unseen_mac, label, "Private Vendor"):
+                assert private_value not in output
+            assert "Returning" in output or "RETURNING" in output
+            assert "absent" in output
+            assert "never seen" in output or "never been seen" in output
+        assert "cooldown" in caplog.text
+        assert "Rule #1" in caplog.text
+        assert manager.alert_count == 5

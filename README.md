@@ -426,8 +426,12 @@ pytest --cov=src --cov-report=term-missing
 ## Security
 
 - JWT authentication on the API is **enabled in `config.yaml.example`**, but off if `api.auth_enabled`
-  is missing from your config. Keep it on for any internet-facing deployment. Net Sentry replaces the
-  placeholder `jwt_secret` with a generated one at startup.
+  is missing from your config. Keep it on for any internet-facing deployment. Set `NET_SENTRY_JWT_SECRET`
+  through your deployment's secret management to keep tokens valid across restarts. An unset or placeholder
+  key falls back to one random key held only in process memory; Net Sentry never writes generated keys to
+  configuration files. Tokens signed with the fallback key expire when the application restarts.
+- Alert logs omit device addresses, names, vendors, and private rule labels. Rule messages use their
+  one-based position in `alert.rules`; device observations remain available in the dashboard and database.
 - Docker Compose has no default PostgreSQL or pgAdmin password: set them in `.env`.
 - The scanner requires `NET_ADMIN` / `NET_RAW` capabilities (or root) for raw-socket operations.
   The Docker container is **not** run in `privileged` mode by default.

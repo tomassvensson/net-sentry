@@ -8,6 +8,7 @@ import logging
 import os
 import secrets
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
@@ -15,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_CONFIG_PATH = "config.yaml"
 # Placeholder secret used in the example config.  If the loaded config still
-# contains this value, a new random secret is generated and written back.
+# contains this value, a process-local random secret is used without writing it to disk.
 _PLACEHOLDER_JWT_SECRET = "change-me-in-production-use-env-var"
 
 
@@ -129,7 +130,7 @@ class AlertRule:
     end_hour: int = 6  # 0-23 exclusive (alert if start_hour <= hour < end_hour)
     device_type_filter: str | None = None  # optional; e.g. "bluetooth"
     # -- common --
-    label: str = ""  # human-readable name for log messages
+    label: str = ""  # operator label; logs identify rules by their configuration position
 
 
 @dataclass
@@ -271,11 +272,9 @@ class AppConfig:
 def load_config(config_path: str | None = None) -> AppConfig:
     """Load configuration from YAML file with env var overrides.
 
-    If the loaded configuration still has the placeholder JWT secret
-    (``change-me-in-production-use-env-var``), a cryptographically random
-    secret is generated and written back to ``config.yaml`` so that
-    subsequent startups use the same stable secret without requiring
-    manual intervention.
+    An unset or placeholder JWT signing key is replaced with a process-local
+    random key held only in memory. Configure NET_SENTRY_JWT_SECRET to keep
+    authentication tokens valid across application restarts.
 
     Args:
         config_path: Path to YAML config file. Defaults to config.yaml.
@@ -291,7 +290,9 @@ def load_config(config_path: str | None = None) -> AppConfig:
             import yaml  # noqa: F811
         except ImportError:
             logger.warning("PyYAML not installed. Using default configuration. Install with: pip install pyyaml")
-            return _apply_env_overrides(config)
+            config = _apply_env_overrides(config)
+            _ensure_jwt_secret(config)
+            return config
 
         try:
             with open(path, encoding="utf-8") as f:
@@ -305,94 +306,23 @@ def load_config(config_path: str | None = None) -> AppConfig:
 
     config = _apply_env_overrides(config)
 
-    # Auto-generate JWT secret if still using the insecure placeholder
-    _maybe_rotate_jwt_secret(config, path)
+    _ensure_jwt_secret(config)
 
     return config
 
 
-def _maybe_rotate_jwt_secret(config: AppConfig, config_path: str) -> None:
-    """Generate and persist a random JWT secret if the placeholder is still set.
+@lru_cache(maxsize=1)
+def _process_jwt_secret() -> str:
+    """Return one random signing key for this process without persisting it."""
+    return secrets.token_urlsafe(32)
 
-    This runs once on startup so operators don't need to manually generate a
-    secret for basic deployments.  The generated secret is written back to
-    ``config_path`` so the same token remains valid across restarts.
 
-    A secret set via the ``NET_SENTRY_JWT_SECRET`` / ``BTWIFI_JWT_SECRET``
-    environment variable is never overwritten — the env override wins.
-
-    Args:
-        config: Loaded application configuration (mutated in place).
-        config_path: Path to the config file to update.
-    """
-    # Respect an explicit env-var override — don't replace it.
-    env_secret = os.environ.get("NET_SENTRY_JWT_SECRET") or os.environ.get("BTWIFI_JWT_SECRET")
-    if env_secret:
+def _ensure_jwt_secret(config: AppConfig) -> None:
+    """Use a memory-only fallback unless the operator supplied a signing key."""
+    if config.api.jwt_secret and config.api.jwt_secret != _PLACEHOLDER_JWT_SECRET:
         return
-
-    if config.api.jwt_secret != _PLACEHOLDER_JWT_SECRET:
-        return
-
-    new_secret = secrets.token_urlsafe(32)
-    config.api.jwt_secret = new_secret
-    logger.warning(
-        "JWT secret was set to the insecure placeholder. A random secret has been generated and will be written to %s.",
-        config_path,
-    )
-
-    # Write back to the config file if it exists and can be updated
-    _write_jwt_secret_to_config(config_path, new_secret)
-
-
-def _write_jwt_secret_to_config(config_path: str, new_secret: str) -> None:
-    """Write the generated JWT secret back to the config YAML file.
-
-    Performs a targeted line-by-line replacement to preserve all comments and
-    formatting in the file.
-
-    Args:
-        config_path: Path to the config YAML file.
-        new_secret: The new JWT secret to write.
-    """
-    # Resolve to a canonical path to prevent path-traversal exploits.
-    # Only write to YAML files within the current working directory tree.
-    try:
-        resolved = Path(config_path).resolve()
-        allowed_base = Path.cwd().resolve()
-        rel = resolved.relative_to(allowed_base)  # raises ValueError if outside cwd
-    except ValueError:
-        logger.warning("Refusing to write JWT secret: config path is outside the working directory: %s", config_path)
-        return
-    except (OSError, RuntimeError):
-        logger.warning("Could not resolve config path: %s", config_path)
-        return
-
-    if resolved.suffix not in (".yaml", ".yml"):
-        logger.warning("Refusing to write JWT secret to non-YAML file: %s", config_path)
-        return
-
-    # Reconstruct from the validated base using only the sanitised relative
-    # path parts — none of the components come from user-controlled input.
-    safe_parts: list[str] = list(rel.parts)
-    safe_path = Path(str(allowed_base)).joinpath(*safe_parts)
-
-    if not safe_path.exists():
-        return
-    try:
-        content = safe_path.read_text(encoding="utf-8")
-        lines = content.splitlines(keepends=True)
-        updated_lines = []
-        for line in lines:
-            stripped = line.lstrip()
-            if stripped.startswith("jwt_secret:"):
-                indent = line[: len(line) - len(stripped)]
-                updated_lines.append(f'{indent}jwt_secret: "{new_secret}"\n')
-            else:
-                updated_lines.append(line)
-        safe_path.write_text("".join(updated_lines), encoding="utf-8")  # NOSONAR — cwd-bounded, suffix-checked
-        logger.info("JWT secret written to %s.", config_path)
-    except OSError:
-        logger.warning("Could not write generated JWT secret to %s (read-only filesystem?).", config_path)
+    config.api.jwt_secret = _process_jwt_secret()
+    logger.warning("Using a process-local JWT signing key. Set NET_SENTRY_JWT_SECRET for tokens to survive restarts.")
 
 
 def _parse_alert_rules(raw_rules: list) -> list[AlertRule]:
