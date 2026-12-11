@@ -130,7 +130,8 @@ api:
   auth_enabled: true
   # Secret key used to sign JWT tokens.
   # Override via environment variable: BTWIFI_JWT_SECRET=<value>
-  # IMPORTANT: generate a strong random secret for production!
+  # IMPORTANT: supply a strong secret via environment/secret management for production.
+  # The generated fallback remains in memory and changes on application restart.
   jwt_secret: "change-me-in-production-use-env-var"
   jwt_algorithm: "HS256"
   jwt_expire_minutes: 60

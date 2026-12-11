@@ -286,3 +286,35 @@ class TestLoadConfig:
             mock_path.return_value.exists.return_value = True
             config = load_config("/bad/config.yaml")
         assert isinstance(config, AppConfig)  # Should use defaults
+
+
+class TestJwtSecretPrivacy:
+    @pytest.mark.parametrize("configured_key", ["change-me-in-production-use-env-var", ""])
+    def test_generated_signing_key_stays_in_memory(self, configured_key, tmp_path, monkeypatch, caplog) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("NET_SENTRY_JWT_SECRET", raising=False)
+        monkeypatch.delenv("BTWIFI_JWT_SECRET", raising=False)
+        path = tmp_path / "config.yaml"
+        original = f'api:\n  jwt_secret: "{configured_key}"\n'
+        path.write_text(original, encoding="utf-8")
+
+        first = load_config(str(path))
+        second = load_config(str(path))
+
+        assert len(first.api.jwt_secret) >= 43
+        assert first.api.jwt_secret != configured_key
+        assert second.api.jwt_secret == first.api.jwt_secret
+        assert path.read_text(encoding="utf-8") == original
+        assert list(tmp_path.iterdir()) == [path]
+        assert first.api.jwt_secret not in caplog.text
+
+    def test_environment_signing_key_is_preserved_without_persistence(self, tmp_path, monkeypatch) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("NET_SENTRY_JWT_SECRET", "operator-managed-test-signing-key")
+        path = tmp_path / "config.yaml"
+        original = "api:\n  auth_enabled: true\n"
+        path.write_text(original, encoding="utf-8")
+        with patch("src.config._process_jwt_secret", side_effect=AssertionError("must not generate a key")):
+            config = load_config(str(path))
+        assert config.api.jwt_secret == "operator-managed-test-signing-key"
+        assert path.read_text(encoding="utf-8") == original

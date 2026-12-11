@@ -218,16 +218,14 @@ class AlertManager:
         self._alert_count += 1
         status = "trusted" if is_whitelisted else "unknown"
         logger.warning(
-            "Returning %s device (%s) reappeared after %.1f day(s) absent: %s",
+            "Returning %s device (%s) reappeared after %.1f day(s) absent.",
             device_type,
             status,
             days_absent,
-            mac_address,
         )
         _alert_logger.info(
-            "[RETURNING] %s device %s reappeared after %.1f day(s) absent",
+            "[RETURNING] %s device reappeared after %.1f day(s) absent",
             device_type,
-            mac_address,
             days_absent,
         )
 
@@ -239,8 +237,7 @@ class AlertManager:
         elapsed = (now_dt - last).total_seconds()
         if elapsed < self._config.cooldown_seconds:
             logger.debug(
-                "Alert suppressed for %s (cooldown: %.0f / %d s)",
-                key,
+                "Alert suppressed by cooldown (%.0f / %d s)",
                 elapsed,
                 self._config.cooldown_seconds,
             )
@@ -286,15 +283,14 @@ class AlertManager:
             return
         self._last_alerted[rule_key] = now_dt
         self._alert_count += 1
-        label = rule.label or f"night_watch({s:02d}:00-{e:02d}:00)"
+        rule_number = self._rules.index(rule) + 1
         logger.warning(
-            "Rule [%s]: new %s device %s detected at hour %02d:xx",
-            label,
+            "Rule #%d: new %s device detected at hour %02d:xx",
+            rule_number,
             device_type,
-            mac_address,
             now_hour,
         )
-        _alert_logger.info("[RULE:%s] New %s device %s at %02d:xx", label, device_type, mac_address, now_hour)
+        _alert_logger.info("[RULE #%d] New %s device at %02d:xx", rule_number, device_type, now_hour)
 
     def check_disappearance(self, last_seen_by_mac: dict[str, datetime]) -> None:
         """Check disappearance rules and fire alerts as needed.
@@ -339,22 +335,20 @@ class AlertManager:
 
     def _fire_disappearance_alert(self, rule: AlertRule, elapsed_minutes: float) -> None:
         """Log disappearance alert messages."""
-        label = rule.label or rule.mac_address
+        rule_number = self._rules.index(rule) + 1
         if elapsed_minutes == float("inf"):
-            logger.warning("Rule [%s]: device %s has never been seen", label, rule.mac_address)
-            _alert_logger.info("[RULE:%s] Device %s never seen", label, rule.mac_address)
+            logger.warning("Rule #%d: configured device has never been seen", rule_number)
+            _alert_logger.info("[RULE #%d] Configured device never seen", rule_number)
         else:
             logger.warning(
-                "Rule [%s]: device %s absent for %.1f min (threshold: %d min)",
-                label,
-                rule.mac_address,
+                "Rule #%d: configured device absent for %.1f min (threshold: %d min)",
+                rule_number,
                 elapsed_minutes,
                 rule.threshold_minutes,
             )
             _alert_logger.info(
-                "[RULE:%s] Device %s absent %.1f min",
-                label,
-                rule.mac_address,
+                "[RULE #%d] Configured device absent %.1f min",
+                rule_number,
                 elapsed_minutes,
             )
 
