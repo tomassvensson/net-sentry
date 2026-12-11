@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <script src="/static/js/request-errors.js"></script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Radio diagnostics — Net Sentry</title>
+    <link rel="icon" href="data:,">
+    <style>
+        :root { --bg:#1a1a2e; --surface:#16213e; --primary:#0f3460; --text:#eee; --dim:#aaa; --border:#2a2a4a; }
+        [data-theme="light"] { --bg:#f5f5f5; --surface:#fff; --primary:#e5eaf2; --text:#222; --dim:#555; --border:#ddd; }
+        * { box-sizing:border-box; }
+        body { margin:0; background:var(--bg); color:var(--text); font:14px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
+        header { padding:1rem; background:var(--surface); display:flex; align-items:center; gap:1rem; flex-wrap:wrap; }
+        h1 { margin:0; font-size:1.3rem; } h2 { font-size:1.05rem; }
+        main { padding:0 1rem 1rem; } section { padding:0.5rem 1rem 1rem; margin-top:1rem; background:var(--surface); border-radius:6px; }
+        a { color:inherit; } .hint { color:var(--dim); line-height:1.45; }
+        .scroll { overflow-x:auto; } table { width:100%; border-collapse:collapse; }
+        th,td { text-align:left; padding:0.25rem 0.5rem; border-bottom:1px solid var(--border); }
+        th { background:var(--primary); white-space:nowrap; } td { vertical-align:top; }
+        .capture td { white-space:nowrap; } .message { overflow-wrap:anywhere; max-width:900px; white-space:pre-wrap; }
+        textarea,input { background:var(--bg); color:var(--text); border:1px solid var(--border); padding:0.5rem; border-radius:4px; }
+        textarea { display:block; width:100%; margin:0.5rem 0; resize:vertical; }
+        button { background:var(--primary); color:var(--text); border:1px solid var(--border); padding:0.4rem 0.8rem; cursor:pointer; }
+        label { display:block; margin-top:0.6rem; } #import-status { margin-left:0.5rem; }
+    </style>
+</head>
+<body>
+    {% include "demo_banner.html" %}
+<header><a href="/">← Devices</a><h1>Radio diagnostics</h1><a href="/radio">Refresh</a></header>
+<main>
+    <section>
+        <h2>Observed Wi-Fi capture quality</h2>
+        <p class="hint">These are samples from the monitor adapter while it listens and hops channels. Retries and corrupt frames can indicate radio problems, but do not identify their cause or measure total packet loss. Frames missed by the adapter are not counted. Unsupported driver measurements stay unavailable.</p>
+        <div class="scroll"><table class="capture">
+            <thead><tr><th>Capture started (UTC)</th><th>Adapter / status</th><th>Frames</th><th>Observed retries</th><th>Bad FCS flags</th><th>Mean signal</th><th>Mean noise</th><th>Mean SNR</th><th>Reported MHz</th></tr></thead>
+            <tbody>{% for c in captures %}<tr>
+                <td>{{ c.started_at }}</td><td>{{ c.interface }} / {{ c.status }}</td><td>{{ c.frames }}</td>
+                <td title="Retry flags / valid management and data frames observed">{% if c.data_management_frames %}{{ c.retry_frames }}/{{ c.data_management_frames }} ({{ '%.1f'|format(100*c.retry_frames/c.data_management_frames) }}%){% else %}No samples{% endif %}</td>
+                <td title="Bad FCS flags / frames where the driver supplied the Flags field">{% if c.flags_reported_frames %}{{ c.bad_fcs_frames }}/{{ c.flags_reported_frames }}{% else %}Unavailable{% endif %}</td>
+                <td>{% if c.signal_avg_dbm is not none %}{{ '%.1f'|format(c.signal_avg_dbm) }} dBm{% else %}Unavailable{% endif %}</td>
+                <td>{% if c.noise_avg_dbm is not none %}{{ '%.1f'|format(c.noise_avg_dbm) }} dBm{% else %}Unavailable{% endif %}</td>
+                <td>{% if c.snr_avg_db is not none %}{{ '%.1f'|format(c.snr_avg_db) }} dB{% else %}Unavailable{% endif %}</td>
+                <td>{{ c.frequencies_mhz or 'Not reported' }}</td>
+            </tr>{% else %}<tr><td colspan="9">No monitor capture has completed yet.</td></tr>{% endfor %}</tbody>
+        </table></div>
+        <p class="hint">One aggregate row is stored per capture; packet contents are not saved. Showing the latest 25 captures. Mean signal is across received frames, not a channel-wide noise measurement.</p>
+    </section>
+    <section>
+        <h2>Router-reported radar events</h2>
+        <p class="hint">The USB capture is not a radar detector. Your 5 GHz router can report DFS radar detections. Import its system log below to keep those reports here. Channel switches alone are not treated as radar, and this is not independent confirmation of the router's report.</p>
+        <div class="scroll"><table>
+            <thead><tr><th>Source</th><th>Time as reported</th><th>Channel</th><th>Log message</th></tr></thead>
+            <tbody>{% for event in events %}<tr>
+                <td>{{ event.source }}</td><td title="Imported {{ event.imported_at }} UTC. Missing years/time zones are not inferred.">{{ event.reported_time or 'Not supplied' }}</td>
+                <td>{{ event.channel or 'Not supplied' }}</td><td class="message">{{ event.message }}</td>
+            </tr>{% else %}<tr><td colspan="4">No radar reports imported. This does not mean no radar is present.</td></tr>{% endfor %}</tbody>
+        </table></div>
+        <h2>Import router system log</h2>
+        <p class="hint">For ASUS routers, copy relevant lines from System Log → General Log. Only explicit radar-detected messages are saved; other lines are ignored and repeat imports are deduplicated. Automatic router log collection is not connected.</p>
+        <form id="radio-import">
+            <label for="source">Router name</label><input id="source" name="source" value="Router log" maxlength="64" required>
+            <label for="log-text">System log</label><textarea id="log-text" name="log_text" rows="6" maxlength="200000" required></textarea>
+            <button type="submit">Import radar reports</button><span id="import-status" role="status" aria-live="polite"></span>
+        </form>
+    </section>
+</main>
+<script src="/static/js/radio.js"></script>
+</body>
+</html>

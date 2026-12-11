@@ -59,6 +59,9 @@ class TestAppConfigDefaults:
 class TestParseRawConfig:
     """Tests for parsing raw YAML config dictionaries."""
 
+    def test_network_ping_can_be_disabled(self) -> None:
+        assert _parse_raw_config({"scan": {"network_ping_enabled": False}}).scan.network_ping_enabled is False
+
     @pytest.mark.timeout(30)
     def test_empty_dict(self) -> None:
         config = _parse_raw_config({})

@@ -192,6 +192,15 @@ class TestMigrateMissingColumns:
         assert "ip_address" not in old_cols
         assert "category" not in old_cols
 
+        with engine.begin() as conn:
+            conn.execute(text("INSERT INTO devices (mac_address, device_type) VALUES ('AA:BB:CC:DD:EE:FF', 'network')"))
+            conn.execute(
+                text(
+                    "INSERT INTO visibility_windows (mac_address, first_seen, last_seen) "
+                    "VALUES ('AA:BB:CC:DD:EE:FF', '2026-01-01 10:00:00', '2026-01-01 11:00:00')"
+                )
+            )
+
         # Run migration
         _migrate_missing_columns(engine)
 
@@ -203,6 +212,19 @@ class TestMigrateMissingColumns:
         assert "category" in new_cols
         assert "extra_info" in new_cols
         assert "is_whitelisted" in new_cols
+        assert {"ping_rtt_ms", "ping_rtt_upper_bound", "ping_checked_at"} <= new_cols
+        assert "port_scan_requested_at" in new_cols
+        assert "wifi_metadata" in new_cols
+        assert {"ping_attempts", "ping_replies", "ping_statistics_started_at"} <= new_cols
+        window_cols = {c["name"] for c in insp.get_columns("visibility_windows")}
+        assert {"ping_attempts", "ping_replies", "ping_statistics_started_at"} <= window_cols
+        with engine.connect() as conn:
+            assert conn.execute(
+                text("SELECT ping_attempts, ping_replies, ping_statistics_started_at FROM visibility_windows")
+            ).one() == (0, 0, None)
+            assert conn.execute(
+                text("SELECT ping_attempts, ping_replies, ping_statistics_started_at FROM devices")
+            ).one() == (0, 0, None)
 
     @pytest.mark.timeout(30)
     def test_migration_idempotent(self) -> None:

@@ -175,6 +175,40 @@ class TestTrackWifiScan:
 class TestTrackBluetoothScan:
     """Tests for Bluetooth scan tracking."""
 
+    def test_ble_signal_persists_and_classic_scan_does_not_clear_it(self, in_memory_engine) -> None:
+        now = datetime.now(UTC)
+        with get_session(in_memory_engine) as session:
+            for offset, signal in enumerate([-65, -80, -45, None]):
+                track_bluetooth_scan(
+                    session,
+                    [
+                        BluetoothDevice(
+                            mac_address="11:22:33:44:55:01",
+                            scan_time=now + timedelta(seconds=offset),
+                            signal_dbm=signal,
+                        )
+                    ],
+                )
+                session.flush()
+        with get_session(in_memory_engine) as session:
+            window = session.query(VisibilityWindow).one()
+            assert window.signal_strength_dbm == -45
+            assert window.min_signal_dbm == -80
+            assert window.max_signal_dbm == -45
+            assert window.scan_count == 4
+
+    @pytest.mark.parametrize("ble_first", [True, False])
+    def test_merge_preserves_ble_signal_regardless_of_completion_order(self, ble_first) -> None:
+        from src.main import _merge_bluetooth_devices
+
+        classic = BluetoothDevice(mac_address="11:22:33:44:55:01", device_name="Phone", is_paired=True)
+        ble = BluetoothDevice(mac_address=classic.mac_address, signal_dbm=-57, device_class="BLE")
+        first, second = (ble, classic) if ble_first else (classic, ble)
+        merged = _merge_bluetooth_devices([first], [second])
+        assert len(merged) == 1
+        assert merged[0].signal_dbm == -57
+        assert merged[0].is_paired
+
     @pytest.mark.timeout(30)
     def test_track_bluetooth_devices(self, in_memory_engine) -> None:
         bt_devices = [

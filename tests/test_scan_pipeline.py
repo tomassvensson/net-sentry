@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 from src.config import AppConfig
 from src.main import _execute_all_scanners, _run_single_scan, _ScanData
 from src.network_discovery import NetworkDevice
+from src.network_latency import PingResult
 from src.presence_monitor import PresenceMonitor
 
 
@@ -15,6 +16,7 @@ def _only_enabled(config: AppConfig, *names: str) -> AppConfig:
         "bluetooth_enabled",
         "ble_enabled",
         "arp_enabled",
+        "network_ping_enabled",
         "mdns_enabled",
         "ssdp_enabled",
         "netbios_enabled",
@@ -22,6 +24,22 @@ def _only_enabled(config: AppConfig, *names: str) -> AppConfig:
     ):
         setattr(config.scan, name, name in names)
     return config
+
+
+def test_ping_measurement_is_scheduled_only_when_enabled() -> None:
+    device = NetworkDevice(ip_address="192.168.1.50", mac_address="AA:BB:CC:00:00:01")
+    config = _only_enabled(AppConfig(), "arp_enabled", "network_ping_enabled")
+    with (
+        patch("src.main.scan_arp_table", return_value=[device]),
+        patch("src.network_latency.ping_latency", return_value=PingResult(2.3)) as ping,
+    ):
+        data = _execute_all_scanners(config)
+        assert data.arp_devices[0].ping_rtt_ms == 2.3
+        ping.assert_called_once_with(device.ip_address)
+        config.scan.network_ping_enabled = False
+        ping.reset_mock()
+        _execute_all_scanners(config)
+        ping.assert_not_called()
 
 
 class TestDhcpResults:

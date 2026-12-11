@@ -1,0 +1,5 @@
+{% if device.ping_checked_at %}
+<span title="ICMP round-trip time; checked {{ device.ping_checked_at }} UTC. No reply may mean ICMP is blocked.">
+    {% if device.ping_rtt_ms is not none %}{% if device.ping_rtt_upper_bound %}&lt;{% endif %}{{ '%.1f'|format(device.ping_rtt_ms) }} ms{% else %}No ping reply{% endif %}
+</span>
+{% else %}<span title="No ping measurement recorded yet">Not pinged</span>{% endif %}

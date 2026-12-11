@@ -29,9 +29,11 @@ class ScanConfig:
     gap_seconds: int = 300
     wifi_enabled: bool = True
     bluetooth_enabled: bool = True
+    windows_nearby_enabled: bool = False
     ble_enabled: bool = True
     ble_scanning_mode: Literal["active", "passive"] = "passive"
     arp_enabled: bool = True
+    network_ping_enabled: bool = True
     mdns_enabled: bool = True
     ssdp_enabled: bool = True
     netbios_enabled: bool = True
@@ -391,8 +393,10 @@ def _parse_raw_config(raw: dict) -> AppConfig:
             gap_seconds=s.get("gap_seconds", config.scan.gap_seconds),
             wifi_enabled=s.get("wifi_enabled", config.scan.wifi_enabled),
             bluetooth_enabled=s.get("bluetooth_enabled", config.scan.bluetooth_enabled),
+            windows_nearby_enabled=s.get("windows_nearby_enabled", config.scan.windows_nearby_enabled),
             ble_enabled=s.get("ble_enabled", config.scan.ble_enabled),
             arp_enabled=s.get("arp_enabled", config.scan.arp_enabled),
+            network_ping_enabled=s.get("network_ping_enabled", config.scan.network_ping_enabled),
             mdns_enabled=s.get("mdns_enabled", config.scan.mdns_enabled),
             ssdp_enabled=s.get("ssdp_enabled", config.scan.ssdp_enabled),
             netbios_enabled=s.get("netbios_enabled", config.scan.netbios_enabled),

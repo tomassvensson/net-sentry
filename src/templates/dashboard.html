@@ -1,7 +1,9 @@
+{% set sort = sort|default('recent') %}{% set order = order|default('desc') %}{% set loss_sort_order = loss_sort_order|default('desc') %}
 <!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8">
+    <script src="/static/js/request-errors.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Net Sentry — track which WiFi, Bluetooth, and network devices are visible, when, and how strongly.">
     <title>Net Sentry Device Tracker</title>
@@ -59,6 +61,8 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
+            flex-wrap: wrap;
+            gap: 0.75rem;
         }
         .header h1 { font-size: 1.4rem; }
         .header .stats { display: flex; gap: 1.5rem; }
@@ -79,6 +83,7 @@
             display: flex;
             gap: 0.5rem;
             align-items: center;
+            flex-wrap: wrap;
         }
         .btn {
             padding: 0.4rem 0.8rem;
@@ -88,13 +93,19 @@
             color: var(--text);
             cursor: pointer;
             font-size: 0.85rem;
+            white-space: nowrap;
         }
         .btn:hover { opacity: 0.85; }
+        td .btn { padding: 0.1rem 0.35rem; font-size: 0.75rem; white-space: nowrap; }
+        td { white-space: nowrap; }
+        td.device-name, td.device-vendor, td.device-ports { white-space: normal; }
+        .sort-link { color:inherit; text-decoration:underline dotted; text-underline-offset:0.2em; }
         .container {
-            max-width: 1400px;
-            margin: 1.5rem auto;
+            width: 100%;
+            margin: 0.75rem 0;
             padding: 0 1rem;
         }
+        .table-scroll { width: 100%; overflow-x: auto; }
         table {
             width: 100%;
             border-collapse: collapse;
@@ -103,10 +114,11 @@
             overflow: hidden;
         }
         th, td {
-            padding: 0.6rem 0.8rem;
+            padding: 0.15rem 0.5rem;
             text-align: left;
             border-bottom: 1px solid var(--border);
             font-size: 0.85rem;
+            line-height: 1.25;
         }
         th {
             background: var(--primary);
@@ -114,11 +126,13 @@
             text-transform: uppercase;
             font-size: 0.75rem;
             letter-spacing: 0.05em;
+            white-space: nowrap;
         }
+        .device-signal { text-align: right; font-variant-numeric: tabular-nums; }
         tr:hover { background: rgba(255,255,255,0.03); }
         .badge {
             display: inline-block;
-            padding: 0.15rem 0.5rem;
+            padding: 0 0.35rem;
             border-radius: 12px;
             font-size: 0.75rem;
             font-weight: 500;
@@ -148,6 +162,7 @@
     </style>
 </head>
 <body>
+    {% include "demo_banner.html" %}
     <div class="header">
         <h1>Net Sentry Device Tracker</h1>
         <div class="stats">
@@ -157,8 +172,11 @@
             </div>
         </div>
         <div class="controls">
+            <a class="btn" href="/radio" style="text-decoration:none;">Radio diagnostics</a>
+            <a class="btn" href="/nearby" style="text-decoration:none;">Nearby devices</a>
+            <button class="btn" data-port-scan="">Scan ports on all devices</button>
             <span class="refresh-indicator">Refreshing...</span>
-            <button class="btn" hx-get="/api/v1/devices-table?page=1" hx-target="#device-table-body" hx-swap="innerHTML">
+            <button class="btn" id="device-refresh">
                 Refresh
             </button>
             <button id="theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">🌓</button>
@@ -167,63 +185,37 @@
 
     <main>
     <div class="container">
+        <p id="port-scan-status" role="status" aria-live="polite" style="margin-bottom:0.5rem;"></p>
+        <p style="font-size:0.8rem;margin-bottom:0.5rem;">TCP scans use the configured port list. Only devices with an IP address can be scanned.</p>
+        <div class="table-scroll" role="region" aria-label="Devices" tabindex="0">
         <table>
             <thead>
                 <tr>
-                    <th>MAC Address</th>
-                    <th>Type</th>
-                    <th>Name</th>
-                    <th>Vendor</th>
-                    <th>Signal</th>
-                    <th>Last Seen</th>
-                    <th>First Seen</th>
-                    <th>Scans</th>
+                    {% for key, label, description, initial_order in [
+                        ('mac', 'MAC Address', 'Sort by MAC address', 'asc'),
+                        ('type', 'Type', 'Sort by device type', 'asc'),
+                        ('category', 'Category', 'Sort by category label', 'asc'),
+                        ('name', 'Name', 'Sort by displayed device name', 'asc'),
+                        ('vendor', 'Vendor', 'Sort by vendor', 'asc'),
+                        ('signal', 'Signal', 'Sort numeric readings; ping times and radio strengths stay grouped by unit', 'asc'),
+                        ('last_seen', 'Last Seen', 'Sort by actual observation time, newest or oldest', 'desc'),
+                        ('first_seen', 'First Seen', 'Sort by actual window start time, newest or oldest', 'desc'),
+                        ('scans', 'Scans / replies', 'Sort by answered pings or recorded sightings', 'asc'),
+                        ('ping_loss', 'Ping loss', 'Sort by measured ping loss', 'desc'),
+                        ('ports', 'Open TCP ports', 'Sort by number of open TCP ports', 'asc'),
+                        ('port_scan', 'Port scan', 'Sort by scan availability and pending requests', 'asc')
+                    ] %}
+                    {% set next_order = ('desc' if order == 'asc' else 'asc') if sort == key else initial_order %}
+                    <th{% if key == 'signal' %} class="device-signal"{% endif %} scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == key else 'none' }}"><a class="sort-link" href="/?sort={{ key }}&amp;order={{ next_order }}" title="{{ description }}">{{ label }}{% if sort == key %} {{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>
+                    {% endfor %}
                 </tr>
             </thead>
             <tbody id="device-table-body"
-                   hx-get="/api/v1/devices-table?page=1"
-                   hx-trigger="every 30s"
-                   hx-swap="innerHTML">
-                {% for item in devices %}
-                <tr>
-                    <td><a href="/devices/{{ item.device.mac_address }}" style="color:inherit;text-decoration:underline dotted;"><code>{{ item.device.mac_address }}</code></a></td>
-                    <td>
-                        {% if 'wifi' in item.device.device_type %}
-                        <span class="badge badge-wifi">{{ item.device.device_type }}</span>
-                        {% elif 'bluetooth' in item.device.device_type %}
-                        <span class="badge badge-bluetooth">{{ item.device.device_type }}</span>
-                        {% elif item.device.device_type == 'ssdp' %}
-                        <span class="badge badge-ssdp">{{ item.device.device_type }}</span>
-                        {% elif item.device.device_type == 'mdns' %}
-                        <span class="badge badge-mdns">{{ item.device.device_type }}</span>
-                        {% else %}
-                        <span class="badge badge-network">{{ item.device.device_type }}</span>
-                        {% endif %}
-                    </td>
-                    <td>{{ item.device.device_name or item.device.ssid or item.device.hostname or '-' }}</td>
-                    <td>{{ item.device.vendor or '-' }}</td>
-                    <td>
-                        {% if item.window and item.window.signal_strength_dbm is not none %}
-                            {% if item.window.signal_strength_dbm > -50 %}
-                            <span class="signal-good">{{ item.window.signal_strength_dbm }} dBm</span>
-                            {% elif item.window.signal_strength_dbm > -70 %}
-                            <span class="signal-fair">{{ item.window.signal_strength_dbm }} dBm</span>
-                            {% else %}
-                            <span class="signal-weak">{{ item.window.signal_strength_dbm }} dBm</span>
-                            {% endif %}
-                        {% else %}-{% endif %}
-                    </td>
-                    <td class="time-ago">
-                        {% if item.window %}{{ item.window.last_seen }}{% else %}-{% endif %}
-                    </td>
-                    <td class="time-ago">
-                        {% if item.window %}{{ item.window.first_seen }}{% else %}-{% endif %}
-                    </td>
-                    <td>{% if item.window %}{{ item.window.scan_count }}{% else %}-{% endif %}</td>
-                </tr>
-                {% endfor %}
+                   data-refresh-url="/api/v1/devices-table?page={{ page }}&amp;sort={{ sort }}&amp;order={{ order }}">
+                {% include "devices_table.html" %}
             </tbody>
         </table>
+        </div>
     </div>
     </main>
 
@@ -239,5 +231,7 @@
         const saved = localStorage.getItem(_THEME_KEY);
         if (saved) document.documentElement.dataset.theme = saved;
     </script>
+<script src="/static/js/port-scan.js"></script>
+<script src="/static/js/dashboard.js" defer></script>
 </body>
 </html>

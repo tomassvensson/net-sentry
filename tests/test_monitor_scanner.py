@@ -118,7 +118,7 @@ class TestCaptureFrames:
             },
         ):
             # Mock sniff to call the prn callback with a fake packet
-            def call_prn(iface, prn, timeout, store, stop_filter=None):
+            def call_prn(iface, prn, timeout, store, stop_filter=None, monitor=None):
                 pkt = MagicMock()
                 pkt.haslayer.return_value = True
 
@@ -268,6 +268,13 @@ class TestInterfaceProblem:
         capture.assert_not_called()
 
 
+@pytest.fixture()
+def _linux_monitor_platform():
+    with patch("src.monitor_scanner.platform.system", return_value="Linux"):
+        yield
+
+
+@pytest.mark.usefixtures("_linux_monitor_platform")
 class TestChannelHopper:
     @staticmethod
     def _run_hopper(run_result):
@@ -372,8 +379,114 @@ class TestMainIntegration:
         assert alerted == ["AC:BC:32:CC:DD:02"]
 
 
-def test_other_platforms_explain_that_monitor_mode_is_linux_only() -> None:
+@pytest.mark.parametrize("system", ["Darwin", "FreeBSD"])
+def test_other_platforms_explain_supported_monitor_backends(system) -> None:
     from src.monitor_scanner import _interface_problem
 
-    with patch("src.monitor_scanner.platform.system", return_value="Windows"):
-        assert "only supported on Linux" in _interface_problem("Wi-Fi")
+    with patch("src.monitor_scanner.platform.system", return_value=system):
+        assert "Linux and Windows" in _interface_problem("Wi-Fi")
+
+
+class TestWindowsMonitorMode:
+    HELPER = "C:/Windows/System32/Npcap/WlanHelper.exe"
+
+    def test_missing_npcap_explains_required_install_option(self) -> None:
+        from src.monitor_scanner import _interface_problem
+
+        with (
+            patch("src.monitor_scanner.platform.system", return_value="Windows"),
+            patch("src.monitor_scanner._windows_wlan_helper", return_value=None),
+        ):
+            assert "Support raw 802.11" in _interface_problem("Wi-Fi 2")
+
+    def test_raw_capture_must_be_enabled(self) -> None:
+        from src.monitor_scanner import _windows_interface_problem
+
+        with (
+            patch("src.monitor_scanner._windows_wlan_helper", return_value=self.HELPER),
+            patch("src.monitor_scanner._windows_raw_capture_enabled", return_value=False),
+            patch("src.monitor_scanner.subprocess.run") as run,
+        ):
+            assert "raw 802.11 support is disabled" in _windows_interface_problem("Wi-Fi 2")
+        run.assert_not_called()
+
+    @pytest.mark.parametrize("mode,expected", [("monitor\r\n", None), ("managed", "not in monitor mode")])
+    def test_checks_prepared_adapter_without_changing_its_mode(self, mode, expected) -> None:
+        from src.monitor_scanner import _windows_interface_problem
+
+        with (
+            patch("src.monitor_scanner._windows_wlan_helper", return_value=self.HELPER),
+            patch("src.monitor_scanner._windows_raw_capture_enabled", return_value=True),
+            patch("src.monitor_scanner.subprocess.run", return_value=MagicMock(returncode=0, stdout=mode)) as run,
+        ):
+            problem = _windows_interface_problem("Wi-Fi 2")
+        assert problem is None if expected is None else expected in problem
+        assert run.call_args.args[0] == [self.HELPER, "Wi-Fi 2", "mode"]
+
+    @pytest.mark.parametrize("failure", [PermissionError("denied"), OSError("missing")])
+    def test_helper_errors_explain_permissions(self, failure) -> None:
+        from src.monitor_scanner import _windows_interface_problem
+
+        with (
+            patch("src.monitor_scanner._windows_wlan_helper", return_value=self.HELPER),
+            patch("src.monitor_scanner._windows_raw_capture_enabled", return_value=True),
+            patch("src.monitor_scanner.subprocess.run", side_effect=failure),
+        ):
+            assert "Administrator" in _windows_interface_problem("Wi-Fi 2")
+
+    def test_unsuccessful_mode_query_does_not_start_capture(self) -> None:
+        from src.monitor_scanner import _windows_interface_problem
+
+        with (
+            patch("src.monitor_scanner._windows_wlan_helper", return_value=self.HELPER),
+            patch("src.monitor_scanner._windows_raw_capture_enabled", return_value=True),
+            patch("src.monitor_scanner.subprocess.run", return_value=MagicMock(returncode=1)),
+        ):
+            assert "adapter name" in _windows_interface_problem("Wi-Fi 2")
+
+    @pytest.mark.parametrize("system,monitor", [("Windows", True), ("Linux", None)])
+    def test_requests_raw_monitor_capture_on_windows(self, system, monitor) -> None:
+        pytest.importorskip("scapy")
+        from src.monitor_scanner import _capture_frames
+
+        with (
+            patch("src.monitor_scanner.platform.system", return_value=system),
+            patch("scapy.all.sniff") as sniff,
+        ):
+            _capture_frames("Wi-Fi 2", 1, channel_hop=False)
+        assert sniff.call_args.kwargs["monitor"] is monitor
+        assert sniff.call_args.kwargs["store"] is False
+
+    def test_channel_hopping_uses_npcap_helper(self) -> None:
+        from src.monitor_scanner import _ChannelHopper
+
+        hopper = _ChannelHopper("Wi-Fi 2", 0)
+
+        def finish_after_one_channel(*_args, **_kwargs):
+            hopper._stop.set()
+            return MagicMock(returncode=0)
+
+        with (
+            patch("src.monitor_scanner.platform.system", return_value="Windows"),
+            patch("src.monitor_scanner._windows_wlan_helper", return_value=self.HELPER),
+            patch("src.monitor_scanner.subprocess.run", side_effect=finish_after_one_channel) as run,
+        ):
+            hopper._run()
+        assert run.call_args.args[0] == [self.HELPER, "Wi-Fi 2", "channel", "1"]
+
+    @pytest.mark.parametrize("enabled", [0, 1])
+    def test_reads_raw_capture_install_option(self, enabled) -> None:
+        from src.monitor_scanner import _windows_raw_capture_enabled
+
+        registry = MagicMock()
+        registry.QueryValueEx.return_value = (enabled, 4)
+        with patch.dict("sys.modules", {"winreg": registry}):
+            assert _windows_raw_capture_enabled() is bool(enabled)
+
+    def test_missing_registry_option_is_disabled(self) -> None:
+        from src.monitor_scanner import _windows_raw_capture_enabled
+
+        registry = MagicMock()
+        registry.OpenKey.side_effect = OSError("not installed")
+        with patch.dict("sys.modules", {"winreg": registry}):
+            assert _windows_raw_capture_enabled() is False

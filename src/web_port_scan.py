@@ -1,0 +1,137 @@
+"""Bounded, on-demand port scans for devices already in the database."""
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address
+from threading import Lock
+from typing import Any
+
+from sqlalchemy import func
+from sqlalchemy.engine import Engine
+
+from src.config import PortScanConfig
+from src.database import get_session
+from src.models import Device, VisibilityWindow
+from src.network_latency import ping_latency, record_ping
+from src.port_scanner import encode_open_ports, scan_host_ports
+
+
+def can_scan(address: str | None) -> bool:
+    """Accept literal unicast IPv4 addresses supported by the TCP scanner."""
+    try:
+        value = ip_address(address or "")
+        return value.version == 4 and not (value.is_multicast or value.is_unspecified or value.is_reserved)
+    except ValueError:
+        return False
+
+
+class WebPortScan:
+    """Keep one job at a time, with progress shared by all browser tabs."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._status: dict[str, Any] = {"state": "idle", "total": 0, "completed": 0, "failed": 0, "deferred": 0}
+
+    def status(self) -> dict[str, Any]:
+        """Return a snapshot of the current or most recent job."""
+        with self._lock:
+            return self._status.copy()
+
+    def reserve(self, total: int) -> dict[str, Any]:
+        """Reserve the worker before returning the HTTP response."""
+        with self._lock:
+            if self._status["state"] == "running":
+                raise RuntimeError("A port scan is already running")
+            self._status = {"state": "running", "total": total, "completed": 0, "failed": 0, "deferred": 0}
+            return self._status.copy()
+
+    def cancel_reservation(self) -> None:
+        """Release the worker if the durable request could not be saved."""
+        with self._lock:
+            self._status["state"] = "failed"
+            self._status["failed"] = self._status["total"]
+
+    def run(
+        self,
+        engine: Engine,
+        targets: list[tuple[str, str]],
+        settings: PortScanConfig,
+        gap_seconds: int = 300,
+    ) -> None:
+        """Scan outside DB transactions, persisting each completed host separately."""
+        try:
+            with ThreadPoolExecutor(max_workers=max(1, min(settings.host_workers, 8))) as pool:
+                list(pool.map(lambda target: self._scan(engine, target, settings, gap_seconds), targets))
+        finally:
+            with self._lock:
+                self._status["state"] = "completed" if not self._status["failed"] else "failed"
+
+    def retry_pending(self, engine: Engine, settings: PortScanConfig, gap_seconds: int = 300) -> None:
+        """Retry durable requests after each discovery cycle, even with automatic scans disabled."""
+        with get_session(engine) as session:
+            pending = session.query(Device).filter(Device.port_scan_requested_at.is_not(None)).all()
+            targets = [(d.mac_address, d.ip_address) for d in pending if d.ip_address and can_scan(d.ip_address)]
+        if not targets:
+            return
+        try:
+            self.reserve(len(targets))
+        except RuntimeError:
+            return  # The active job will finish first; requests remain durable.
+        self.run(engine, targets, settings, gap_seconds)
+
+    def _reachable(self, engine: Engine, mac: str, address: str, gap_seconds: int) -> bool:
+        """A recent sighting is sufficient, including devices that block ICMP."""
+        with get_session(engine) as session:
+            if session.query(Device).filter_by(mac_address=mac, ip_address=address).first() is None:
+                return False
+            last_seen = (
+                session.query(func.max(VisibilityWindow.last_seen)).filter(VisibilityWindow.mac_address == mac).scalar()
+            )
+        if last_seen is not None:
+            last_seen = last_seen.replace(tzinfo=UTC) if last_seen.tzinfo is None else last_seen
+            if last_seen >= datetime.now(UTC) - timedelta(seconds=gap_seconds):
+                return True
+        result = ping_latency(address)
+        with get_session(engine) as session:
+            device = session.query(Device).filter_by(mac_address=mac, ip_address=address).first()
+            if device is not None:
+                record_ping(session, device, result, datetime.now(UTC), gap_seconds=gap_seconds)
+        return result.rtt_ms is not None and device is not None
+
+    def _scan(
+        self,
+        engine: Engine,
+        target: tuple[str, str],
+        settings: PortScanConfig,
+        gap_seconds: int,
+    ) -> None:
+        mac, address = target
+        failed = False
+        deferred = False
+        try:
+            if not self._reachable(engine, mac, address, gap_seconds):
+                deferred = True
+                return
+            ports = scan_host_ports(
+                address,
+                ports=settings.ports,
+                timeout=settings.timeout_seconds,
+                max_workers=min(settings.max_workers, 200),
+            )
+            with get_session(engine) as session:
+                device = session.query(Device).filter_by(mac_address=mac, ip_address=address).first()
+                if device is None:
+                    raise ValueError("Device address changed during scan")
+                device.open_ports = encode_open_ports(ports) if ports else ""
+                device.port_scan_requested_at = None
+        except Exception:
+            # Keep cached results on errors, and expose failure counts without private identifiers.
+            failed = True
+        finally:
+            with self._lock:
+                self._status["completed"] += 1
+                self._status["failed"] += int(failed)
+                self._status["deferred"] += int(deferred)
+
+
+web_port_scan = WebPortScan()

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nearby devices — Net Sentry</title>
+    <link rel="icon" href="data:,">
+    <style>
+        :root { --bg:#1a1a2e; --surface:#16213e; --text:#eee; --dim:#aaa; --border:#2a2a4a; }
+        [data-theme="light"] { --bg:#f5f5f5; --surface:#fff; --text:#222; --dim:#555; --border:#ddd; }
+        * { box-sizing:border-box; } body { margin:0; background:var(--bg); color:var(--text); font:14px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
+        header { padding:1rem; background:var(--surface); display:flex; gap:1rem; align-items:center; flex-wrap:wrap; }
+        h1 { margin:0; font-size:1.3rem; } main { padding:0 1rem 1rem; } a { color:inherit; }
+        p { line-height:1.45; } .hint { color:var(--dim); } .scroll { overflow-x:auto; }
+        table { width:100%; border-collapse:collapse; background:var(--surface); }
+        th,td { text-align:left; padding:0.15rem 0.5rem; border-bottom:1px solid var(--border); line-height:1.25; }
+        th { white-space:nowrap; } td { overflow-wrap:anywhere; } .time { white-space:nowrap; } .number { text-align:right; }
+        nav { display:flex; gap:1rem; margin-top:1rem; }
+    </style>
+</head>
+<body>
+    {% include "demo_banner.html" %}
+<header><a href="/">← Devices</a><h1>Nearby devices</h1><a href="/nearby?page={{ page }}">Refresh</a></header>
+<main>
+    <p>WCN, Wi-Fi Direct and classic Bluetooth discovery can reveal names and model information without joining your network or pairing. Only endpoints Windows reports as present are recorded. The names are supplied by devices and may be generic or inaccurate.</p>
+    <p class="hint">These are discovery sightings, not proof of LAN access or a person's identity. Windows endpoint IDs are kept separately from MAC addresses; different protocols or changing IDs may represent the same physical device. BLE and captured Wi-Fi frames remain in the main device table.</p>
+    <p id="nearby-status" role="status">{% if latest %}Last scan: {{ latest.completed_at.strftime('%Y-%m-%d %H:%M:%S') }} UTC. {{ latest.device_count }} present endpoint(s); {{ latest.protocols_started }}/3 discovery protocols started.{% if latest.error %} {{ latest.error }}{% endif %}{% else %}No Windows nearby scan has completed. This requires Windows and scan.windows_nearby_enabled: true.{% endif %}</p>
+    <p>{{ total }} recorded endpoint(s). Showing up to 50 per page. Historical rows remain after a device leaves; last seen indicates its latest observation.</p>
+    <div class="scroll"><table>
+        <thead><tr><th>Name</th><th>Discovered via</th><th>Manufacturer</th><th>Model</th><th>Reported address</th><th>First seen (UTC)</th><th>Last seen (UTC)</th><th class="number">Sightings</th></tr></thead>
+        <tbody>{% for d in devices %}<tr>
+            <td>{{ d.name or 'Not advertised' }}</td><td>{{ d.source }}</td><td>{{ d.manufacturer or 'Not advertised' }}</td><td>{{ d.model or 'Not advertised' }}</td><td>{{ d.address or 'Not supplied' }}</td>
+            <td class="time">{{ d.first_seen.strftime('%Y-%m-%d %H:%M:%S') }}</td><td class="time">{{ d.last_seen.strftime('%Y-%m-%d %H:%M:%S') }}</td><td class="number">{{ d.scan_count }}</td>
+        </tr>{% else %}<tr><td colspan="8">No present endpoints recorded yet. Phones may hide their names or not be discoverable.</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <nav aria-label="Pagination">{% if page > 1 %}<a href="/nearby?page={{ page - 1 }}">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page < pages %}<a href="/nearby?page={{ page + 1 }}">Next</a>{% endif %}</nav>
+</main>
+<script>const savedTheme = localStorage.getItem('net-sentry-theme'); if (savedTheme) document.documentElement.dataset.theme = savedTheme;</script>
+</body>
+</html>

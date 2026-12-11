@@ -1,3 +1,4 @@
+{% set sort = sort|default('recent') %}{% set order = order|default('desc') %}{% set loss_sort_order = loss_sort_order|default('desc') %}
 {% for item in devices %}
 <tr>
     <td><a href="/devices/{{ item.device.mac_address }}" style="color:inherit;text-decoration:underline dotted;"><code>{{ item.device.mac_address }}</code></a></td>
@@ -14,10 +15,14 @@
         <span class="badge badge-network">{{ item.device.device_type }}</span>
         {% endif %}
     </td>
-    <td>{{ item.device.device_name or item.device.ssid or item.device.hostname or '-' }}</td>
-    <td>{{ item.device.vendor or '-' }}</td>
-    <td>
-        {% if item.window and item.window.signal_strength_dbm is not none %}
+    {% set category = item.device.category or 'unknown' %}
+    <td class="device-category" title="Configured or inferred category">{% if 'category_icon' is filter and 'category_label' is filter %}<span aria-hidden="true">{{ category|category_icon }}</span> {{ category|category_label }}{% else %}{{ category.replace('_', ' ').title() }}{% endif %}</td>
+    <td class="device-name">{{ item.device.device_name or item.device.ssid or item.device.hostname or '-' }}</td>
+    <td class="device-vendor">{{ item.device.vendor or '-' }}</td>
+    <td class="device-signal">
+        {% if item.device.device_type == 'network' %}
+            {% with device = item.device %}{% include "ping_reading.html" %}{% endwith %}
+        {% elif item.window and item.window.signal_strength_dbm is not none %}
             {% if item.window.signal_strength_dbm > -50 %}
             <span class="signal-good">{{ item.window.signal_strength_dbm }} dBm</span>
             {% elif item.window.signal_strength_dbm > -70 %}
@@ -28,22 +33,26 @@
         {% else %}-{% endif %}
     </td>
     <td class="time-ago">
-        {% if item.window %}{{ item.window.last_seen }}{% else %}-{% endif %}
+        {% if item.window %}<time class="compact-age" datetime="{{ item.window.last_seen.isoformat() }}{% if item.window.last_seen.tzinfo is none %}Z{% endif %}" title="{{ item.window.last_seen.strftime('%Y-%m-%d %H:%M:%S') }} UTC">{{ item.window.last_seen.strftime('%Y-%m-%d %H:%M:%S') }}</time>{% else %}-{% endif %}
     </td>
     <td class="time-ago">
-        {% if item.window %}{{ item.window.first_seen }}{% else %}-{% endif %}
+        {% if item.window %}<time class="compact-age" datetime="{{ item.window.first_seen.isoformat() }}{% if item.window.first_seen.tzinfo is none %}Z{% endif %}" title="{{ item.window.first_seen.strftime('%Y-%m-%d %H:%M:%S') }} UTC">{{ item.window.first_seen.strftime('%Y-%m-%d %H:%M:%S') }}</time>{% else %}-{% endif %}
     </td>
-    <td>{% if item.window %}{{ item.window.scan_count }}{% else %}-{% endif %}</td>
+    <td>{% if item.device.ping_attempts %}<span title="Recorded ICMP replies / attempts">{{ item.device.ping_replies }}/{{ item.device.ping_attempts }} pings</span>{% elif item.device.device_type == 'network' %}Not measured{% elif item.window %}{{ item.window.scan_count }}{% else %}-{% endif %}</td>
+    <td class="ping-loss" data-loss="{{ item.device.ping_loss_percent if item.device.ping_loss_percent is not none else '' }}">{% if item.device.ping_loss_percent is not none %}<span title="Missing replies may mean filtering, device sleep, or an unreachable address">{{ '%.1f'|format(item.device.ping_loss_percent) }}%</span>{% else %}<span title="No recorded ping measurements">—</span>{% endif %}</td>
+    <td class="device-ports">{% if item.device.open_ports is none %}Not scanned{% elif not item.device.open_ports %}None found{% else %}{% for port in item.device.open_ports|open_ports %}{{ port.port }}/{{ port.service }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</td>
+    <td>{% if item.device.ip_address|can_scan %}<button class="btn" data-port-scan="{{ item.device.mac_address }}" title="Scan {{ item.device.ip_address }}">Scan ports</button>{% else %}<span title="A reachable IP address is required">No IP address</span>{% endif %}{% if item.device.port_scan_requested_at %} <span title="Requested {{ item.device.port_scan_requested_at }} UTC. Automatically retried after discovery cycles.">Waiting for device</span>{% endif %}</td>
 </tr>
 {% endfor %}
 
 {% if pages > 1 %}
 <tr>
-    <td colspan="8">
+    <td colspan="12">
         <div class="pagination">
             {% for p in range(1, pages + 1) %}
             <button class="btn {% if p == page %}active{% endif %}"
-                    hx-get="/api/v1/devices-table?page={{ p }}"
+                    hx-get="/api/v1/devices-table?page={{ p }}&amp;sort={{ sort }}&amp;order={{ order }}"
+                    hx-replace-url="/?page={{ p }}&amp;sort={{ sort }}&amp;order={{ order }}"
                     hx-target="#device-table-body"
                     hx-swap="innerHTML">
                 {{ p }}

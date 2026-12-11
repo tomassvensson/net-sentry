@@ -1,5 +1,7 @@
 """Tests for Bluetooth scanner module."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from src.bluetooth_scanner import (
@@ -143,6 +145,24 @@ class TestParseBleDiscoveryResults:
     class FakeAdvertisement:
         def __init__(self, local_name: str | None) -> None:
             self.local_name = local_name
+
+    @pytest.mark.parametrize("rssi", [-92, -61, -35, 0])
+    def test_reads_advertisement_rssi(self, rssi) -> None:
+        device = SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="Beacon", rssi=-99)
+        advertisement = SimpleNamespace(local_name="Beacon", rssi=rssi)
+        results = _parse_ble_discovery_results({device.address: (device, advertisement)})
+        assert results[0].signal_dbm == rssi
+
+    @pytest.mark.parametrize("rssi", [None, 127, -128, float("nan"), float("inf"), "-60", True])
+    def test_unavailable_or_invalid_rssi(self, rssi) -> None:
+        device = SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="Beacon")
+        advertisement = SimpleNamespace(rssi=rssi)
+        results = _parse_ble_discovery_results({device.address: (device, advertisement)})
+        assert results[0].signal_dbm is None
+
+    def test_legacy_device_rssi(self) -> None:
+        device = SimpleNamespace(address="AA:BB:CC:DD:EE:FF", name="Beacon", rssi=-71)
+        assert _parse_ble_discovery_results([device])[0].signal_dbm == -71
 
     @pytest.mark.timeout(30)
     def test_parses_list_of_ble_devices(self) -> None:

@@ -9,6 +9,7 @@ Requires:
 - Root privileges, or CAP_NET_RAW for capture and CAP_NET_ADMIN for channel hopping
 - scapy (pip install net-sentry[monitor])
 - ``iw`` for channel hopping (Linux)
+- Npcap with raw 802.11 support and WlanHelper (Windows)
 
 IMPORTANT: Devices detected this way do NOT get network access.
 The adapter operates in passive receive-only monitor mode.
@@ -16,6 +17,7 @@ The adapter operates in passive receive-only monitor mode.
 
 import contextlib
 import logging
+import os
 import platform
 import shutil
 import subprocess
@@ -24,6 +26,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+
+from src.models import RadioCapture
+from src.radio_diagnostics import CaptureDiagnostics
+from src.wifi_metadata import merge_metadata, observe_wifi_packet
 
 logger = logging.getLogger(__name__)
 
@@ -49,11 +56,20 @@ class MonitorModeDevice:
     probed_ssids: list[str] = field(default_factory=list)
     """All unique SSIDs this device was observed probing for."""
     is_access_point: bool = False
+    metadata: dict[str, Any] = field(default_factory=dict)
     """True once the device has sent a beacon or probe response."""
 
     def __repr__(self) -> str:
         """Return string representation."""
         return f"<MonitorModeDevice(mac={self.mac_address}, signal={self.signal_dbm}dBm, type={self.frame_type})>"
+
+
+class MonitorCapture(list[MonitorModeDevice]):
+    """Device discoveries with the aggregate quality summary of their capture."""
+
+    def __init__(self, devices: list[MonitorModeDevice], diagnostics: RadioCapture) -> None:
+        super().__init__(devices)
+        self.diagnostics = diagnostics
 
 
 @dataclass
@@ -93,8 +109,11 @@ def is_scapy_available() -> bool:
 
 def _interface_problem(interface: str) -> str | None:
     """Return why *interface* cannot capture 802.11 frames, or ``None`` if it looks usable."""
-    if platform.system().lower() != "linux":
-        return "monitor mode capture is only supported on Linux"
+    system_name = platform.system().lower()
+    if system_name == "windows":
+        return _windows_interface_problem(interface)
+    if system_name != "linux":
+        return "monitor mode capture is supported on Linux and Windows with Npcap"
     link_type_file = Path("/sys/class/net") / interface / "type"
     try:
         link_type = link_type_file.read_text(encoding="ascii").strip()
@@ -102,6 +121,50 @@ def _interface_problem(interface: str) -> str | None:
         return f"interface {interface} does not exist"
     if link_type not in _MONITOR_LINK_TYPES:
         return f"interface {interface} is not in monitor mode (try: sudo iw dev {interface} set type monitor)"
+    return None
+
+
+def _windows_wlan_helper() -> str | None:
+    """Find Npcap's WiFi mode/channel helper in its documented installation directory."""
+    helper = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "Npcap" / "WlanHelper.exe"
+    return str(helper) if helper.is_file() else None
+
+
+def _windows_raw_capture_enabled() -> bool:
+    """Check Npcap's raw 802.11 installation option without changing the driver."""
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\npcap\Parameters") as key:
+            value, _ = winreg.QueryValueEx(key, "Dot11Support")
+            return bool(value)
+    except OSError:
+        return False
+
+
+def _windows_interface_problem(interface: str) -> str | None:
+    """Require raw capture support and an explicitly prepared Windows monitor adapter."""
+    helper = _windows_wlan_helper()
+    if helper is None:
+        return "install Npcap with 'Support raw 802.11 traffic (and monitor mode) for wireless adapters' enabled"
+    if not _windows_raw_capture_enabled():
+        return "Npcap raw 802.11 support is disabled; reinstall Npcap with its raw 802.11/monitor-mode option enabled"
+    try:
+        result = subprocess.run(
+            [helper, interface, "mode"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return f"cannot query monitor mode on {interface}; run Npcap WlanHelper as Administrator"
+    if result.returncode != 0:
+        return f"cannot query monitor mode on {interface}; check the adapter name and Administrator permissions"
+    if result.stdout.strip().lower() != "monitor":
+        return f'{interface} is not in monitor mode; run as Administrator: "{helper}" "{interface}" mode monitor'
     return None
 
 
@@ -122,31 +185,36 @@ class _ChannelHopper:
         self._stop.set()
         self._thread.join(timeout=5)
 
-    def _set_channel(self, iw_path: str, channel: int) -> bool:
-        command = [iw_path, "dev", self._interface, "set", "channel", str(channel)]
+    def _set_channel(self, tool_path: str, channel: int) -> bool:
+        if platform.system().lower() == "windows":
+            command = [tool_path, self._interface, "channel", str(channel)]
+        else:
+            command = [tool_path, "dev", self._interface, "set", "channel", str(channel)]
         try:
             return subprocess.run(command, capture_output=True, timeout=5, check=False).returncode == 0  # noqa: S603
         except (OSError, subprocess.SubprocessError):
             return False
 
     def _run(self) -> None:
-        iw_path = shutil.which("iw")
-        if iw_path is None:
-            logger.warning("Channel hopping needs the iw command; capturing on the current channel only.")
+        windows = platform.system().lower() == "windows"
+        tool_path = _windows_wlan_helper() if windows else shutil.which("iw")
+        if tool_path is None:
+            tool_name = "Npcap WlanHelper" if windows else "the iw command"
+            logger.warning("Channel hopping needs %s; capturing on the current channel only.", tool_name)
             return
         channels = list(_HOP_CHANNELS)
         while channels and not self._stop.is_set():
             for channel in list(channels):
                 if self._stop.is_set():
                     return
-                if not self._set_channel(iw_path, channel):
+                if not self._set_channel(tool_path, channel):
                     channels.remove(channel)
                     continue
                 self._stop.wait(self._interval_seconds)
         if not channels:
             logger.warning(
                 "Could not change channel on %s; capturing on the current channel only. "
-                "Hopping needs root or CAP_NET_ADMIN.",
+                "Hopping needs Administrator on Windows, or root/CAP_NET_ADMIN on Linux.",
                 self._interface,
             )
 
@@ -188,7 +256,7 @@ def scan_monitor_mode(
     try:
         return _capture_frames(interface, duration_seconds, channel_hop, hop_interval_seconds, should_stop)
     except PermissionError:
-        logger.error("Monitor mode requires root privileges or CAP_NET_RAW.")
+        logger.error("Monitor mode requires Npcap permissions on Windows, or root/CAP_NET_RAW on Linux.")
         return []
     except Exception:
         logger.exception("Monitor mode capture failed on interface %s", interface)
@@ -318,6 +386,12 @@ def _process_dot11_packet(
     signal = _extract_signal(pkt)
     frame_type, ssid = _extract_frame_info(pkt)
     _update_device(devices, src_mac, signal, frame_type, ssid, scan_time)
+    device = devices[src_mac]
+    evidence = observe_wifi_packet(pkt)
+    evidence["captured_at"] = scan_time.isoformat()
+    device.metadata = merge_metadata(device.metadata, evidence)
+    device.is_access_point = device.is_access_point or bool(evidence["ap_evidence"])
+    device.channel = evidence.get("channel") or device.channel
 
 
 def _capture_frames(
@@ -343,6 +417,7 @@ def _capture_frames(
 
     devices: dict[str, MonitorModeDevice] = {}
     scan_time = datetime.now(UTC)
+    diagnostics = CaptureDiagnostics(interface, scan_time)
 
     logger.info(
         "Starting monitor mode capture on %s for %ds (channel_hop=%s)",
@@ -354,6 +429,7 @@ def _capture_frames(
     def handle_frame(pkt: object) -> None:
         # One malformed frame must not abort the capture and lose every device found so far.
         try:
+            diagnostics.observe(pkt)
             _process_dot11_packet(pkt, devices, scan_time)
         except Exception:
             logger.debug("Skipping malformed 802.11 frame", exc_info=True)
@@ -366,14 +442,15 @@ def _capture_frames(
                 prn=handle_frame,
                 timeout=duration_seconds,
                 store=False,
+                monitor=True if platform.system().lower() == "windows" else None,
                 stop_filter=(lambda _pkt: should_stop()) if should_stop else None,
             )
     except OSError:
         logger.exception("Cannot open interface %s", interface)
-        return []
+        return MonitorCapture([], diagnostics.finish(failed=True))
 
     logger.info("Monitor mode capture complete: %d unique devices", len(devices))
-    return list(devices.values())
+    return MonitorCapture(list(devices.values()), diagnostics.finish())
 
 
 def scan_probe_requests(
