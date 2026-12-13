@@ -12,7 +12,9 @@ Install the project's normal Python dependencies, then run from the repository r
 python -m src.demo --output .cache/demo --serve
 ```
 
-Open **http://localhost:8001/**. This starts only the web server, with an isolated SQLite database and configuration. It does not start any collectors. A visible banner identifies synthetic data; mutation requests, including manual port scans, are blocked. The production database and collector on port 8000 are untouched. Stop the demo with Ctrl+C.
+Open **http://localhost:8001/**. This starts only the web server, with an isolated SQLite database and configuration. It does not start any collectors. A visible banner identifies synthetic data; mutation requests, including manual port scans, are blocked. The exceptions are the device status (known, guest, suspicious, …), presence notification settings and dismissing notifications, which only change the throwaway demo database.
+
+While serving, the demo simulates a running collector and two devices that keep coming and going (the third device, present 6 min / away 6 min, and the sixth, present 4 min / away 8 min), so presence notifications can be tried: turn them on for one of these devices with thresholds of 2–3 minutes. The other devices stop being seen when the demo starts. Pass `--no-simulation` for a static snapshot. The production database and collector on port 8000 are untouched. Stop the demo with Ctrl+C.
 
 The output directory must be new; the command refuses to overwrite existing files. Use another directory for another run:
 
@@ -22,7 +24,7 @@ python -m src.demo --output .cache/demo-seed-123 --seed 123 --devices 200 --serv
 
 The default time anchor is now, so relative ages look useful. Use `--anchor 2025-01-15T12:00:00+00:00` for reproducible timestamps. Generated files include `dataset.json`, `demo.db` and a minimal `config.yaml`. Share the generated JSON and source; runtime database files remain ignored by Git.
 
-The snapshot includes 96 devices, 192 visibility windows, names missing/long enough to exercise layouts, known/unknown simulated vendors, radio signal and ping readings, ping loss and missing measurements, open/closed/unscanned ports, deferred scan requests, seven nearby endpoints, three capture summaries and one explicitly synthetic radar report.
+The snapshot includes 96 devices, 611 visibility windows (ten weeks of weekly presence patterns for the first six devices, for the presence calendar), six collector runs separated by synthetic outages, a mix of device statuses, names missing/long enough to exercise layouts, known/unknown simulated vendors, radio signal and ping readings, ping loss and missing measurements, open/closed/unscanned ports, deferred scan requests, seven nearby endpoints, three capture summaries and one explicitly synthetic radar report.
 
 ## Exercise collector processing without hardware
 

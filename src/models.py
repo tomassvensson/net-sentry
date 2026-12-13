@@ -41,11 +41,15 @@ class Device(Base):
     extra_info: Mapped[str | None] = mapped_column(Text, nullable=True)
     wifi_metadata: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_whitelisted: Mapped[bool] = mapped_column(default=False, nullable=False)
+    # Operator assessment shown as an icon in the device table: see src/device_status.py.
+    trust_status: Mapped[str] = mapped_column(String(20), default="not_set", server_default="not_set", nullable=False)
     reconnect_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # Comma-separated "port/service" pairs, e.g. "22/ssh,80/http,443/https".
     # Populated by the optional port scanner; None means not yet scanned.
     open_ports: Mapped[str | None] = mapped_column(Text, nullable=True)
     port_scan_requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Set when open_ports holds the result of a scan of all 65,535 TCP ports.
+    full_port_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Subnet/VLAN label from ping_sweep config, e.g. "office", "IoT".
     network_segment: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # MAC address of the canonical device this record was merged into.
@@ -118,6 +122,72 @@ class VisibilityWindow(Base):
             f"first={self.first_seen}, last={self.last_seen}, "
             f"signal={self.signal_strength_dbm}dBm)>"
         )
+
+
+class CollectorRun(Base):
+    """A continuous period during which the scan collector was running.
+
+    A new row starts when the collector starts or resumes after a gap longer
+    than the scan interval allows (process stopped, host asleep). Periods not
+    covered by any run are shown as "collector not running" in the calendar.
+    """
+
+    __tablename__ = "collector_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    last_heartbeat_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class PresenceWatch(Base):
+    """Operator request to be notified when a device leaves or arrives."""
+
+    __tablename__ = "presence_watches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    mac_address: Mapped[str] = mapped_column(String(17), unique=True, nullable=False, index=True)
+    notify_leave: Mapped[bool] = mapped_column(default=True, nullable=False)
+    # Observed absence (collector running) before a present device counts as gone.
+    leave_after_minutes: Mapped[int] = mapped_column(Integer, default=15, nullable=False)
+    notify_arrive: Mapped[bool] = mapped_column(default=True, nullable=False)
+    # Observed absence required before a new sighting counts as an arrival.
+    arrive_after_minutes: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    # Minimum time between notifications for this device; extra changes are counted, not shown.
+    cooldown_minutes: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
+    # Comma-separated delivery channels: toast, ntfy, webhook, mqtt (see src/notification_channels.py).
+    channels: Mapped[str] = mapped_column(String(100), default="toast", server_default="toast", nullable=False)
+    ntfy_topic: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # IANA time zone of the browser that saved the settings; used for times in phone/webhook text.
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Evaluation state.
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    leave_notified: Mapped[bool] = mapped_column(default=False, nullable=False)
+    last_notified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    suppressed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
+
+
+class Notification(Base):
+    """A message shown to the operator as a toast on the web UI."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    # When the change actually happened (e.g. last sighting before leaving).
+    event_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Notifications produced in the same evaluation share a batch and are shown together.
+    batch_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)  # left, arrived, collector_offline, collector_online
+    mac_address: Mapped[str | None] = mapped_column(String(17), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    # Where to deliver, e.g. "toast,ntfy:my-topic"; delivery results once attempted.
+    channels: Mapped[str] = mapped_column(String(200), default="toast", server_default="toast", nullable=False)
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    delivery: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class RadioCapture(Base):

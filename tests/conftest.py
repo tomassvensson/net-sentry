@@ -56,6 +56,12 @@ def assert_asyncio_mode_strict(pytestconfig: pytest.Config) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_background_notifications(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The notifier would share the tests' single in-memory SQLite connection from another thread."""
+    monkeypatch.setattr("src.api.NOTIFICATIONS_ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
 def _dispose_sqlite_engines() -> Generator[None]:
     """Close every SQLite engine a test connected to, so no connection outlives its test."""
     engines: set[Engine] = set()

@@ -182,6 +182,9 @@ port_scan:
   max_workers: 20
   # Max devices scanned in parallel during the port scan phase.
   host_workers: 4
+  # "Full port scan" button on the device page: all 65,535 TCP ports of one device.
+  full_scan_timeout_seconds: 0.4
+  full_scan_workers: 256
 
 # ---------------------------------------------------------------------------
 # Home Assistant integration
@@ -217,3 +220,18 @@ mqtt:
 metrics:
   enabled: true
 
+# ---------------------------------------------------------------------------
+# Presence notification delivery
+# ---------------------------------------------------------------------------
+# Which channels a device uses (pop-up, phone via ntfy, webhook, MQTT) is chosen per
+# device on its page. Webhook delivery uses alert.webhook_url; MQTT uses the mqtt section.
+notifications:
+  # ntfy server for phone notifications (install the ntfy app and subscribe to your topic).
+  ntfy_server: "https://ntfy.sh"
+  # Default topic for devices that use ntfy without their own topic (each device can override it).
+  # Anyone who knows a topic on the public server can read it: use a hard-to-guess name.
+  ntfy_default_topic: ""
+  # Token for protected topics; prefer the NET_SENTRY_NTFY_TOKEN environment variable.
+  ntfy_token: ""
+  # How your phone reaches this web UI, so tapping a notification opens the device.
+  public_url: ""

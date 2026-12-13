@@ -169,10 +169,33 @@ class TestDashboard:
         expect(refresh_btn).to_be_visible()
 
     def test_theme_toggle_present(self, page: Page, base_url: str) -> None:
-        """The theme-toggle button should be present."""
+        """The theme cycles System -> Light -> Dark -> System; System follows the OS setting."""
+        page.emulate_media(color_scheme="light")
         page.goto(base_url)
-        toggle = page.locator("#theme-toggle")
+        html = page.locator("html")
+        toggle = page.locator("[data-theme-toggle]")
         expect(toggle).to_be_visible()
+        expect(toggle).to_have_attribute("data-mode", "system")
+        expect(html).to_have_attribute("data-theme", "light")
+        style = (
+            "e => { const c = getComputedStyle(e); "
+            "return [c.backgroundColor, c.borderRadius, c.fontSize, c.paddingTop]; }"
+        )
+        assert toggle.evaluate(style) == page.locator("#device-refresh").evaluate(style)  # looks like its neighbours
+        toggle.click()
+        expect(toggle).to_have_attribute("data-mode", "light")
+        expect(html).to_have_attribute("data-theme", "light")
+        toggle.click()
+        expect(toggle).to_have_attribute("data-mode", "dark")
+        expect(html).to_have_attribute("data-theme", "dark")
+        page.reload()
+        expect(html).to_have_attribute("data-theme", "dark")
+        page.locator("[data-theme-toggle]").click()
+        expect(page.locator("[data-theme-toggle]")).to_have_attribute("data-mode", "system")
+        expect(html).to_have_attribute("data-theme", "light")
+        assert page.evaluate("localStorage.getItem('net-sentry-theme')") is None
+        page.emulate_media(color_scheme="dark")
+        expect(html).to_have_attribute("data-theme", "dark")
 
     def test_no_console_errors(self, page: Page, base_url: str) -> None:
         """The page should not produce any console error messages."""
@@ -389,11 +412,10 @@ def test_every_main_heading_toggles_sort_direction(page: Page, base_url: str):
         for direction in (initial, "asc" if initial == "desc" else "desc"):
             link = page.locator(f'thead a[href^="/?sort={key}&"]')
             link.click()
+            page.wait_for_load_state("domcontentloaded")
             assert parse_qs(urlparse(page.url).query) == {"sort": [key], "order": [direction]}
-            assert (
-                page.locator('th[aria-sort="' + ("ascending" if direction == "asc" else "descending") + '"]').count()
-                == 1
-            )
+            sorted_heading = page.locator(f'th[aria-sort="{"ascending" if direction == "asc" else "descending"}"]')
+            expect(sorted_heading).to_have_count(1)  # waits for the new page instead of racing it
 
 
 @pytest.mark.e2e

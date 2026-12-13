@@ -308,3 +308,22 @@ class TestMigrateMissingColumns:
             assert device.ip_address is None
             assert device.category is None
             assert device.is_whitelisted is not None  # should have default
+
+
+def test_running_migrations_with_alembic_ini_keeps_existing_loggers_enabled(tmp_path, monkeypatch):
+    """alembic.ini's logging setup must not disable loggers created earlier (it used to)."""
+    import logging
+
+    from alembic import command
+    from alembic.config import Config
+
+    existing = logging.getLogger("src.monitor_scanner")
+    root = logging.getLogger()
+    saved = (root.level, root.handlers[:])
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'migrations.db'}")
+    try:
+        command.upgrade(Config("alembic.ini"), "head")
+    finally:
+        root.setLevel(saved[0])
+        root.handlers[:] = saved[1]
+    assert existing.disabled is False

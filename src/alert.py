@@ -78,6 +78,10 @@ class WebhookDispatcher:
         except Exception:
             logger.warning("Failed to dispatch webhook alert", exc_info=True)
 
+    def build_payload(self, message: str, mac_address: str = "", device_type: str = "") -> dict:
+        """Public form of :meth:`_build_payload` for other notification senders."""
+        return self._build_payload(message, mac_address, device_type)
+
     def _build_payload(self, message: str, mac_address: str, device_type: str) -> dict:
         """Build the format-specific payload dict.
 

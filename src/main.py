@@ -47,6 +47,7 @@ from src.network_latency import PingResult, measure_network_latency, record_ping
 from src.oui_lookup import is_multicast_mac, is_randomized_mac, lookup_vendor, normalize_mac
 from src.platform_utils import configure_output_streams
 from src.port_scanner import OpenPort, decode_open_ports, encode_open_ports, scan_host_ports
+from src.presence_calendar import record_collector_heartbeat
 from src.presence_monitor import PresenceMonitor
 from src.scanner_plugin import ScannerPlugin, ScanResult, load_scanner_plugins
 from src.ssdp_scanner import SsdpDevice
@@ -332,6 +333,15 @@ def _interruptible_sleep(seconds: int) -> None:
         time.sleep(0.1)
 
 
+def _record_heartbeat(engine: Engine, config: AppConfig) -> None:
+    """Mark the collector as running; uptime history must never stop a scan."""
+    try:
+        with get_session(engine) as session:
+            record_collector_heartbeat(session, config.scan.interval_seconds)
+    except Exception:
+        logger.warning("Could not record collector heartbeat.", exc_info=True)
+
+
 def _run_single_scan(
     engine: Engine,
     config: AppConfig,
@@ -353,6 +363,7 @@ def _run_single_scan(
         rescan_ports: When True, force port re-scan even if cached data exists.
     """
     scan_start = time.time()
+    _record_heartbeat(engine, config)
     scan_data = _execute_all_scanners(config, force_host_discovery=rescan_ports)
     gap = config.scan.gap_seconds
 
@@ -368,6 +379,7 @@ def _run_single_scan(
         logger.info("Home Assistant: enriched lookup with %d entities.", len(ha_lookup))
 
     with get_session(engine) as session:
+        record_collector_heartbeat(session, config.scan.interval_seconds)
         wifi_results, bt_results = _store_scan_results(
             session, scan_data, whitelist, alert_mgr, gap, config, ha_lookup, rescan_ports
         )
@@ -992,6 +1004,7 @@ def _run_port_scan_phase(
         if port_device is None:
             continue
         port_device.open_ports = encode_open_ports(scan_result.open_ports) if scan_result.open_ports else ""
+        port_device.full_port_scan_at = datetime.now(UTC) if config.port_scan.ports == _FULL_TCP_PORTS else None
         port_summary.scanned_hosts += 1
         port_summary.total_open_ports += len(scan_result.open_ports)
 
@@ -1643,7 +1656,7 @@ def _format_open_ports(encoded: str | None) -> str:
     if not encoded:
         return ""
     ports = decode_open_ports(encoded)
-    return " ".join(str(p) for p in ports)
+    return " ".join(p.label for p in ports)
 
 
 def _format_details(device: Device) -> str:

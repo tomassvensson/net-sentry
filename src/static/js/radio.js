@@ -1,6 +1,4 @@
 (() => {
-    const savedTheme = localStorage.getItem('net-sentry-theme');
-    if (savedTheme) document.documentElement.dataset.theme = savedTheme;
     const form = document.getElementById('radio-import');
     const status = document.getElementById('import-status');
     const previous = sessionStorage.getItem('radio-import-result');

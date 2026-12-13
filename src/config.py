@@ -75,6 +75,8 @@ class PortScanConfig:
     timeout_seconds: float = 0.5
     max_workers: int = 20  # Concurrent port probes per host.
     host_workers: int = 4  # Concurrent hosts scanned during the port phase.
+    full_scan_timeout_seconds: float = 0.4  # Per-port timeout for "full port scan" (all 65,535 ports).
+    full_scan_workers: int = 256  # Concurrent probes for a full port scan; keep below the open-file limit.
 
 
 @dataclass
@@ -242,6 +244,20 @@ class MqttConfig:
 
 
 @dataclass
+class NotificationsConfig:
+    """Delivery settings for presence notifications (channels are chosen per device in the UI)."""
+
+    ntfy_server: str = "https://ntfy.sh"
+    # Topic used when ntfy is chosen for a device without its own topic (env NET_SENTRY_NTFY_TOPIC).
+    ntfy_default_topic: str = ""
+    # Access token for protected ntfy topics (env NET_SENTRY_NTFY_TOKEN). Empty = anonymous.
+    ntfy_token: str = ""
+    # Base URL of this web UI as reachable from your phone, e.g. "http://192.168.1.10:8100".
+    # When set, tapping a phone notification opens the device's calendar.
+    public_url: str = ""
+
+
+@dataclass
 class MetricsConfig:
     """Prometheus metrics settings."""
 
@@ -271,6 +287,7 @@ class AppConfig:
     monitor_mode: MonitorModeConfig = field(default_factory=MonitorModeConfig)
     api: ApiConfig = field(default_factory=ApiConfig)
     mqtt: MqttConfig = field(default_factory=MqttConfig)
+    notifications: NotificationsConfig = field(default_factory=NotificationsConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     port_scan: PortScanConfig = field(default_factory=PortScanConfig)
     home_assistant: HomeAssistantConfig = field(default_factory=HomeAssistantConfig)
@@ -419,6 +436,8 @@ def _parse_raw_config(raw: dict) -> AppConfig:
             timeout_seconds=po.get("timeout_seconds", config.port_scan.timeout_seconds),
             max_workers=po.get("max_workers", config.port_scan.max_workers),
             host_workers=po.get("host_workers", config.port_scan.host_workers),
+            full_scan_timeout_seconds=po.get("full_scan_timeout_seconds", config.port_scan.full_scan_timeout_seconds),
+            full_scan_workers=po.get("full_scan_workers", config.port_scan.full_scan_workers),
         )
 
     if "home_assistant" in raw:
@@ -494,6 +513,15 @@ def _parse_raw_config(raw: dict) -> AppConfig:
             username=mq.get("username", config.mqtt.username),
             password=mq.get("password", config.mqtt.password),
             client_id=mq.get("client_id", config.mqtt.client_id),
+        )
+
+    if "notifications" in raw:
+        nt = raw["notifications"] or {}
+        config.notifications = NotificationsConfig(
+            ntfy_server=nt.get("ntfy_server", config.notifications.ntfy_server),
+            ntfy_default_topic=str(nt.get("ntfy_default_topic", config.notifications.ntfy_default_topic) or ""),
+            ntfy_token=nt.get("ntfy_token", config.notifications.ntfy_token),
+            public_url=nt.get("public_url", config.notifications.public_url),
         )
 
     _apply_output_settings(raw, config)
@@ -606,6 +634,14 @@ def _apply_env_overrides(config: AppConfig) -> AppConfig:
     Returns:
         Configuration with env var overrides applied.
     """
+    if ntfy_server := os.environ.get("NET_SENTRY_NTFY_SERVER"):
+        config.notifications.ntfy_server = ntfy_server
+    if ntfy_topic := os.environ.get("NET_SENTRY_NTFY_TOPIC"):
+        config.notifications.ntfy_default_topic = ntfy_topic
+    if ntfy_token := os.environ.get("NET_SENTRY_NTFY_TOKEN"):
+        config.notifications.ntfy_token = ntfy_token
+    if public_url := os.environ.get("NET_SENTRY_PUBLIC_URL"):
+        config.notifications.public_url = public_url
     if db_url := os.environ.get("DATABASE_URL"):
         config.database.url = db_url
 
@@ -741,6 +777,10 @@ def validate_config(config: AppConfig) -> None:
         raise ValueError("port_scan.max_workers must be between 1 and 1024")
     if config.port_scan.host_workers < 1 or config.port_scan.host_workers > 128:
         raise ValueError("port_scan.host_workers must be between 1 and 128")
+    if not 1 <= config.port_scan.full_scan_workers <= 1024:
+        raise ValueError("port_scan.full_scan_workers must be between 1 and 1024")
+    if not 0 < config.port_scan.full_scan_timeout_seconds <= 10:
+        raise ValueError("port_scan.full_scan_timeout_seconds must be above 0 and at most 10")
     if any(not isinstance(port, int) or port < 1 or port > 65535 for port in config.port_scan.ports):
         raise ValueError("port_scan.ports must contain integers between 1 and 65535")
     if config.database.retention_days < 0:

@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from src.demo import DemoSafetyMiddleware, create_demo_database, generate_dataset, serve_demo
-from src.models import Device, NearbyDevice, VisibilityWindow
+from src.models import CollectorRun, Device, NearbyDevice, VisibilityWindow
 
 
 def test_checked_in_fixture_is_reproducible_and_independent():
@@ -44,7 +44,8 @@ def test_ui_snapshot_and_existing_database_protection(tmp_path):
     try:
         with Session(engine) as session:
             assert session.query(Device).count() == 96
-            assert session.query(VisibilityWindow).count() == 192
+            assert session.query(VisibilityWindow).count() == 611
+            assert session.query(CollectorRun).count() == 6
             assert session.query(NearbyDevice).count() == 7
         original = path.read_bytes()
         with pytest.raises(FileExistsError):
@@ -90,6 +91,20 @@ def test_demo_blocks_all_mutations_before_any_live_scan():
             response = client.post(path)
             assert response.status_code == 409
             assert "read-only" in response.json()["detail"]
+        for path in ("/api/v1/devices/demo/notes", "/api/v1/devices/demo/status/x", "/api/v1/devices/status"):
+            assert client.patch(path).status_code == 409
+        assert client.post("/api/v1/devices/demo/status").status_code == 409
+
+
+def test_demo_allows_device_status_changes():
+    app = FastAPI()
+
+    @app.patch("/api/v1/devices/{mac}/status")
+    def set_status(mac: str):
+        return {"mac": mac}
+
+    with TestClient(DemoSafetyMiddleware(app)) as client:
+        assert client.patch("/api/v1/devices/02:00:00:00:00:01/status").json() == {"mac": "02:00:00:00:00:01"}
 
 
 def test_generated_raw_samples_work_with_production_parsers():
@@ -124,3 +139,49 @@ def test_demo_ignores_inherited_private_config(monkeypatch, tmp_path):
     assert Path(os.environ["NET_SENTRY_CONFIG"]) == directory / "config.yaml"
     assert os.environ["DATABASE_URL"] == "sqlite:///" + (directory / "demo.db").as_posix()
     assert run.call_args.kwargs == {"host": "127.0.0.1", "port": 8002}
+
+
+def test_demo_allows_notification_settings_but_not_other_changes():
+    app = FastAPI()
+
+    @app.put("/api/v1/devices/{mac}/watch")
+    @app.delete("/api/v1/devices/{mac}/watch")
+    def watch(mac: str):
+        return {"ok": mac}
+
+    @app.post("/api/v1/notifications/read")
+    def read():
+        return {"ok": True}
+
+    with TestClient(DemoSafetyMiddleware(app)) as client:
+        assert client.put("/api/v1/devices/m/watch").status_code == 200
+        assert client.delete("/api/v1/devices/m/watch").status_code == 200
+        assert client.post("/api/v1/notifications/read").status_code == 200
+        assert client.post("/api/v1/devices/m/watch/test").status_code == 404  # allowed through, no such route here
+        assert client.post("/api/v1/devices/m/watch").status_code == 409
+        assert client.put("/api/v1/devices/m/watch/extra").status_code == 409
+
+
+def test_demo_simulation_keeps_collector_running_and_toggles_devices(tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    from src.demo import SIMULATED_DEVICES, simulate_step
+
+    dataset = generate_dataset()
+    engine = create_demo_database(dataset, tmp_path / "sim.db")
+    try:
+        started = datetime.now(UTC)
+        index = SIMULATED_DEVICES[0][0]
+        mac = dataset["devices"][index]["mac_address"]
+        with Session(engine) as session:
+            before = session.query(VisibilityWindow).filter_by(mac_address=mac).count()
+            runs_before = session.query(CollectorRun).count()
+        simulate_step(engine, dataset, started, started)
+        simulate_step(engine, dataset, started, started + timedelta(seconds=20))
+        with Session(engine) as session:
+            assert session.query(VisibilityWindow).filter_by(mac_address=mac).count() == before + 1
+            latest = session.query(CollectorRun).order_by(CollectorRun.last_heartbeat_at.desc()).first()
+            assert latest.last_heartbeat_at >= (started + timedelta(seconds=20)).replace(tzinfo=None)
+            assert session.query(CollectorRun).count() >= runs_before
+    finally:
+        engine.dispose()

@@ -22,9 +22,20 @@
             disableButtons(active);
             if (active) {
                 initiated = true;
-                show('Scanning TCP ports: ' + job.completed + '/' + job.total + ' devices finished.');
+                if (job.full) {
+                    show('Full port scan: ' + job.ports_done.toLocaleString() + ' / ' + job.ports_total.toLocaleString()
+                        + ' TCP ports checked, ' + job.open_found + ' open so far.');
+                } else {
+                    show('Scanning TCP ports: ' + job.completed + '/' + job.total + ' devices finished.');
+                }
             } else if (initiated || wasActive) {
-                sessionStorage.setItem('port-scan-result', 'Scan attempt finished: ' + job.completed + '/' + job.total + ' devices; ' + job.failed + ' failed; ' + (job.deferred || 0) + ' waiting for device.');
+                let result = 'Scan attempt finished: ' + job.completed + '/' + job.total + ' devices; ' + job.failed + ' failed; ' + (job.deferred || 0) + ' waiting for device.';
+                if (job.full) {
+                    result = job.deferred ? 'Full port scan not run: the device did not respond.'
+                        : job.failed ? 'Full port scan failed.'
+                        : 'Full port scan finished: all ' + job.ports_total.toLocaleString() + ' TCP ports checked, ' + job.open_found + ' open.';
+                }
+                sessionStorage.setItem('port-scan-result', result);
                 initiated = false;
                 window.location.reload();
             }
@@ -36,13 +47,15 @@
     document.addEventListener('click', async event => {
         const button = event.target.closest('[data-port-scan]');
         if (!button || active) return;
+        const full = button.dataset.full === '1';
+        if (full && !window.confirm('Scan all 65,535 TCP ports of this device?\n\nThis usually takes 1–5 minutes, sends a lot of connection attempts and may trigger security alerts on the device or network.')) return;
         active = true;
         disableButtons(true);
-        show('Starting TCP port scan…');
+        show(full ? 'Starting full port scan…' : 'Starting TCP port scan…');
         try {
             const mac = button.dataset.portScan;
-            const url = '/api/v1/port-scan' + (mac ? '?mac_address=' + encodeURIComponent(mac) : '');
-            await NetSentryRequests.fetchJson(mac ? 'Start device port scan' : 'Start all-device port scan', url, {method: 'POST'});
+            const url = '/api/v1/port-scan' + (mac ? '?mac_address=' + encodeURIComponent(mac) : '') + (full ? '&full=true' : '');
+            await NetSentryRequests.fetchJson(full ? 'Start full port scan' : mac ? 'Start device port scan' : 'Start all-device port scan', url, {method: 'POST'});
             initiated = true;
             await poll();
         } catch (error) {

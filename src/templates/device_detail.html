@@ -9,6 +9,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ device.device_name or device.mac_address }} — Net Sentry</title>
     <link rel="icon" href="data:,">
+    {% include "page_assets.html" %}
     <style>
         :root {
             --bg: #1a1a2e;
@@ -89,22 +90,102 @@
         .btn:hover { opacity: 0.85; }
         .btn.active { background: var(--accent); border-color: var(--accent); }
         .export-links { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
-        .theme-btn { cursor: pointer; background: none; border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 0.3rem 0.7rem; font-size: 0.8rem; }
+        .status-options { display: flex; flex-wrap: wrap; gap: 0.6rem; border: none; }
+        .status-option { position: relative; }
+        .status-option input { position: absolute; opacity: 0; pointer-events: none; }
+        .status-option label {
+            display: inline-flex; align-items: center; gap: 0.45rem; cursor: pointer;
+            padding: 0.5rem 0.9rem; border-radius: 999px; border: 2px solid var(--border);
+            background: var(--bg); font-size: 0.9rem; user-select: none;
+        }
+        .status-option label:hover { border-color: var(--text-dim); }
+        .status-option input:focus-visible + label { outline: 3px solid #ffd54f; outline-offset: 2px; }
+        .status-option input:checked + label { font-weight: 700; color: #fff; }
+        .status-option.trust-not_set input:checked + label { background: #616161; border-color: #9e9e9e; }
+        .status-option.trust-known input:checked + label { background: #2e7d32; border-color: #4caf50; }
+        .status-option.trust-guest input:checked + label { background: #1565c0; border-color: #2196f3; }
+        .status-option.trust-unknown input:checked + label { background: #546e7a; border-color: #90a4ae; }
+        .status-option.trust-suspicious input:checked + label { background: #c62828; border-color: #f44336; }
+        .watch-form { display: flex; flex-direction: column; gap: 0.6rem; font-size: 0.9rem; }
+        .watch-row { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; }
+        .watch-channels { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.8rem 0.6rem; display: flex; flex-direction: column; gap: 0.35rem; }
+        .watch-channels legend { font-size: 0.8rem; color: var(--text-dim); padding: 0 0.3rem; }
+        .watch-form input[type=text] { width: 16rem; max-width: 100%; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 0.25rem 0.4rem; font-family: monospace; }
+        .channel-unavailable { color: var(--text-dim); }
+        .channel-hint { font-size: 0.8rem; }
+        .watch-form input[type=number] { width: 5.5rem; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 0.25rem 0.4rem; }
+        .status-hint { font-size: 0.8rem; color: var(--text-dim); margin-top: 0.6rem; }
     </style>
 </head>
 <body>
     {% include "demo_banner.html" %}
 <div class="header">
     <div>
-        <div class="breadcrumb"><a href="/">← Back to Dashboard</a></div>
+        <nav class="back-nav" aria-label="Back"><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to dashboard</a></nav>
         <h1>Device Detail</h1>
     </div>
-    <button class="theme-btn" type="button">
-        Toggle theme
-    </button>
+    <button class="theme-toggle" data-theme-toggle type="button">🌓</button>
 </div>
 
 <div class="container">
+    <!-- Operator assessment -->
+    {% set trust = device.trust_status|trust_status %}
+    <div class="card" id="status">
+        <h2>Status</h2>
+        <fieldset class="status-options" id="status-options" aria-describedby="status-hint">
+            <legend class="meta-label" style="position:absolute;left:-9999px;">Device status</legend>
+            {% for option in TRUST_STATUSES %}
+            <div class="status-option trust-{{ option.key }}">
+                <input type="radio" name="trust_status" id="status-{{ option.key }}" value="{{ option.key }}" {% if option.key == trust.key %}checked{% endif %}>
+                <label for="status-{{ option.key }}" title="{{ option.description }}"><span aria-hidden="true">{{ option.icon }}</span>{{ option.label }}</label>
+            </div>
+            {% endfor %}
+        </fieldset>
+        <p class="status-hint" id="status-hint">Shown as an icon in the device table. Changes save immediately. <span id="status-message" role="status" aria-live="polite"></span></p>
+    </div>
+
+    <!-- Presence notifications -->
+    <div class="card" id="notifications">
+        <h2>Notifications {% if watch %}<span class="badge" style="background:var(--success);color:#fff;">🔔 on</span>{% endif %}</h2>
+        <form id="watch-form" class="watch-form">
+            <div class="watch-row">
+                <label><input type="checkbox" name="notify_leave" {% if not watch or watch.notify_leave %}checked{% endif %}> Notify when it <strong>leaves</strong></label>
+                <label>after not being seen for <input type="number" name="leave_after_minutes" min="1" max="10080" value="{{ watch.leave_after_minutes if watch else 15 }}"> min</label>
+            </div>
+            <div class="watch-row">
+                <label><input type="checkbox" name="notify_arrive" {% if not watch or watch.notify_arrive %}checked{% endif %}> Notify when it <strong>arrives</strong></label>
+                <label>after being away for at least <input type="number" name="arrive_after_minutes" min="1" max="43200" value="{{ watch.arrive_after_minutes if watch else 60 }}"> min</label>
+            </div>
+            <div class="watch-row">
+                <label>At most one notification per <input type="number" name="cooldown_minutes" min="0" max="1440" value="{{ watch.cooldown_minutes if watch else 30 }}"> min for this device</label>
+            </div>
+            <fieldset class="watch-channels" id="watch-channels">
+                <legend>Notify via (at least one)</legend>
+                {% for key, label in channel_labels.items() %}
+                {% set status = channel_status[key] %}
+                <div class="watch-row">
+                    <label{% if not status.available %} class="channel-unavailable" title="{{ status.reason }}"{% endif %}>
+                        <input type="checkbox" name="channels" value="{{ key }}" {% if key in watch_channels.channels %}checked{% endif %} {% if not status.available %}disabled{% endif %}>
+                        {{ label }}{% if not status.available %} <span class="channel-hint">— {{ status.reason }}</span>{% endif %}
+                    </label>
+                    {% if key == 'ntfy' %}
+                    <label>topic <input type="text" name="ntfy_topic" id="ntfy-topic" maxlength="64" pattern="[A-Za-z0-9_\-]{1,64}" value="{{ watch_channels.ntfy_topic }}" placeholder="{{ watch_channels.default_topic or 'as subscribed in the ntfy app' }}" data-default-topic="{{ watch_channels.default_topic }}" autocomplete="off" spellcheck="false"></label>
+                    <span class="channel-hint">{% if watch_channels.default_topic %}Leave empty to use the default <code>{{ watch_channels.default_topic }}</code> from config.yaml{% else %}No default topic in config.yaml (notifications.ntfy_default_topic){% endif %}</span>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </fieldset>
+            <input type="hidden" name="timezone" id="watch-timezone">
+            <div class="watch-row">
+                <button type="submit" class="btn">{{ 'Save' if watch else 'Turn on notifications' }}</button>
+                {% if watch %}<button type="button" class="btn" id="watch-remove">Turn off</button>{% endif %}
+                <button type="button" class="btn" id="watch-test" title="Send a sample notification now via the ways ticked above (saved or not)">Send test notification</button>
+                <span id="watch-message" role="status" aria-live="polite" style="font-size:0.8rem;"></span>
+            </div>
+        </form>
+        <p class="status-hint">Pop-ups appear on open Net Sentry pages. Phone notifications use the free ntfy app: subscribe to the same topic there. Anyone who knows a topic name on the public ntfy.sh server can read it, so pick a hard-to-guess name. Only time while the collector is running counts as “not seen”, so collector restarts or a sleeping computer don't cause false alarms. Changes during the quiet period are counted and mentioned in the next notification.</p>
+    </div>
+
     <!-- Device metadata card -->
     <div class="card">
         <h2>Device Info</h2>
@@ -187,11 +268,11 @@
             {% endif %}
             <div class="meta-item">
                 <span class="meta-label">First Seen (ever)</span>
-                <span>{{ device.created_at }}</span>
+                <span>{{ device.created_at|local_time }}</span>
             </div>
             <div class="meta-item">
                 <span class="meta-label">Last Updated</span>
-                <span>{{ device.updated_at }}</span>
+                <span>{{ device.updated_at|local_time }}</span>
             </div>
         </div>
     </div>
@@ -225,15 +306,15 @@
                 {% for port in device.open_ports|open_ports %}
                     {% if device.ip_address|can_scan and 1 <= port.port <= 65535 %}
                         {% set protocol = 'https' if port.port in [443, 4443, 5001, 5986, 6443, 8006, 8443, 9443] or port.service|lower in ['https', 'https-alt', 'alt-https', 'winrm-https'] else 'http' %}
-                        <a class="badge port-link" href="{{ protocol }}://{{ device.ip_address }}:{{ port.port }}/" target="_blank" rel="noopener noreferrer" title="Open {{ protocol }}://{{ device.ip_address }}:{{ port.port }}/ in a new tab">{{ port.port }}/{{ port.service }}</a>
+                        <a class="badge port-link" href="{{ protocol }}://{{ device.ip_address }}:{{ port.port }}/" target="_blank" rel="noopener noreferrer" title="Open {{ protocol }}://{{ device.ip_address }}:{{ port.port }}/ in a new tab">{{ port|port_label }}</a>
                     {% else %}
-                        <span class="badge">{{ port.port }}/{{ port.service }}</span>
+                        <span class="badge">{{ port|port_label }}</span>
                     {% endif %}
                 {% endfor %}
             {% endif %}
         </p>
-        <p style="font-size:0.8rem;margin-bottom:0.6rem;">Cached results. Scans check the configured TCP port list; service names are inferred from port numbers.</p>
-        {% if device.ip_address|can_scan %}<button class="btn" data-port-scan="{{ device.mac_address }}">Scan ports</button>{% else %}<p>No usable IP address: this device cannot be port scanned.</p>{% endif %}
+        <p style="font-size:0.8rem;margin-bottom:0.6rem;">{% if device.full_port_scan_at %}Cached result of a <strong>full scan of all 65,535 TCP ports</strong> on {{ device.full_port_scan_at|local_time('minute') }}.{% else %}Cached results. Quick scans check only the configured TCP port list.{% endif %} Service names are inferred from port numbers.</p>
+        {% if device.ip_address|can_scan %}<div style="display:flex;gap:0.5rem;flex-wrap:wrap;"><button class="btn" data-port-scan="{{ device.mac_address }}" title="Check the configured shortlist of common ports">Scan ports</button><button class="btn" data-port-scan="{{ device.mac_address }}" data-full="1" title="Check all 65,535 TCP ports; takes minutes">Full port scan</button></div>{% else %}<p>No usable IP address: this device cannot be port scanned.</p>{% endif %}
         <p id="port-scan-status" role="status" aria-live="polite"></p>
     </div>
 
@@ -279,7 +360,7 @@
         <h2>Visibility Windows ({{ total_windows }} total)</h2>
         <div class="export-links">
             <a class="btn" href="/api/v1/export/windows.csv?mac_address={{ device.mac_address }}">⬇ CSV</a>
-            <a class="btn" href="/devices/{{ device.mac_address }}/timeline">📅 Timeline View</a>
+            <a class="btn" href="/devices/{{ device.mac_address }}/timeline">📅 Presence calendar &amp; timeline</a>
         </div>
         <table>
             <thead>
@@ -302,7 +383,6 @@
 </div>
 
 <script nonce="{{ request.state.csp_nonce }}">
-    const _THEME_KEY = 'net-sentry-theme';
     function getCookie(name) {
         const prefix = name + '=';
         const match = document.cookie.split('; ').find((item) => item.startsWith(prefix));
@@ -316,18 +396,7 @@
             headers: {'X-CSRFToken': getCookie('csrftoken')}
         };
     }
-    function toggleTheme() {
-        const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-        document.documentElement.dataset.theme = next;
-        localStorage.setItem(_THEME_KEY, next);
-    }
-    // Restore saved theme on page load (G: dark-mode persistence)
-    const _savedTheme = localStorage.getItem(_THEME_KEY);
-    if (_savedTheme) document.documentElement.dataset.theme = _savedTheme;
-    // Wire the toggle button to use localStorage
     document.addEventListener('DOMContentLoaded', function() {
-        const btn = document.querySelector('.theme-btn');
-        if (btn) btn.onclick = toggleTheme;
 
         document.getElementById('windows-table-body').addEventListener('click', async function(event) {
             const button = event.target.closest('[data-page-url]');
@@ -339,6 +408,95 @@
             }
             if (response.ok) this.innerHTML = await response.text();
         });
+
+        // Trust status: save as soon as an option is picked; revert on failure.
+        const statusOptions = document.getElementById('status-options');
+        if (statusOptions) {
+            let savedStatus = statusOptions.querySelector('input:checked')?.value || 'not_set';
+            statusOptions.addEventListener('change', async function(event) {
+                const input = event.target;
+                if (input.name !== 'trust_status') return;
+                const mac = {{ device.mac_address | tojson }};
+                const message = document.getElementById('status-message');
+                const fd = new FormData();
+                fd.append('status', input.value);
+                message.textContent = 'Saving…'; message.style.color = 'var(--text-dim)';
+                try {
+                    const result = await NetSentryRequests.fetchJson('Save device status', '/api/v1/devices/' + encodeURIComponent(mac) + '/status', {method: 'PATCH', body: fd});
+                    savedStatus = result.trust_status;
+                    message.textContent = 'Saved: ' + result.label + '.'; message.style.color = 'var(--success)';
+                } catch (e) {
+                    console.error(e);
+                    const previous = document.getElementById('status-' + savedStatus);
+                    if (previous) previous.checked = true;
+                    message.textContent = e.message; message.style.color = 'var(--accent)';
+                }
+            });
+        }
+
+        // Presence notifications
+        const watchForm = document.getElementById('watch-form');
+        if (watchForm) {
+            const mac = {{ device.mac_address | tojson }};
+            const watchUrl = '/api/v1/devices/' + encodeURIComponent(mac) + '/watch';
+            const watchMessage = document.getElementById('watch-message');
+            const say = (text, ok) => { watchMessage.textContent = text; watchMessage.style.color = ok ? 'var(--success)' : 'var(--accent)'; };
+            try { document.getElementById('watch-timezone').value = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { /* optional */ }
+            const topicInput = document.getElementById('ntfy-topic');
+            const channelBoxes = () => [...watchForm.querySelectorAll('input[name="channels"]')];
+            function checkChannels() {
+                // At least one way to notify, and a topic when ntfy is chosen.
+                const chosen = channelBoxes().filter(box => box.checked).map(box => box.value);
+                if (!chosen.length) { say('Choose at least one way to notify.', false); return null; }
+                const topic = topicInput ? topicInput.value.trim() : '';
+                const hasDefault = Boolean(topicInput && topicInput.dataset.defaultTopic);
+                if (chosen.includes('ntfy') && (topic ? !/^[A-Za-z0-9_-]{1,64}$/.test(topic) : !hasDefault)) {
+                    say('Enter the ntfy topic you subscribed to (letters, digits, - or _).', false);
+                    topicInput.focus();
+                    return null;
+                }
+                return chosen;
+            }
+            if (topicInput) topicInput.addEventListener('input', () => {
+                const ntfyBox = channelBoxes().find(box => box.value === 'ntfy');
+                if (ntfyBox && topicInput.value.trim()) ntfyBox.checked = true;
+            });
+            watchForm.addEventListener('submit', async function(event) {
+                event.preventDefault();
+                if (!checkChannels()) return;
+                const fd = new FormData(watchForm);
+                for (const name of ['notify_leave', 'notify_arrive']) fd.set(name, watchForm.elements[name].checked ? 'true' : 'false');
+                try {
+                    await NetSentryRequests.fetchJson('Save notifications', watchUrl, {method: 'PUT', body: fd});
+                    say('Saved.', true);
+                    setTimeout(() => window.location.reload(), 600);
+                } catch (e) { console.error(e); say(e.message, false); }
+            });
+            document.getElementById('watch-test').addEventListener('click', async function() {
+                const chosen = checkChannels();
+                if (!chosen) return;
+                const fd = new FormData();
+                chosen.forEach(channel => fd.append('channels', channel));
+                if (topicInput) fd.append('ntfy_topic', topicInput.value.trim());
+                fd.append('timezone', document.getElementById('watch-timezone').value);
+                say('Sending…', true);
+                try {
+                    const result = await NetSentryRequests.fetchJson('Send test notification', watchUrl + '/test', {method: 'POST', body: fd});
+                    const parts = Object.entries(result.results || {}).map(([channel, outcome]) => channel + ': ' + outcome);
+                    if (chosen.includes('toast')) parts.unshift('pop-up: shown');
+                    const failed = Object.values(result.results || {}).some(outcome => !outcome.startsWith('sent'));
+                    say('Test sent. ' + parts.join(' · '), !failed);
+                    window.dispatchEvent(new Event('net-sentry:notifications-refresh'));
+                } catch (e) { console.error(e); say(e.message, false); }
+            });
+            const removeButton = document.getElementById('watch-remove');
+            if (removeButton) removeButton.addEventListener('click', async function() {
+                try {
+                    await NetSentryRequests.fetchJson('Turn off notifications', watchUrl, {method: 'DELETE'});
+                    window.location.reload();
+                } catch (e) { console.error(e); say(e.message, false); }
+            });
+        }
 
         // Save label + notes (D)
         const saveBtn = document.getElementById('save-notes-btn');
