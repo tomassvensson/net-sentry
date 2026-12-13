@@ -1,0 +1,37 @@
+/* Back navigation shared by sub-pages: clearly a button, but not shouting. */
+.back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem 0.75rem 0.3rem 0.55rem;
+    border-radius: 6px;
+    background: rgba(233, 69, 96, 0.12);
+    border: 1px solid rgba(233, 69, 96, 0.55);
+    color: inherit !important;
+    font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none !important;
+    transition: background 0.15s, border-color 0.15s;
+}
+.back-btn .back-btn-arrow { color: #ff7a90; font-size: 1rem; line-height: 1; }
+.back-btn:hover { background: rgba(233, 69, 96, 0.24); border-color: #e94560; }
+.back-btn:focus-visible { outline: 2px solid #ffd54f; outline-offset: 2px; }
+.back-btn.secondary { background: transparent; border-color: rgba(127, 127, 127, 0.45); font-weight: 500; }
+.back-btn.secondary .back-btn-arrow, [data-theme="light"] .back-btn.secondary .back-btn-arrow { color: inherit; }
+.back-btn.secondary:hover { background: rgba(127, 127, 127, 0.15); }
+[data-theme="light"] .back-btn { background: rgba(211, 47, 47, 0.08); border-color: rgba(211, 47, 47, 0.5); }
+[data-theme="light"] .back-btn .back-btn-arrow { color: #b71c1c; }
+[data-theme="light"] .back-btn:hover { background: rgba(211, 47, 47, 0.16); }
+[data-theme="light"] .back-btn.secondary { background: transparent; border-color: rgba(0, 0, 0, 0.25); }
+.back-nav { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.5rem; }
+/* Theme button: same look as the regular .btn buttons next to it. */
+.theme-toggle {
+    display: inline-flex; align-items: center; gap: 0.4rem;
+    padding: 0.4rem 0.8rem; border: 1px solid var(--border, #2a2a4a); border-radius: 4px;
+    background: var(--primary, #0f3460); color: var(--text, #eee);
+    cursor: pointer; font: inherit; font-size: 0.85rem; line-height: 1.2; white-space: nowrap;
+}
+.theme-toggle:hover { opacity: 0.85; }
+.theme-toggle:focus-visible { outline: 2px solid #ffd54f; outline-offset: 2px; }
+.theme-toggle svg { display: block; width: 1.05em; height: 1.05em; }

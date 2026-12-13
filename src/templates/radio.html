@@ -2,10 +2,11 @@
 <html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8">
-    <script src="/static/js/request-errors.js"></script>
+    <script src="/static/js/request-errors.js" defer></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Radio diagnostics — Net Sentry</title>
     <link rel="icon" href="data:,">
+    {% include "page_assets.html" %}
     <style>
         :root { --bg:#1a1a2e; --surface:#16213e; --primary:#0f3460; --text:#eee; --dim:#aaa; --border:#2a2a4a; }
         [data-theme="light"] { --bg:#f5f5f5; --surface:#fff; --primary:#e5eaf2; --text:#222; --dim:#555; --border:#ddd; }
@@ -27,15 +28,15 @@
 </head>
 <body>
     {% include "demo_banner.html" %}
-<header><a href="/">← Devices</a><h1>Radio diagnostics</h1><a href="/radio">Refresh</a></header>
+<header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Radio diagnostics</h1><a href="/radio">Refresh</a><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
 <main>
     <section>
         <h2>Observed Wi-Fi capture quality</h2>
         <p class="hint">These are samples from the monitor adapter while it listens and hops channels. Retries and corrupt frames can indicate radio problems, but do not identify their cause or measure total packet loss. Frames missed by the adapter are not counted. Unsupported driver measurements stay unavailable.</p>
         <div class="scroll"><table class="capture">
-            <thead><tr><th>Capture started (UTC)</th><th>Adapter / status</th><th>Frames</th><th>Observed retries</th><th>Bad FCS flags</th><th>Mean signal</th><th>Mean noise</th><th>Mean SNR</th><th>Reported MHz</th></tr></thead>
+            <thead><tr><th>Capture started</th><th>Adapter / status</th><th>Frames</th><th>Observed retries</th><th>Bad FCS flags</th><th>Mean signal</th><th>Mean noise</th><th>Mean SNR</th><th>Reported MHz</th></tr></thead>
             <tbody>{% for c in captures %}<tr>
-                <td>{{ c.started_at }}</td><td>{{ c.interface }} / {{ c.status }}</td><td>{{ c.frames }}</td>
+                <td>{{ c.started_at|local_time }}</td><td>{{ c.interface }} / {{ c.status }}</td><td>{{ c.frames }}</td>
                 <td title="Retry flags / valid management and data frames observed">{% if c.data_management_frames %}{{ c.retry_frames }}/{{ c.data_management_frames }} ({{ '%.1f'|format(100*c.retry_frames/c.data_management_frames) }}%){% else %}No samples{% endif %}</td>
                 <td title="Bad FCS flags / frames where the driver supplied the Flags field">{% if c.flags_reported_frames %}{{ c.bad_fcs_frames }}/{{ c.flags_reported_frames }}{% else %}Unavailable{% endif %}</td>
                 <td>{% if c.signal_avg_dbm is not none %}{{ '%.1f'|format(c.signal_avg_dbm) }} dBm{% else %}Unavailable{% endif %}</td>
@@ -52,7 +53,7 @@
         <div class="scroll"><table>
             <thead><tr><th>Source</th><th>Time as reported</th><th>Channel</th><th>Log message</th></tr></thead>
             <tbody>{% for event in events %}<tr>
-                <td>{{ event.source }}</td><td title="Imported {{ event.imported_at }} UTC. Missing years/time zones are not inferred.">{{ event.reported_time or 'Not supplied' }}</td>
+                <td>{{ event.source }}</td><td data-local-title title="Imported {{ event.imported_at|time_marker }}. Missing years/time zones are not inferred.">{{ event.reported_time or 'Not supplied' }}</td>
                 <td>{{ event.channel or 'Not supplied' }}</td><td class="message">{{ event.message }}</td>
             </tr>{% else %}<tr><td colspan="4">No radar reports imported. This does not mean no radar is present.</td></tr>{% endfor %}</tbody>
         </table></div>
@@ -65,6 +66,6 @@
         </form>
     </section>
 </main>
-<script src="/static/js/radio.js"></script>
+<script src="/static/js/radio.js" defer></script>
 </body>
 </html>

@@ -13,7 +13,9 @@ from src.config import PortScanConfig
 from src.database import get_session
 from src.models import Device, VisibilityWindow
 from src.network_latency import ping_latency, record_ping
-from src.port_scanner import encode_open_ports, scan_host_ports
+from src.port_scanner import OpenPort, encode_open_ports, scan_host_ports
+
+FULL_TCP_PORTS = range(1, 65536)
 
 
 def can_scan(address: str | None) -> bool:
@@ -30,19 +32,33 @@ class WebPortScan:
 
     def __init__(self) -> None:
         self._lock = Lock()
-        self._status: dict[str, Any] = {"state": "idle", "total": 0, "completed": 0, "failed": 0, "deferred": 0}
+        self._status: dict[str, Any] = self._new_status("idle", 0)
+
+    @staticmethod
+    def _new_status(state: str, total: int, full: bool = False) -> dict[str, Any]:
+        return {
+            "state": state,
+            "total": total,
+            "completed": 0,
+            "failed": 0,
+            "deferred": 0,
+            "full": full,
+            "ports_total": len(FULL_TCP_PORTS) if full else 0,
+            "ports_done": 0,
+            "open_found": 0,
+        }
 
     def status(self) -> dict[str, Any]:
         """Return a snapshot of the current or most recent job."""
         with self._lock:
             return self._status.copy()
 
-    def reserve(self, total: int) -> dict[str, Any]:
+    def reserve(self, total: int, full: bool = False) -> dict[str, Any]:
         """Reserve the worker before returning the HTTP response."""
         with self._lock:
             if self._status["state"] == "running":
                 raise RuntimeError("A port scan is already running")
-            self._status = {"state": "running", "total": total, "completed": 0, "failed": 0, "deferred": 0}
+            self._status = self._new_status("running", total, full)
             return self._status.copy()
 
     def cancel_reservation(self) -> None:
@@ -65,6 +81,23 @@ class WebPortScan:
         finally:
             with self._lock:
                 self._status["state"] = "completed" if not self._status["failed"] else "failed"
+
+    def run_full(
+        self, engine: Engine, target: tuple[str, str], settings: PortScanConfig, gap_seconds: int = 300
+    ) -> None:
+        """Scan every TCP port of one device, reporting per-port progress."""
+        try:
+            self._scan(engine, target, settings, gap_seconds, full=True)
+        finally:
+            with self._lock:
+                self._status["state"] = "completed" if not self._status["failed"] else "failed"
+
+    def _full_progress(self, done: int, found: list[OpenPort]) -> None:
+        if done % 256 and done != len(FULL_TCP_PORTS):
+            return  # Keep lock traffic low.
+        with self._lock:
+            self._status["ports_done"] = done
+            self._status["open_found"] = len(found)
 
     def retry_pending(self, engine: Engine, settings: PortScanConfig, gap_seconds: int = 300) -> None:
         """Retry durable requests after each discovery cycle, even with automatic scans disabled."""
@@ -104,6 +137,7 @@ class WebPortScan:
         target: tuple[str, str],
         settings: PortScanConfig,
         gap_seconds: int,
+        full: bool = False,
     ) -> None:
         mac, address = target
         failed = False
@@ -112,17 +146,27 @@ class WebPortScan:
             if not self._reachable(engine, mac, address, gap_seconds):
                 deferred = True
                 return
-            ports = scan_host_ports(
-                address,
-                ports=settings.ports,
-                timeout=settings.timeout_seconds,
-                max_workers=min(settings.max_workers, 200),
-            )
+            if full:
+                ports = scan_host_ports(
+                    address,
+                    ports=list(FULL_TCP_PORTS),
+                    timeout=settings.full_scan_timeout_seconds,
+                    max_workers=min(settings.full_scan_workers, 1024),
+                    on_progress=self._full_progress,
+                )
+            else:
+                ports = scan_host_ports(
+                    address,
+                    ports=settings.ports,
+                    timeout=settings.timeout_seconds,
+                    max_workers=min(settings.max_workers, 200),
+                )
             with get_session(engine) as session:
                 device = session.query(Device).filter_by(mac_address=mac, ip_address=address).first()
                 if device is None:
                     raise ValueError("Device address changed during scan")
                 device.open_ports = encode_open_ports(ports) if ports else ""
+                device.full_port_scan_at = datetime.now(UTC) if full else None
                 device.port_scan_requested_at = None
         except Exception:
             # Keep cached results on errors, and expose failure counts without private identifiers.

@@ -1,8 +1,8 @@
 {% set sort = sort|default('recent') %}{% set order = order|default('desc') %}{% set loss_sort_order = loss_sort_order|default('desc') %}
 {% for w in windows %}
 <tr>
-    <td>{{ w.first_seen }}</td>
-    <td>{{ w.last_seen }}</td>
+    <td>{{ w.first_seen|local_time }}</td>
+    <td>{{ w.last_seen|local_time }}</td>
     <td>
         {% set duration_seconds = (w.last_seen - w.first_seen).total_seconds() %}
         {% if duration_seconds < 60 %}
@@ -28,7 +28,7 @@
     <td>{% if w.max_signal_dbm is not none %}{{ w.max_signal_dbm }} dBm{% else %}-{% endif %}</td>
     <td>{{ w.scan_count }}</td>
     {% if show_ping_stats %}
-    <td>{% if w.ping_attempts %}<span title="Replies / attempts recorded since {{ w.ping_statistics_started_at }} UTC">{{ w.ping_replies }}/{{ w.ping_attempts }}</span>{% else %}Not recorded{% endif %}</td>
+    <td>{% if w.ping_attempts %}<span data-local-title title="Replies / attempts recorded since {{ w.ping_statistics_started_at|time_marker }}">{{ w.ping_replies }}/{{ w.ping_attempts }}</span>{% else %}Not recorded{% endif %}</td>
     <td>{% if w.ping_attempts %}<span title="Missing replies may also mean filtering or device sleep.">{{ '%.1f'|format(w.ping_loss_percent) }}%</span>{% else %}—{% endif %}</td>
     {% endif %}
 </tr>

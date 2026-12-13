@@ -11,6 +11,10 @@ import logging
 import socket
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +112,11 @@ class OpenPort:
     def __str__(self) -> str:
         return f"{self.port}/{self.service}"
 
+    @property
+    def label(self) -> str:
+        """Display form: ``22/ssh``, or just ``5001`` when no service name is known."""
+        return str(self.port) if self.service in ("", str(self.port)) else f"{self.port}/{self.service}"
+
 
 def port_to_service(port: int) -> str:
     """Return the human-readable service name for a well-known port.
@@ -128,6 +137,7 @@ def scan_host_ports(
     ports: list[int] | None = None,
     timeout: float = 0.5,
     max_workers: int = 20,
+    on_progress: Callable[[int, list[OpenPort]], None] | None = None,
 ) -> list[OpenPort]:
     """TCP connect-scan a host on the given port list.
 
@@ -140,6 +150,8 @@ def scan_host_ports(
         ports: TCP ports to probe. Defaults to DEFAULT_PORTS.
         timeout: Per-port connection timeout in seconds.
         max_workers: Maximum concurrent port probes.
+        on_progress: Optional callback, called after every probed port with the
+            number of ports done and the open ports found so far.
 
     Returns:
         List of OpenPort instances for ports that accepted a connection,
@@ -165,10 +177,12 @@ def scan_host_ports(
 
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         futures = {pool.submit(_probe, p): p for p in target_ports}
-        for future in as_completed(futures):
+        for done, future in enumerate(as_completed(futures), start=1):
             result = future.result()
             if result is not None:
                 open_ports.append(result)
+            if on_progress is not None:
+                on_progress(done, open_ports)
 
     open_ports.sort(key=lambda op: op.port)
     logger.debug("Port scan of %s: %d/%d ports open.", ip_address, len(open_ports), len(target_ports))

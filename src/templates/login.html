@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
+    <script nonce="{{ request.state.csp_nonce }}">{{ static_text('js/theme.js') }}</script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Sign in to the Net Sentry device-tracking dashboard.">
@@ -96,7 +97,7 @@
         <input type="hidden" name="next" value="{{ next_url }}">
         <label for="username">Username</label>
         <input id="username" name="username" type="text" maxlength="128"
-               autocomplete="username" autofocus required>
+               autocomplete="username" required>
         <label for="password">Password</label>
         <input id="password" name="password" type="password" maxlength="1024"
                autocomplete="current-password" required>

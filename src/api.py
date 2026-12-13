@@ -21,7 +21,7 @@ import stat
 import uuid
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -38,6 +38,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 from prometheus_client import generate_latest
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -63,10 +64,44 @@ from src.auth import (
 )
 from src.categorizer import CATEGORY_LABELS, get_category_icon, get_category_label
 from src.database import get_session, init_database, purge_old_windows
+from src.device_status import TRUST_STATUSES, get_trust_status
 from src.export_utils import sanitize_csv_value
-from src.models import Device, NearbyDevice, NearbyScan, RadioCapture, RadioEvent, VisibilityWindow
+from src.models import (
+    Device,
+    NearbyDevice,
+    NearbyScan,
+    Notification,
+    PresenceWatch,
+    RadioCapture,
+    RadioEvent,
+    VisibilityWindow,
+)
+from src.notification_channels import (
+    CHANNEL_LABELS,
+    CHANNELS,
+    NTFY,
+    NTFY_TOPIC_PATTERN,
+    TOAST,
+    channel_status,
+    decode_channels,
+    deliver,
+    deliver_pending,
+    effective_topic,
+    encode_channels,
+    format_results,
+    outgoing,
+    valid_timezone,
+)
+from src.notifications import (
+    EVALUATE_INTERVAL_SECONDS,
+    create_test_notification,
+    evaluate_notifications,
+    initialise_watch,
+    serialize_notification,
+)
 from src.oui_lookup import is_randomized_mac
 from src.port_scanner import decode_open_ports
+from src.presence_calendar import as_naive_utc, device_presence
 from src.radio_diagnostics import import_radar_events
 from src.tracing import instrument_fastapi
 from src.web_port_scan import can_scan
@@ -82,6 +117,50 @@ templates.env.filters["open_ports"] = decode_open_ports
 templates.env.filters["can_scan"] = can_scan
 templates.env.filters["category_label"] = get_category_label
 templates.env.filters["category_icon"] = get_category_icon
+templates.env.filters["trust_status"] = get_trust_status
+
+
+def _static_text(relative_path: str) -> Markup:
+    """Inline a small trusted file from src/static (avoids render-blocking requests)."""
+    path = (Path(__file__).parent / "static" / relative_path).resolve()
+    if not path.is_relative_to((Path(__file__).parent / "static").resolve()):
+        raise ValueError("static_text only reads files inside src/static")
+    return Markup(path.read_text(encoding="utf-8"))  # noqa: S704 - project file, not user input
+
+
+templates.env.globals["static_text"] = _static_text
+
+
+def _utc_value(value: datetime) -> datetime:
+    """Database timestamps are naive UTC."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _local_time(value: datetime | None, style: str = "datetime") -> Markup:
+    """A <time> element the browser rewrites in its own time zone (see static/js/local-time.js).
+
+    The server-rendered text is UTC and only shows if JavaScript does not run.
+    """
+    if value is None:
+        return Markup("—")
+    utc = _utc_value(value).replace(microsecond=0)
+    fallback = utc.strftime("%Y-%m-%d %H:%M:%S UTC" if style == "datetime" else "%Y-%m-%d %H:%M UTC")
+    return Markup('<time class="local-time" datetime="{}" data-style="{}">{}</time>').format(
+        utc.isoformat(), style, fallback
+    )
+
+
+def _time_marker(value: datetime | None) -> str:
+    """``{t:ISO}`` marker for attribute text; elements with ``data-local-title`` get it localised."""
+    return "{t:" + _utc_value(value).replace(microsecond=0).isoformat() + "}" if value else "unknown time"
+
+
+templates.env.filters["local_time"] = _local_time
+templates.env.filters["time_marker"] = _time_marker
+templates.env.filters["epoch"] = lambda value: _utc_value(value).timestamp()
+templates.env.filters["iso_utc"] = lambda value: _utc_value(value).isoformat()
+templates.env.filters["port_label"] = lambda port: port.label
+templates.env.globals["TRUST_STATUSES"] = TRUST_STATUSES
 
 # Module-level engine reference (set during lifespan)
 _engine = None
@@ -90,6 +169,8 @@ _app_configured = False
 _cors_origins = ["http://localhost", "http://127.0.0.1"]
 _allowed_hosts = ["localhost", "127.0.0.1", "testserver"]
 _PHOTOS_DIR = Path("data/photos")
+# Background presence-notification checks; tests sharing one in-memory connection switch them off.
+NOTIFICATIONS_ENABLED = True
 
 # Shared string constants
 _DEVICE_NOT_FOUND = "Device not found"
@@ -108,7 +189,10 @@ DashboardSort = Literal[
     "ping_loss",
     "ports",
     "port_scan",
+    "status",
 ]
+TrustStatusKey = Literal["not_set", "known", "guest", "unknown", "suspicious"]
+_MAX_PRESENCE_RANGE = timedelta(days=371)
 
 # Rate limiter (key by client IP)
 limiter = Limiter(key_func=get_remote_address)
@@ -152,7 +236,10 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         )
         if request.url.path.startswith("/media/photos/"):
             response.headers.setdefault("Cache-Control", "private, max-age=3600")
-        elif not request.url.path.startswith("/static/"):
+        elif request.url.path.startswith("/static/"):
+            # Revalidate (cheap 304 via ETag) so browsers never keep stale scripts or styles after an upgrade.
+            response.headers.setdefault("Cache-Control", "no-cache")
+        else:
             response.headers.setdefault("Cache-Control", "no-store")
         if request.url.scheme == "https":
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
@@ -293,20 +380,48 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         _engine = owned_engine
     logger.info("API server started, database initialized")
 
-    # Start background data-retention/vacuum job
+    # Start background data-retention/vacuum job and the notification evaluator
     task = asyncio.create_task(_retention_task())
+    notifier = asyncio.create_task(_notification_task() if NOTIFICATIONS_ENABLED else asyncio.sleep(0))
 
     try:
         yield
     finally:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+        for background in (task, notifier):
+            background.cancel()
+            with suppress(asyncio.CancelledError):
+                await background
         if owned_engine is not None:
             owned_engine.dispose()
             if _engine is owned_engine:
                 _engine = None
         logger.info("API server shutting down")
+
+
+def _evaluate_notifications_once() -> None:
+    if _engine is None:
+        return
+    with get_session(_engine) as session:
+        evaluate_notifications(session)
+    deliver_pending(_engine, _notification_config())
+
+
+def _notification_config() -> Any:
+    from src.config import AppConfig
+
+    return _runtime_config if _runtime_config is not None else AppConfig()
+
+
+async def _notification_task() -> None:
+    """Background task: check watched devices and collector health every 30 seconds."""
+    import asyncio
+
+    while True:
+        try:
+            await asyncio.to_thread(_evaluate_notifications_once)
+        except Exception:
+            logger.warning("Notification check failed.", exc_info=True)
+        await asyncio.sleep(EVALUATE_INTERVAL_SECONDS)
 
 
 async def _retention_task() -> None:
@@ -451,9 +566,16 @@ def start_port_scan(
     background_tasks: BackgroundTasks,
     session: DbSession,
     mac_address: str | None = None,
+    full: Annotated[bool, Query(description="Scan all 65,535 TCP ports of one device.")] = False,
     _user: AuthUser = None,
 ) -> dict[str, Any]:
-    """Queue a scan of one known device, or all devices with usable IPs."""
+    """Queue a scan of one known device, or all devices with usable IPs.
+
+    With ``full=true`` (one device only), every TCP port is probed instead of the
+    configured shortlist; progress is reported in ``ports_done``/``ports_total``.
+    """
+    if full and mac_address is None:
+        raise HTTPException(status_code=422, detail="A full port scan needs one device (mac_address)")
     from src.config import load_config
 
     query = session.query(Device)
@@ -470,9 +592,12 @@ def start_port_scan(
     if _engine is None:
         raise HTTPException(status_code=503, detail="Database not initialized")
     try:
-        status = _web_port_scan.reserve(len(targets))
+        status = _web_port_scan.reserve(len(targets), full=full)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if full:
+        background_tasks.add_task(_web_port_scan.run_full, _engine, targets[0], settings, config.scan.gap_seconds)
+        return status
     requested_at = datetime.now(UTC)
     for device in devices:
         if device.ip_address and can_scan(device.ip_address):
@@ -749,6 +874,244 @@ def update_device_notes(
     return {"mac_address": mac_address, "label": device.label, "notes": device.notes}
 
 
+@v1.patch("/devices/{mac_address}/status", responses={404: {"description": "Device not found"}})
+@limiter.limit("60/minute")
+def update_device_status(
+    request: Request,
+    mac_address: str,
+    status: Annotated[TrustStatusKey, Form(description="Operator assessment of the device.")],
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Set the operator's trust status for a device (shown as an icon in the device table)."""
+    device = session.query(Device).filter_by(mac_address=mac_address).first()
+    if device is None:
+        raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
+    device.trust_status = status
+    session.commit()
+    info = get_trust_status(status)
+    return {"mac_address": mac_address, "trust_status": info.key, "label": info.label, "icon": info.icon}
+
+
+def _serialize_watch(watch: PresenceWatch | None) -> dict[str, Any] | None:
+    if watch is None:
+        return None
+    return {
+        "mac_address": watch.mac_address,
+        "notify_leave": watch.notify_leave,
+        "leave_after_minutes": watch.leave_after_minutes,
+        "notify_arrive": watch.notify_arrive,
+        "arrive_after_minutes": watch.arrive_after_minutes,
+        "cooldown_minutes": watch.cooldown_minutes,
+        "channels": decode_channels(watch.channels)[0],
+        "ntfy_topic": decode_channels(watch.channels)[1],  # None = default from config.yaml
+        "timezone": watch.timezone,
+    }
+
+
+def _channel_spec(channels: list[str], ntfy_topic: str | None) -> str:
+    """Validate a channel selection from a form and encode it; 422 on problems."""
+    chosen = [channel for channel in CHANNELS if channel in channels]
+    unknown = set(channels) - set(CHANNELS)
+    if unknown:
+        raise HTTPException(status_code=422, detail=f"Unknown channel(s): {', '.join(sorted(unknown))}")
+    if not chosen:
+        raise HTTPException(status_code=422, detail="Choose at least one way to notify")
+    status = channel_status(_notification_config())
+    for channel in chosen:
+        if not status[channel].available:
+            raise HTTPException(
+                status_code=422, detail=f"{CHANNEL_LABELS[channel]} is not set up: {status[channel].reason}"
+            )
+    topic = (ntfy_topic or "").strip()
+    if NTFY in chosen and topic and not NTFY_TOPIC_PATTERN.fullmatch(topic):
+        raise HTTPException(
+            status_code=422, detail="ntfy topic: 1-64 letters, digits, '-' or '_' (as subscribed in the ntfy app)"
+        )
+    if NTFY in chosen and not effective_topic(topic, _notification_config()):
+        raise HTTPException(
+            status_code=422, detail="Enter an ntfy topic (or set notifications.ntfy_default_topic in config.yaml)"
+        )
+    # An empty topic means "use the default from config.yaml", so changing the default applies everywhere.
+    return encode_channels(chosen, (topic or None) if NTFY in chosen else None)
+
+
+@v1.get("/devices/{mac_address}/watch", responses={404: {"description": "Device not found"}})
+def get_device_watch(
+    mac_address: str,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Return the presence notification settings of a device (``watch`` is null when not watched)."""
+    if session.query(Device.id).filter_by(mac_address=mac_address).first() is None:
+        raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
+    return {"watch": _serialize_watch(session.query(PresenceWatch).filter_by(mac_address=mac_address).first())}
+
+
+@v1.put("/devices/{mac_address}/watch", responses={404: {"description": "Device not found"}})
+@limiter.limit("60/minute")
+def put_device_watch(
+    request: Request,
+    mac_address: str,
+    notify_leave: Annotated[bool, Form()] = False,
+    leave_after_minutes: Annotated[int, Form(ge=1, le=10080)] = 15,
+    notify_arrive: Annotated[bool, Form()] = False,
+    arrive_after_minutes: Annotated[int, Form(ge=1, le=43200)] = 60,
+    cooldown_minutes: Annotated[int, Form(ge=0, le=1440)] = 30,
+    channels: Annotated[list[str] | None, Form(description="toast, ntfy, webhook and/or mqtt")] = None,
+    ntfy_topic: Annotated[str | None, Form(max_length=64)] = None,
+    timezone: Annotated[str | None, Form(max_length=64, description="Browser time zone, e.g. Europe/Berlin")] = None,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Create or update presence notifications for a device.
+
+    A new watch starts from the device's current state, so saving never
+    triggers a notification by itself.
+    """
+    if not notify_leave and not notify_arrive:
+        raise HTTPException(status_code=422, detail="Choose at least one notification, or remove the watch")
+    spec = _channel_spec(channels or [TOAST], ntfy_topic)
+    if session.query(Device.id).filter_by(mac_address=mac_address).first() is None:
+        raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
+    watch = session.query(PresenceWatch).filter_by(mac_address=mac_address).first()
+    created = watch is None
+    if watch is None:
+        watch = PresenceWatch(mac_address=mac_address, suppressed_count=0)
+        session.add(watch)
+    watch.notify_leave = notify_leave
+    watch.leave_after_minutes = leave_after_minutes
+    watch.notify_arrive = notify_arrive
+    watch.arrive_after_minutes = arrive_after_minutes
+    watch.cooldown_minutes = cooldown_minutes
+    watch.channels = spec
+    watch.timezone = valid_timezone(timezone) or watch.timezone
+    if created:
+        initialise_watch(session, watch)
+    session.commit()
+    return {"watch": _serialize_watch(watch)}
+
+
+@v1.delete("/devices/{mac_address}/watch")
+@limiter.limit("60/minute")
+def delete_device_watch(
+    request: Request,
+    mac_address: str,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Stop presence notifications for a device."""
+    session.query(PresenceWatch).filter_by(mac_address=mac_address).delete()
+    session.commit()
+    return {"watch": None}
+
+
+@v1.post("/devices/{mac_address}/watch/test", responses={404: {"description": "Device not found"}})
+@limiter.limit("20/minute")
+def send_test_notification(
+    request: Request,
+    mac_address: str,
+    channels: Annotated[list[str] | None, Form(description="Channels to test; default: the saved ones")] = None,
+    ntfy_topic: Annotated[str | None, Form(max_length=64)] = None,
+    timezone: Annotated[str | None, Form(max_length=64)] = None,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Send a test notification now to the given (or saved) channels and report each channel's result.
+
+    The selection can be tested before it is saved.
+    """
+    if session.query(Device.id).filter_by(mac_address=mac_address).first() is None:
+        raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
+    watch = session.query(PresenceWatch).filter_by(mac_address=mac_address).first()
+    saved = watch.channels if watch else TOAST
+    spec = _channel_spec(channels, ntfy_topic) if channels else saved
+    zone = valid_timezone(timezone) or (watch.timezone if watch else None)
+    notification = create_test_notification(session, mac_address, spec, zone)
+    session.commit()
+    results = deliver(outgoing(notification), _notification_config())
+    notification.delivery = format_results(results)
+    session.commit()
+    return {**serialize_notification(notification), "results": results}
+
+
+@v1.get("/notifications")
+@limiter.limit("240/minute")
+def list_notifications(
+    request: Request,
+    unread: Annotated[bool, Query(description="Only notifications not dismissed yet.")] = True,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Newest notifications first, plus whether the collector is currently running."""
+    query = session.query(Notification)
+    if unread:
+        query = query.filter(Notification.read_at.is_(None))
+    items = query.order_by(Notification.id.desc()).limit(limit).all()
+    return {
+        "notifications": [serialize_notification(item) for item in items],
+        "unread": session.query(Notification.id).filter(Notification.read_at.is_(None)).count(),
+    }
+
+
+@v1.post("/notifications/read")
+@limiter.limit("120/minute")
+def mark_notifications_read(
+    request: Request,
+    ids: Annotated[str, Form(description="Comma-separated ids, or 'all'.", max_length=4000)],
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Dismiss notifications so their toasts are not shown again."""
+    query = session.query(Notification).filter(Notification.read_at.is_(None))
+    if ids != "all":
+        try:
+            wanted = [int(value) for value in ids.split(",") if value.strip()]
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="ids must be numbers or 'all'") from exc
+        query = query.filter(Notification.id.in_(wanted))
+    count = query.update({Notification.read_at: as_naive_utc(datetime.now(UTC))}, synchronize_session=False)
+    session.commit()
+    return {"marked": count}
+
+
+@v1.get(
+    "/devices/{mac_address}/presence",
+    responses={404: {"description": "Device not found"}, 422: {"description": "Invalid range"}},
+)
+@limiter.limit("100/minute")
+def get_device_presence(
+    request: Request,
+    mac_address: str,
+    start: Annotated[datetime, Query(description="Range start, ISO 8601 with time zone.")],
+    end: Annotated[datetime, Query(description="Range end, ISO 8601 with time zone.")],
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Classify a device's presence over a time range for the calendar view.
+
+    States: ``present``, ``absent`` (collector running, device not seen),
+    ``collector_off`` (no collector running) and ``no_data`` (before collector
+    uptime was first recorded). Times after now are not classified.
+    """
+    if start.tzinfo is None or end.tzinfo is None:
+        raise HTTPException(status_code=422, detail="start and end must include a time zone")
+    if not timedelta(0) < end - start <= _MAX_PRESENCE_RANGE:
+        raise HTTPException(status_code=422, detail="end must be after start and the range at most 53 weeks")
+    if session.query(Device.id).filter_by(mac_address=mac_address).first() is None:
+        raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
+    now = datetime.now(UTC)
+    segments = device_presence(session, mac_address, start, end, now)
+    return {
+        "mac_address": mac_address,
+        "start": start.astimezone(UTC).isoformat(),
+        "end": end.astimezone(UTC).isoformat(),
+        "now": now.isoformat(),
+        "segments": [segment.as_dict() for segment in segments],
+    }
+
+
 _MAX_PHOTO_BYTES = 10 * 1024 * 1024  # 10 MB
 _PHOTO_MEDIA_TYPES = {
     ".jpg": "image/jpeg",
@@ -943,6 +1306,7 @@ def _dashboard_context(session: Session, page: int, sort: str, order: str) -> di
         "order": order,
         "loss_sort_order": "asc" if sort == "ping_loss" and order == "desc" else "desc",
         "now": datetime.now(UTC),
+        "watched_macs": {mac for (mac,) in session.query(PresenceWatch.mac_address).all()},
     }
 
 
@@ -983,14 +1347,18 @@ def _device_column_order(latest: Any, sort: str, order: str) -> tuple[Any, ...]:
         "scans": scans,
         "ports": ports,
         "port_scan": scan_status,
+        "status": case(
+            *((Device.trust_status == item.key, index) for index, item in enumerate(TRUST_STATUSES)),
+            else_=0,
+        ),
     }
     value = values[sort]
     direction = value.asc() if order == "asc" else value.desc()
+    ordering = [value.is_not(None).desc(), direction, Device.id.asc()]
     if sort == "signal":
         # Milliseconds and dBm are different measurements, so keep their units grouped.
-        units = case((Device.device_type == "network", 0), else_=1)
-        return (value.is_not(None).desc(), units.asc(), direction, Device.id.asc())
-    return (value.is_not(None).desc(), direction, Device.id.asc())
+        ordering.insert(1, case((Device.device_type == "network", 0), else_=1).asc())
+    return tuple(ordering)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -1060,6 +1428,17 @@ def _wifi_context(device: Device, session: Session) -> dict[str, Any]:
     }
 
 
+def _watch_channels(session: Session, mac: str) -> dict[str, Any]:
+    """Saved channels for the form (new watches: pop-up only) and the default ntfy topic."""
+    watch = session.query(PresenceWatch).filter_by(mac_address=mac).first()
+    channels, topic = decode_channels(watch.channels) if watch else ([TOAST], None)
+    return {
+        "channels": channels,
+        "ntfy_topic": topic or "",
+        "default_topic": effective_topic(None, _notification_config()) or "",
+    }
+
+
 @app.get("/devices/{mac_address}", response_class=HTMLResponse)
 def device_detail_page(
     request: Request,
@@ -1107,6 +1486,10 @@ def device_detail_page(
         context={
             "device": device,
             "wifi": _wifi_context(device, session),
+            "watch": session.query(PresenceWatch).filter_by(mac_address=device.mac_address).first(),
+            "channel_labels": CHANNEL_LABELS,
+            "channel_status": channel_status(_notification_config()),
+            "watch_channels": _watch_channels(session, device.mac_address),
             "sort": sort,
             "order": order,
             "loss_sort_order": "asc" if sort == "ping_loss" and order == "desc" else "desc",
@@ -1612,6 +1995,7 @@ def _serialize_device(device: Device) -> dict[str, Any]:
         "port_scan_pending": device.port_scan_requested_at is not None,
         "category": device.category,
         "is_whitelisted": device.is_whitelisted,
+        "trust_status": get_trust_status(device.trust_status).key,
         "reconnect_count": device.reconnect_count,
         "label": device.label,
         "notes": device.notes,

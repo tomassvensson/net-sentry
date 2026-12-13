@@ -9,6 +9,8 @@ import hashlib
 import json
 import os
 import random
+import re
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,7 +21,16 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from src.models import Base, Device, NearbyDevice, NearbyScan, RadioCapture, RadioEvent, VisibilityWindow
+from src.models import (
+    Base,
+    CollectorRun,
+    Device,
+    NearbyDevice,
+    NearbyScan,
+    RadioCapture,
+    RadioEvent,
+    VisibilityWindow,
+)
 
 FORMAT = "net-sentry-synthetic-v1"
 FIXED_ANCHOR = datetime(2025, 1, 15, 12, tzinfo=UTC)
@@ -34,6 +45,23 @@ VENDORS = (
 )
 TYPES = ("network", "wifi_ap", "wifi_client", "bluetooth", "network", "network", "network")
 CATEGORIES = ("computer", "access_point", "unknown", "wearable", "printer", "tv", "router")
+TRUST_CYCLE = (
+    "known",
+    "known",
+    "not_set",
+    "guest",
+    "known",
+    "not_set",
+    "unknown",
+    "known",
+    "not_set",
+    "known",
+    "suspicious",
+)
+CALENDAR_WEEKS = 10
+SCAN_INTERVAL_SECONDS = 300
+# (days before anchor, hours long): synthetic collector outages for the calendar view.
+COLLECTOR_OUTAGES = ((52, 30), (31, 3), (23, 7), (9, 60), (3, 4))
 
 
 def _stamp(value: datetime) -> str:
@@ -58,6 +86,7 @@ def generate_dataset(seed: int = 42, count: int = 96, anchor: datetime = FIXED_A
         "radio_captures": [],
         "radio_events": [],
         "collector_cycles": [],
+        "collector_runs": [],
     }
     used = set()
     for i in range(count):
@@ -109,6 +138,7 @@ def generate_dataset(seed: int = 42, count: int = 96, anchor: datetime = FIXED_A
                 "ping_rtt_ms": round(rng.uniform(0.1, 120), 2) if replies and i % 10 else None,
                 "ping_rtt_upper_bound": False,
                 "is_whitelisted": i % 5 == 0,
+                "trust_status": TRUST_CYCLE[i % len(TRUST_CYCLE)],
                 "notes": "Entirely synthetic development record.",
                 "created_at": _stamp(first),
                 "updated_at": _stamp(recent),
@@ -132,6 +162,7 @@ def generate_dataset(seed: int = 42, count: int = 96, anchor: datetime = FIXED_A
                     "ping_statistics_started_at": _stamp(start) if window_attempts else None,
                 }
             )
+    _add_calendar_history(data, seed, anchor)
     for i in range(7):
         source = ("WCN", "Wi-Fi Direct", "Bluetooth")[i % 3]
         data["nearby_devices"].append(
@@ -217,6 +248,90 @@ def generate_dataset(seed: int = 42, count: int = 96, anchor: datetime = FIXED_A
         ),
     }
     return data
+
+
+def _add_calendar_history(data: dict[str, Any], seed: int, anchor: datetime) -> None:
+    """Add collector uptime with outages and weekly presence patterns for a few devices.
+
+    Uses its own PRNG so the rest of the dataset does not change with this history.
+    """
+    rng = random.Random(f"calendar-{seed}")
+    begin = (anchor - timedelta(weeks=CALENDAR_WEEKS)).replace(minute=0, second=0, microsecond=0)
+    end = anchor - timedelta(hours=1)
+    outages = sorted(
+        (anchor - timedelta(days=days), anchor - timedelta(days=days) + timedelta(hours=hours))
+        for days, hours in COLLECTOR_OUTAGES
+    )
+    runs: list[tuple[datetime, datetime]] = []
+    cursor = begin
+    for off_start, off_end in outages:
+        runs.append((cursor, off_start))
+        cursor = off_end
+    runs.append((cursor, anchor))
+    for start, stop in runs:
+        data["collector_runs"].append(
+            {
+                "started_at": _stamp(start),
+                "last_heartbeat_at": _stamp(stop),
+                "interval_seconds": SCAN_INTERVAL_SECONDS,
+            }
+        )
+
+    def clip(start: datetime, stop: datetime) -> list[tuple[datetime, datetime]]:
+        pieces = []
+        for run_start, run_stop in runs:
+            s, e = max(start, run_start), min(stop, run_stop, end)
+            if e > s:
+                pieces.append((s, e))
+        return pieces
+
+    def at(day: datetime, hour: float, jitter_minutes: int = 0) -> datetime:
+        return day + timedelta(hours=hour, minutes=rng.randint(-jitter_minutes, jitter_minutes))
+
+    # Devices 0-5: computer, access point, phone-like client, wearable, printer, TV.
+    patterns: dict[int, list[tuple[datetime, datetime]]] = {i: [] for i in range(6)}
+    day = begin.replace(hour=0)
+    while day < end:
+        weekend = day.weekday() >= 5
+        if not weekend and rng.random() > 0.08:  # computer: office hours, occasional day off
+            patterns[0].append((at(day, 8.5, 30), at(day, 12, 10)))
+            patterns[0].append((at(day, 13, 10), at(day, 17.5, 45)))
+        if weekend:  # phone and wearable: around the home all day at weekends, out some afternoons
+            patterns[2].append((at(day, 8.5, 60), at(day, 13, 30)))
+            if rng.random() > 0.4:
+                patterns[2].append((at(day, 16, 60), at(day, 23.5, 20)))
+        else:
+            patterns[2].append((at(day, 6.5, 20), at(day, 7.75, 10)))
+            patterns[2].append((at(day, 17.5, 40), at(day, 23.25, 20)))
+        patterns[3].extend(pair for pair in patterns[2][-2:] if pair[0].date() == day.date())
+        if rng.random() > 0.5:  # printer: short bursts
+            burst = at(day, rng.choice((9, 11, 14, 16)), 30)
+            patterns[4].append((burst, burst + timedelta(minutes=rng.randint(5, 25))))
+        if rng.random() > (0.2 if weekend else 0.45):  # TV: evenings
+            patterns[5].append((at(day, 19, 45), at(day, 22.5, 50)))
+        day += timedelta(days=1)
+    patterns[1] = [(begin, end)]  # the access point is always on
+
+    for index, spans in patterns.items():
+        device = data["devices"][index]
+        for start, stop in spans:
+            for s, e in clip(start, stop):
+                scans = max(1, int((e - s).total_seconds() // SCAN_INTERVAL_SECONDS))
+                signal = None if device["device_type"] == "network" else rng.randrange(-80, -40)
+                data["visibility_windows"].append(
+                    {
+                        "mac_address": device["mac_address"],
+                        "first_seen": _stamp(s),
+                        "last_seen": _stamp(e),
+                        "scan_count": scans,
+                        "signal_strength_dbm": signal,
+                        "min_signal_dbm": signal - 5 if signal else None,
+                        "max_signal_dbm": signal + 5 if signal else None,
+                        "ping_attempts": 0,
+                        "ping_replies": 0,
+                        "ping_statistics_started_at": None,
+                    }
+                )
 
 
 def collector_scan_data(dataset: dict[str, Any], cycle: int = 0) -> Any:
@@ -362,11 +477,12 @@ def create_demo_database(dataset: dict[str, Any], path: Path, replay: bool = Fal
             "nearby_scans": NearbyScan,
             "radio_captures": RadioCapture,
             "radio_events": RadioEvent,
+            "collector_runs": CollectorRun,
         }
         with Session(engine) as session:
             for table, model in models.items():
                 dates = {column.name for column in model.__table__.columns if isinstance(column.type, DateTime)}
-                for row in dataset[table]:
+                for row in dataset.get(table, []):
                     session.add(
                         model(
                             **{
@@ -379,12 +495,73 @@ def create_demo_database(dataset: dict[str, Any], path: Path, replay: bool = Fal
     return engine
 
 
+# Changes that only touch the throwaway demo database stay enabled so the UI can be tried out.
+_ALLOWED_DEMO_CHANGES = (
+    ("PATCH", re.compile(r"/api/v1/devices/[^/]+/status")),
+    ("PUT", re.compile(r"/api/v1/devices/[^/]+/watch")),
+    ("DELETE", re.compile(r"/api/v1/devices/[^/]+/watch")),
+    ("POST", re.compile(r"/api/v1/notifications/read")),
+    ("POST", re.compile(r"/api/v1/devices/[^/]+/watch/test")),
+)
+# Devices whose presence the live simulation toggles: (device index, minutes present, minutes away, offset).
+SIMULATED_DEVICES = ((2, 6, 6, 0), (5, 4, 8, 3))
+SIMULATION_STEP_SECONDS = 20
+
+
+def _is_allowed_demo_change(request: Request) -> bool:
+    """Device status, notification settings and dismissing notifications are allowed in the demo."""
+    return any(
+        request.method == method and pattern.fullmatch(request.url.path) for method, pattern in _ALLOWED_DEMO_CHANGES
+    )
+
+
+def simulate_step(engine: Engine, dataset: dict[str, Any], started: datetime, now: datetime) -> None:
+    """Keep the demo collector "running" and toggle a few devices so notifications can be seen."""
+    from src.presence_calendar import as_naive_utc, record_collector_heartbeat
+
+    naive_now = as_naive_utc(now)
+    minutes = (now - started).total_seconds() / 60
+    with Session(engine) as session:
+        record_collector_heartbeat(session, SCAN_INTERVAL_SECONDS, now)
+        for index, present_for, away_for, offset in SIMULATED_DEVICES:
+            if (minutes + offset) % (present_for + away_for) >= present_for:
+                continue
+            mac = dataset["devices"][index]["mac_address"]
+            latest = (
+                session.query(VisibilityWindow)
+                .filter_by(mac_address=mac)
+                .order_by(VisibilityWindow.last_seen.desc())
+                .first()
+            )
+            if latest is not None and latest.last_seen >= naive_now - timedelta(seconds=SCAN_INTERVAL_SECONDS):
+                latest.last_seen = naive_now
+                latest.scan_count += 1
+            else:
+                session.add(VisibilityWindow(mac_address=mac, first_seen=naive_now, last_seen=naive_now, scan_count=1))
+        session.commit()
+
+
+def _run_simulation(directory: Path, stop: threading.Event) -> None:
+    dataset = json.loads((directory / "dataset.json").read_text(encoding="utf-8"))
+    engine = create_engine("sqlite:///" + (directory / "demo.db").as_posix())
+    started = datetime.now(UTC)
+    try:
+        while not stop.is_set():
+            try:
+                simulate_step(engine, dataset, started, datetime.now(UTC))
+            except Exception as exc:  # keep the demo UI alive even if a step fails
+                print(f"Demo simulation step failed: {exc}")
+            stop.wait(SIMULATION_STEP_SECONDS)
+    finally:
+        engine.dispose()
+
+
 class DemoSafetyMiddleware(BaseHTTPMiddleware):
-    """Keep the sample UI read-only, including explicit port-scan actions."""
+    """Keep the sample UI read-only except device status, and block explicit port-scan actions."""
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         request.scope["synthetic_demo"] = True
-        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and not _is_allowed_demo_change(request):
             return JSONResponse(
                 {"detail": "Synthetic demo is read-only; live scans and device changes are disabled"},
                 status_code=409,
@@ -394,7 +571,7 @@ class DemoSafetyMiddleware(BaseHTTPMiddleware):
         return response
 
 
-def serve_demo(directory: Path, port: int = 8001) -> None:
+def serve_demo(directory: Path, port: int = 8001, simulate: bool = False) -> None:
     """Serve the real UI against isolated files and block live port-scan requests."""
     import uvicorn
 
@@ -404,7 +581,13 @@ def serve_demo(directory: Path, port: int = 8001) -> None:
     os.chdir(directory)
     os.environ["DATABASE_URL"] = "sqlite:///" + (directory / "demo.db").as_posix()
     os.environ["NET_SENTRY_CONFIG"] = str(directory / "config.yaml")
-    uvicorn.run(DemoSafetyMiddleware(app), host="127.0.0.1", port=port)
+    stop = threading.Event()
+    if simulate:
+        threading.Thread(target=_run_simulation, args=(directory, stop), daemon=True, name="demo-simulation").start()
+    try:
+        uvicorn.run(DemoSafetyMiddleware(app), host="127.0.0.1", port=port)
+    finally:
+        stop.set()
 
 
 def main() -> None:
@@ -417,6 +600,11 @@ def main() -> None:
     parser.add_argument("--serve", action="store_true")
     parser.add_argument("--replay", action="store_true", help="Build DB from collector cycles instead of UI snapshot")
     parser.add_argument("--port", type=int, default=8001)
+    parser.add_argument(
+        "--no-simulation",
+        action="store_true",
+        help="With --serve: do not simulate a running collector and devices coming and going",
+    )
     args = parser.parse_args()
     directory = args.output.resolve()
     if directory.exists():
@@ -439,7 +627,7 @@ def main() -> None:
     print(f"Synthetic database: {directory / 'demo.db'}")
     if args.serve:
         print(f"Synthetic demo UI: http://localhost:{args.port}/ (no hardware scans)")
-        serve_demo(directory, args.port)
+        serve_demo(directory, args.port, simulate=not args.no_simulation and not args.replay)
 
 
 if __name__ == "__main__":

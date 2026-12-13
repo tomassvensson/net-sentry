@@ -17,6 +17,7 @@ to skip them in unit test runs.
 
 from __future__ import annotations
 
+import re
 import socket
 import threading
 import time
@@ -169,10 +170,33 @@ class TestDashboard:
         expect(refresh_btn).to_be_visible()
 
     def test_theme_toggle_present(self, page: Page, base_url: str) -> None:
-        """The theme-toggle button should be present."""
+        """The theme cycles System -> Light -> Dark -> System; System follows the OS setting."""
+        page.emulate_media(color_scheme="light")
         page.goto(base_url)
-        toggle = page.locator("#theme-toggle")
+        html = page.locator("html")
+        toggle = page.locator("[data-theme-toggle]")
         expect(toggle).to_be_visible()
+        expect(toggle).to_have_attribute("data-mode", "system")
+        expect(html).to_have_attribute("data-theme", "light")
+        style = (
+            "e => { const c = getComputedStyle(e); "
+            "return [c.backgroundColor, c.borderRadius, c.fontSize, c.paddingTop]; }"
+        )
+        assert toggle.evaluate(style) == page.locator("#device-refresh").evaluate(style)  # looks like its neighbours
+        toggle.click()
+        expect(toggle).to_have_attribute("data-mode", "light")
+        expect(html).to_have_attribute("data-theme", "light")
+        toggle.click()
+        expect(toggle).to_have_attribute("data-mode", "dark")
+        expect(html).to_have_attribute("data-theme", "dark")
+        page.reload()
+        expect(html).to_have_attribute("data-theme", "dark")
+        page.locator("[data-theme-toggle]").click()
+        expect(page.locator("[data-theme-toggle]")).to_have_attribute("data-mode", "system")
+        expect(html).to_have_attribute("data-theme", "light")
+        assert page.evaluate("localStorage.getItem('net-sentry-theme')") is None
+        page.emulate_media(color_scheme="dark")
+        expect(html).to_have_attribute("data-theme", "dark")
 
     def test_no_console_errors(self, page: Page, base_url: str) -> None:
         """The page should not produce any console error messages."""
@@ -389,11 +413,10 @@ def test_every_main_heading_toggles_sort_direction(page: Page, base_url: str):
         for direction in (initial, "asc" if initial == "desc" else "desc"):
             link = page.locator(f'thead a[href^="/?sort={key}&"]')
             link.click()
+            page.wait_for_load_state("domcontentloaded")
             assert parse_qs(urlparse(page.url).query) == {"sort": [key], "order": [direction]}
-            assert (
-                page.locator('th[aria-sort="' + ("ascending" if direction == "asc" else "descending") + '"]').count()
-                == 1
-            )
+            sorted_heading = page.locator(f'th[aria-sort="{"ascending" if direction == "asc" else "descending"}"]')
+            expect(sorted_heading).to_have_count(1)  # waits for the new page instead of racing it
 
 
 @pytest.mark.e2e
@@ -503,3 +526,249 @@ def test_request_error_context_omits_query_secrets(page: Page, base_url: str, bo
     assert "HTTP 400" in message
     assert "secret-value" not in message
     assert "token=" not in message
+
+
+# ---------------------------------------------------------------------------
+# Presence calendar, notifications, local times, device settings
+# ---------------------------------------------------------------------------
+def _seed_presence(mac: str, name: str) -> None:
+    """A device seen on and off over three weeks while the collector ran (with one outage)."""
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import CollectorRun, Device, VisibilityWindow
+
+    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    with get_session(_engine) as session:
+        session.add(Device(mac_address=mac, device_type="network", device_name=name, ip_address="192.0.2.77"))
+        session.add(
+            CollectorRun(
+                started_at=now - timedelta(days=21), last_heartbeat_at=now - timedelta(days=3), interval_seconds=300
+            )
+        )
+        session.add(CollectorRun(started_at=now - timedelta(days=2), last_heartbeat_at=now, interval_seconds=300))
+        for day in range(1, 20):
+            start = now - timedelta(days=day, hours=3)
+            session.add(
+                VisibilityWindow(mac_address=mac, first_seen=start, last_seen=start + timedelta(hours=2), scan_count=24)
+            )
+
+
+def _seed_notifications(items: list[tuple[str | None, str, str]], replace: bool = True) -> None:
+    """Add notifications; by default remove earlier ones (the browser tests share one database)."""
+    from datetime import UTC, datetime
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Notification
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    with get_session(_engine) as session:
+        if replace:
+            session.query(Notification).delete()
+        for mac, kind, title in items:
+            session.add(
+                Notification(
+                    created_at=now,
+                    event_at=now,
+                    batch_id="e2e",
+                    kind=kind,
+                    mac_address=mac,
+                    title=title,
+                    message="Last seen at {t:2026-12-13T08:01:00+00:00}.",
+                    channels="toast",
+                )
+            )
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_presence_calendar_renders_weeks_and_navigates(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:00:01"
+    _seed_presence(mac, "Calendar phone")
+    page.emulate_media(color_scheme="dark")
+    page.goto(f"{base_url}/devices/{mac}/timeline")
+    calendar = page.locator("#presence-calendar")
+    rows = calendar.locator(".pc-row:not(.pc-head)")
+    expect(rows).to_have_count(8)
+    expect(calendar.locator(".pc-seg.pc-present").first).to_be_attached()
+    expect(calendar.locator(".pc-seg.pc-absent").first).to_be_attached()
+    expect(calendar.locator(".pc-seg.pc-collector_off").first).to_be_attached()
+    expect(calendar.locator(".pc-seg.pc-no_data").first).to_be_attached()
+    expect(calendar.locator(".pc-now")).to_have_count(1)
+    present = calendar.locator(".pc-seg.pc-present").first.get_attribute("title")
+    assert present.startswith("Present: ") and " – " in present
+    expect(calendar.locator(".pc-next")).to_be_disabled()
+    first_range = calendar.locator(".pc-range").inner_text()
+    calendar.locator(".pc-prev").click()
+    expect(calendar.locator(".pc-range")).not_to_have_text(first_range)
+    expect(calendar.locator(".pc-next")).to_be_enabled()
+    expect(calendar.locator(".pc-status")).to_have_text("The device was not seen in this period.")
+    calendar.locator(".pc-next").click()
+    expect(calendar.locator(".pc-range")).to_have_text(first_range)
+    calendar.locator(".pc-prev").click()
+    calendar.locator(".pc-today").click()
+    expect(calendar.locator(".pc-range")).to_have_text(first_range)
+    calendar.locator(".pc-weeks").select_option("4")
+    expect(rows).to_have_count(4)
+    page.reload()
+    expect(page.locator("#presence-calendar .pc-row:not(.pc-head)")).to_have_count(4)  # remembered
+    page.locator("#presence-calendar .pc-weeks").select_option("8")
+    # The detailed window list is folded away but still rendered in local time.
+    page.locator("details.tl-details > summary").click()
+    expect(page.locator(".tl-entry").first).to_be_visible()
+    assert "UTC" not in page.locator(".tl-label").first.inner_text()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_presence_calendar_reports_load_errors(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:00:02"
+    _seed_presence(mac, "Calendar error")
+    page.route("**/presence?*", lambda route: route.fulfill(status=500, json={"detail": "boom"}))
+    page.goto(f"{base_url}/devices/{mac}/timeline")
+    expect(page.locator("#presence-calendar .pc-status")).to_contain_text("Load presence calendar failed")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_notification_toasts_group_per_device_expand_and_dismiss(page: Page, base_url: str) -> None:
+    from urllib.parse import quote
+
+    phone, tv = "02:E2:E0:00:00:03", "02:E2:E0:00:00:04"
+    _seed_notifications(
+        [
+            (phone, "left", "Phone has left"),
+            (phone, "arrived", "Phone is back"),
+            (phone, "left", "Phone has left again"),
+            (tv, "arrived", "TV is back"),
+            (None, "collector_offline", "Collector not running"),
+        ]
+    )
+    page.clock.install()
+    page.goto(base_url)
+    toasts = page.locator(".ns-toast")
+    expect(toasts).to_have_count(3)  # phone, TV, collector
+    phone_toast = toasts.filter(has_text="Phone has left again")
+    expect(phone_toast.locator(".ns-title a")).to_have_attribute("href", f"/devices/{quote(phone, safe='')}/timeline")
+    expect(phone_toast.locator(".ns-body")).not_to_contain_text("{t:")
+    expect(phone_toast.locator(".ns-body")).not_to_contain_text("UTC")
+    history = phone_toast.locator("details.ns-history")
+    expect(history.locator("summary")).to_have_text("2 earlier changes")
+    history.locator("summary").click()
+    expect(history.locator("li")).to_have_count(2)
+    expect(history.locator("li").first).to_contain_text("Phone is back")
+    # A newer change for the phone updates its toast in place and keeps the list open.
+    _seed_notifications([(phone, "arrived", "Phone is back again")], replace=False)
+    page.clock.fast_forward(16000)
+    expect(toasts.filter(has_text="Phone is back again").locator("details.ns-history")).to_have_attribute("open", "")
+    expect(toasts).to_have_count(3)
+    with page.expect_request(lambda request: request.url.endswith("/api/v1/notifications/read")):
+        toasts.filter(has_text="TV is back").locator(".ns-close").click()
+    expect(toasts).to_have_count(2)
+    page.get_by_role("button", name="Dismiss all", exact=True).click()
+    expect(toasts).to_have_count(0)
+    page.reload()
+    expect(page.locator(".ns-toast")).to_have_count(0)  # dismissed on the server too
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_toasts_disappear_when_dismissed_in_another_tab(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:00:05"
+    _seed_notifications([(mac, "left", "Laptop has left")])
+    page.goto(base_url)
+    expect(page.locator(".ns-toast")).to_have_count(1)
+    page.request.post(
+        f"{base_url}/api/v1/notifications/read",
+        form={"ids": "all"},
+        headers={"X-CSRFToken": next(c["value"] for c in page.context.cookies() if c["name"] == "csrftoken")},
+    )
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(page.locator(".ns-toast")).to_have_count(0)
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_device_page_status_notifications_and_local_times(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:00:06"
+    _seed_presence(mac, "Settings phone")
+    page.goto(f"{base_url}/devices/{mac}")
+    # Times are shown in the browser's zone; tooltips are built on hover.
+    first_seen = page.locator("time.local-time").first
+    assert "UTC" not in first_seen.inner_text()
+    first_seen.hover()
+    expect(first_seen).to_have_attribute("title", re.compile(r"^\S+ \d{4}-\d{2}-\d{2} \d{2}:\d{2}"))
+    # Status saves immediately.
+    page.locator("label[for='status-suspicious']").click()
+    expect(page.locator("#status-message")).to_have_text("Saved: Suspicious.")
+    # Notifications need at least one channel, and a topic for ntfy.
+    form = page.locator("#watch-form")
+    form.locator("input[name=channels][value=toast]").uncheck()
+    form.get_by_role("button", name="Turn on notifications").click()
+    expect(page.locator("#watch-message")).to_have_text("Choose at least one way to notify.")
+    form.locator("input[name=channels][value=ntfy]").check()
+    form.locator("#ntfy-topic").fill("bad topic!")
+    form.get_by_role("button", name="Send test notification").click()
+    expect(page.locator("#watch-message")).to_contain_text("Enter the ntfy topic")
+    form.locator("#ntfy-topic").fill("")
+    form.locator("input[name=channels][value=ntfy]").uncheck()
+    form.locator("#ntfy-topic").fill("e2e-topic")  # typing a topic ticks ntfy
+    expect(form.locator("input[name=channels][value=ntfy]")).to_be_checked()
+    form.locator("input[name=channels][value=ntfy]").uncheck()
+    form.locator("input[name=channels][value=toast]").check()
+    form.get_by_role("button", name="Send test notification").click()
+    expect(page.locator("#watch-message")).to_contain_text("pop-up: shown")
+    expect(page.locator(".ns-toast").filter(has_text="Test notification for Settings phone")).to_be_visible()
+    form.get_by_role("button", name="Turn on notifications").click()
+    expect(page.get_by_role("button", name="Turn off")).to_be_visible()  # page reloads with the watch on
+    page.get_by_role("button", name="Turn off").click()
+    expect(page.get_by_role("button", name="Turn on notifications")).to_be_visible()
+    page.goto(base_url)
+    expect(page.locator(f"a.trust-icon[href='/devices/{mac}#status']")).to_have_class(re.compile("trust-suspicious"))
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_full_port_scan_shows_progress_and_result(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:00:07"
+    _seed_presence(mac, "Scan target")
+    polls = 0
+    started = False
+
+    def handle(route):
+        nonlocal polls, started
+        if route.request.method == "POST":
+            assert "full=true" in route.request.url
+            started = True
+            route.fulfill(status=202, json={"state": "running", "total": 1, "full": True})
+            return
+        if started:
+            polls += 1
+        running = started and polls < 3
+        route.fulfill(
+            json={
+                "state": "running" if running else ("completed" if started else "idle"),
+                "total": 1,
+                "completed": 0 if running else 1,
+                "failed": 0,
+                "deferred": 0,
+                "full": started,
+                "ports_total": 65535,
+                "ports_done": 30000 if running else 65535,
+                "open_found": 2,
+            }
+        )
+
+    page.route("**/api/v1/port-scan*", handle)
+    page.goto(f"{base_url}/devices/{mac}")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    page.get_by_role("button", name="Full port scan").click()
+    expect(page.locator("#port-scan-status")).to_have_text("")  # cancelled at the confirmation
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="Full port scan").click()
+    expect(page.locator("#port-scan-status")).to_contain_text("TCP ports checked, 2 open so far")
+    expect(page.locator("#port-scan-status")).to_contain_text(
+        "Full port scan finished: all 65,535 TCP ports checked, 2 open.", timeout=15000
+    )

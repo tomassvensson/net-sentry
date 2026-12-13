@@ -363,7 +363,10 @@ class TestWebPortScan:
         assert response.status_code == 202
         assert scanner.call_args.args[0] == "192.168.1.25"
         job = seeded_client.get("/api/v1/port-scan").json()
-        assert job == {"state": "completed", "total": 1, "completed": 1, "failed": 0, "deferred": 0}
+        assert (
+            job.items()
+            >= {"state": "completed", "total": 1, "completed": 1, "failed": 0, "deferred": 0, "full": False}.items()
+        )
         device = seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF").json()
         assert device["open_ports"] == [{"port": 22, "service": "ssh"}]
         assert device["ports_scanned"] is True
@@ -775,4 +778,4 @@ def test_all_main_table_headers_offer_sort_links(client):
 
     html = client.get("/").text
     headers = re.search(r"<thead>(.*?)</thead>", html, re.S)[1]
-    assert len(re.findall(r'class="sort-link"', headers)) == 12
+    assert len(re.findall(r'class="sort-link"', headers)) == 13
