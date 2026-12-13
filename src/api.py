@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import secrets
+import stat
 import uuid
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, suppress
@@ -534,10 +535,12 @@ def prometheus_metrics(_user: str | None = Depends(require_auth)) -> str:
 # Browser authentication
 # ---------------------------------------------------------------------------
 def _safe_local_redirect(value: str | None) -> str:
-    """Allow only same-origin absolute paths as post-login destinations."""
-    if not value or not value.startswith("/") or value.startswith("//"):
-        return "/"
-    return value
+    """Return a fixed browser route after login."""
+    if value == "/radio":
+        return "/radio"
+    if value == "/nearby":
+        return "/nearby"
+    return "/"
 
 
 @app.get("/login", response_class=HTMLResponse)
@@ -849,10 +852,11 @@ def get_device_photo(
     """Serve an uploaded photo only to authenticated dashboard users."""
     if not re.fullmatch(r"[0-9a-fA-F-]{36}\.(?:jpg|png|gif|webp)", filename):
         raise HTTPException(status_code=404, detail="Photo not found")
-    path = (_PHOTOS_DIR / filename).resolve()
-    if not path.is_relative_to(_PHOTOS_DIR) or not path.is_file():
+    photos = StaticFiles(directory=_PHOTOS_DIR, check_dir=False)
+    path, info = photos.lookup_path(filename)
+    if info is None or not stat.S_ISREG(info.st_mode):
         raise HTTPException(status_code=404, detail="Photo not found")
-    return FileResponse(path, media_type=_PHOTO_MEDIA_TYPES[path.suffix.lower()])
+    return FileResponse(path, stat_result=info, media_type=_PHOTO_MEDIA_TYPES[Path(filename).suffix.lower()])
 
 
 # ---------------------------------------------------------------------------

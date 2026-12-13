@@ -288,6 +288,16 @@ class TestMigrateColumnsPostgres:
 class TestAlembicMigrationsPostgres:
     """Run Alembic migrations against PostgreSQL from scratch."""
 
+    @staticmethod
+    def _drop_migrated_tables(engine) -> None:
+        from sqlalchemy import text
+
+        from src.models import Base
+
+        Base.metadata.drop_all(engine)
+        with engine.begin() as conn:
+            conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+
     @pytest.mark.timeout(120)
     def test_alembic_upgrade_head(self, pg_container) -> None:
         """Alembic migrations should apply cleanly to a fresh PostgreSQL DB."""
@@ -308,14 +318,7 @@ class TestAlembicMigrationsPostgres:
             tables = inspector.get_table_names()
             assert "devices" in tables, "Alembic upgrade did not create 'devices' table"
         finally:
-            # Clean up so other tests start fresh
-            from sqlalchemy import text
-
-            with engine.connect() as conn:
-                conn.execute(text("DROP TABLE IF EXISTS visibility_windows CASCADE"))
-                conn.execute(text("DROP TABLE IF EXISTS devices CASCADE"))
-                conn.execute(text("DROP TABLE IF EXISTS alembic_version CASCADE"))
-                conn.commit()
+            self._drop_migrated_tables(engine)
             engine.dispose()
 
     @pytest.mark.timeout(120)
@@ -336,12 +339,8 @@ class TestAlembicMigrationsPostgres:
             inspector = inspect(engine)
             tables = inspector.get_table_names()
             assert "devices" not in tables
+            assert "radio_captures" not in tables
+            assert "nearby_devices" not in tables
         finally:
-            from sqlalchemy import text
-
-            with engine.connect() as conn:
-                conn.execute(text("DROP TABLE IF EXISTS visibility_windows CASCADE"))
-                conn.execute(text("DROP TABLE IF EXISTS devices CASCADE"))
-                conn.execute(text("DROP TABLE IF EXISTS alembic_version CASCADE"))
-                conn.commit()
+            self._drop_migrated_tables(engine)
             engine.dispose()
