@@ -120,6 +120,17 @@ templates.env.filters["category_icon"] = get_category_icon
 templates.env.filters["trust_status"] = get_trust_status
 
 
+def _static_text(relative_path: str) -> Markup:
+    """Inline a small trusted file from src/static (avoids render-blocking requests)."""
+    path = (Path(__file__).parent / "static" / relative_path).resolve()
+    if not path.is_relative_to((Path(__file__).parent / "static").resolve()):
+        raise ValueError("static_text only reads files inside src/static")
+    return Markup(path.read_text(encoding="utf-8"))  # noqa: S704 - project file, not user input
+
+
+templates.env.globals["static_text"] = _static_text
+
+
 def _utc_value(value: datetime) -> datetime:
     """Database timestamps are naive UTC."""
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)

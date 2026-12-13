@@ -3,9 +3,9 @@
 <html lang="en" data-theme="dark">
 <head>
     <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false}'>
-    <script src="/static/js/htmx.min.js"></script>
+    <script src="/static/js/htmx.min.js" defer></script>
     <meta charset="UTF-8">
-    <script src="/static/js/request-errors.js"></script>
+    <script src="/static/js/request-errors.js" defer></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ device.device_name or device.mac_address }} — Net Sentry</title>
     <link rel="icon" href="data:,">
@@ -543,6 +543,6 @@
         }
     });
 </script>
-<script src="/static/js/port-scan.js"></script>
+<script src="/static/js/port-scan.js" defer></script>
 </body>
 </html>

@@ -351,10 +351,10 @@
     {% endif %}
 </div>
 
-<script src="/static/js/request-errors.js"></script>
+<script src="/static/js/request-errors.js" defer></script>
 <script src="/static/js/presence-calendar.js" defer></script>
 <script nonce="{{ request.state.csp_nonce }}">
-(function () {
+document.addEventListener('DOMContentLoaded', function () {  // after deferred scripts such as local-time.js
     // Make timeline bars proportional in width to their duration
     var entries = document.querySelectorAll('.tl-entry');
     if (!entries.length) return;
@@ -463,7 +463,7 @@
         drawSignalChart();
         window.addEventListener('resize', drawSignalChart);
     }
-})();
+});
 </script>
 </body>
 </html>

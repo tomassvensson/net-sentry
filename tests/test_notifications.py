@@ -328,7 +328,8 @@ def test_send_test_notification(client):
 def test_every_page_uses_shared_theme_icon(client):
     for path in ("/", f"/devices/{MAC}", f"/devices/{MAC}/timeline", "/nearby", "/radio"):
         html = client.get(path).text
-        assert "/static/js/theme.js" in html, path
+        assert "net-sentry-theme" in html, path  # theme script is inlined (no render-blocking request)
+        assert '<script src="/static/js/htmx.min.js"></script>' not in html, path
         assert "data-theme-toggle" in html, path
         assert "Toggle theme" not in html, path
         assert "/static/js/local-time.js" in html, path
