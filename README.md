@@ -1,6 +1,7 @@
 # Net Sentry — Network Device Visibility Tracker
 
 [![CI](https://github.com/tomassvensson/net-sentry/actions/workflows/ci.yml/badge.svg)](https://github.com/tomassvensson/net-sentry/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/tomassvensson/net-sentry/actions/workflows/codeql.yml/badge.svg)](https://github.com/tomassvensson/net-sentry/actions/workflows/codeql.yml)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=tomassvensson_btwf&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=tomassvensson_btwf)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=tomassvensson_btwf&metric=coverage)](https://sonarcloud.io/summary/new_code?id=tomassvensson_btwf)
 
@@ -22,8 +23,8 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 
 | Feature | Details |
 | --- | --- |
-| **WiFi scanning** | Discovers nearby access points (SSID, BSSID, signal, channel, encryption). Uses `netsh` on Windows, `nmcli`/`iw` on Linux |
-| **Bluetooth / BLE** | Classic Bluetooth via PowerShell (Windows) or BlueZ; BLE via `bleak` on Linux |
+| **WiFi scanning** | Discovers nearby access points (SSID, BSSID, signal, channel, encryption). Uses `netsh` on Windows, `nmcli`/`iw` on Linux. Lists access points, not the devices connected to them |
+| **Bluetooth / BLE** | BLE discovery of nearby devices via `bleak` on Windows and Linux. On Windows, also lists Bluetooth devices the PC already knows, such as paired ones |
 | **ARP table** | Reads the kernel ARP cache for currently-reachable LAN devices |
 | **Ping sweep** | ICMP sweep of configured subnets (useful in NAT/WSL2 setups) |
 | **Network segments** | Label subnets (`192.168.1.0/24` → `"office"`) for display grouping |
@@ -32,40 +33,26 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 | **SSDP / UPnP** | Discovers UPnP-advertising devices |
 | **NetBIOS** | Reverse-resolves Windows hostnames from IP |
 | **IPv6 NDP** | Reads IPv6 neighbour discovery table |
-| **Monitor mode** | Passive 802.11 packet capture via Scapy (Linux / Docker) |
-| **SNMP** | Polls SNMP-capable devices for system description |
+| **Monitor mode** | Passive 802.11 capture via Scapy, including devices outside the local network (Linux, or Windows with Npcap and a suitable adapter) |
+| **SNMP** | Polls SNMP-capable devices for system description (set `snmp.enabled` and `snmp.subnet` or `snmp.target_hosts`) |
 | **Home Assistant** | Enriches device names and areas from HA `device_tracker.*` entities |
 | **OUI vendor lookup** | Maps MAC OUI prefix to manufacturer name |
+| **Synthetic development data** | Hardware-free UI demo and collector replay; see [synthetic examples](examples/synthetic/README.md) |
 | **Visibility windows** | Only start/end of each presence window is stored (efficient, not every ping) |
 | **REST API** | Versioned FastAPI at `/api/v1/` with JSON endpoints |
-| **Web dashboard** | Dependency-free live dashboard at `http://localhost:8000/` |
-| **Prometheus metrics** | Scraped at `http://localhost:8000/metrics`; protected when auth is enabled |
+| **Web dashboard** | HTMX-powered live table at `http://localhost:8000/` |
+| **Prometheus metrics** | Scraped at `http://localhost:8000/metrics` |
 | **Grafana dashboard** | Pre-provisioned dashboard (included in repo) |
 | **MQTT** | Publishes device events to an MQTT broker |
-| **Alerts** | Log / sound / webhook on new device discovery; automatic warnings for devices not seen in 2 weeks |
+| **Alerts** | Log or webhook (Slack / PagerDuty format) on new device discovery |
+| **Presence monitoring** | Notifies when a watched device appears or disappears after a stable period |
+| **DHCP leases** | Imports device and hostname info from ISC DHCP lease files |
 | **Whitelist** | Mark trusted devices; unknown devices are flagged |
 | **Export** | CSV and JSON export via CLI flag or API endpoint |
-| **Alembic migrations** | Schema is versioned; upgrades run automatically |
-| **Docker** | Locked scanner image, optional Prometheus/Grafana stack, and production automatic-HTTPS profile |
-
----
-
-## Production-readiness highlights
-
-- One startup path applies validated configuration before serving traffic.
-- API, dashboard, uploaded media, metrics, and API docs share one auth policy.
-- Browser sessions use HttpOnly, `SameSite=Strict` cookies; API clients use bearer JWTs.
-- Mutating cookie-authenticated requests use CSRF protection; bearer requests are not coupled to browser cookies.
-- Nonce-based CSP, trusted-host validation, exact-origin CORS, secure upload signatures, and CSV formula escaping are enforced.
-- Subnet scans have hard target caps; SNMP subnet iteration is lazy and bounded.
-- Alembic revisions ship inside the wheel and are the schema source of truth.
-- The application container runs non-root/read-only with all capabilities dropped; the non-root TLS proxy retains only `NET_BIND_SERVICE`.
-- A committed universal `uv.lock` is enforced by local setup, CI, and the multi-stage production image.
-- The production Compose profile provides automatic HTTPS, file-backed secrets, exact origins/hosts, and CIDR-scoped proxy trust.
-- CI treats lint, formatting, typing, tests, dependency audit, SAST, DAST, and HIGH/CRITICAL image findings as blocking.
-
-The rationale, threat model, verification commands, and remaining risks are documented in
-[Production Readiness & Security Review](docs/production-readiness.md).
+| **Alembic migrations** | Schema is versioned with Alembic; missing tables and columns are also added at startup |
+| **Observability** | Optional JSON logging and OpenTelemetry tracing |
+| **Scanner plugins** | Third-party scanners register through Python entry points |
+| **Docker** | Single-container scanner + optional Prometheus/Grafana stack |
 
 ---
 
@@ -73,30 +60,28 @@ The rationale, threat model, verification commands, and remaining risks are docu
 
 ### Prerequisites
 
-- Python 3.10+
-- Linux (recommended) or Windows
-- For Bluetooth scanning: BlueZ (Linux) or PowerShell (Windows)
-- For monitor mode: compatible wireless adapter in monitor mode + Scapy
+- Python 3.13+
+- Windows or Linux. Under WSL or in a container on Windows, Net Sentry cannot see your LAN, WiFi or Bluetooth, so run it directly on Windows
+- For BLE scanning: Bluetooth turned on, and BlueZ on Linux
+- For monitor mode: a compatible wireless adapter + Scapy (`pip install -e ".[monitor]"`); Windows also needs Npcap with raw 802.11 support. See [Monitor mode](#monitor-mode)
 
 ### Install
 
 ```bash
 git clone https://github.com/tomassvensson/net-sentry.git
 cd net-sentry
-python -m pip install "uv==0.11.29"
-uv sync --locked --extra dev
+python -m venv .venv
 # Linux/macOS:
 source .venv/bin/activate
 # Windows:
 .venv\Scripts\Activate.ps1
 
+pip install -e ".[dev]"
 cp config.yaml.example config.yaml
 # edit config.yaml as needed
 ```
 
-`uv.lock` is the canonical reproducible application/development environment.
-The standalone requirements files remain compatibility inputs for consumers
-that cannot use `uv`.
+Or install the exact versions CI uses with [uv](https://docs.astral.sh/uv/): `uv sync --extra dev`.
 
 ### Run a single scan
 
@@ -170,7 +155,6 @@ ping_sweep:
   subnets:
     - "192.168.1.0/24"
     - "192.168.2.0/24"
-  max_targets: 4096       # hard cap across all configured subnets
   subnet_labels:
     "192.168.1.0/24": "office"
     "192.168.2.0/24": "IoT"
@@ -187,12 +171,9 @@ home_assistant:
 
 api:
   enabled: true
-  host: "127.0.0.1"       # safe local default
+  host: "0.0.0.0"
   port: 8000
-  auth_enabled: false     # required before non-local exposure
-  cookie_secure: false    # set true behind HTTPS
-  allowed_hosts: ["localhost", "127.0.0.1"]
-  api_users: {}
+  auth_enabled: true      # on in config.yaml.example; off if the key is missing from your config
 
 mqtt:
   enabled: false
@@ -201,24 +182,48 @@ mqtt:
   topic_prefix: "net-sentry"
 ```
 
-For an authenticated deployment:
+### Monitor mode
+
+Monitor mode observes nearby Wi-Fi transmitters regardless of which network they join. It can also
+find devices probing for networks. It works on Linux and Windows with Npcap; most built-in adapters
+do not support it. Use a dedicated adapter, since monitor mode disconnects it from its access point.
+
+On Linux, put the adapter in monitor mode first:
 
 ```bash
-# Generate a bcrypt hash (cost factor 12 by default)
-python -c "import bcrypt; print(bcrypt.hashpw(b'change-this-password', bcrypt.gensalt()).decode())"
-
-# Generate a stable signing secret
-python -c "import secrets; print(secrets.token_urlsafe(48))"
+pip install -e ".[monitor]"
+sudo ip link set wlan1 down
+sudo iw dev wlan1 set type monitor
+sudo ip link set wlan1 up
 ```
 
-Add the hash under `api.api_users`, set `api.auth_enabled: true`, provide the
-secret through `NET_SENTRY_JWT_SECRET`, list the public DNS name under
-`api.allowed_hosts`, and set `api.cookie_secure: true` when TLS is enabled.
-Startup fails closed if these invariants are not satisfied.
+On Windows, install [Npcap](https://npcap.com/#download) with **Support raw 802.11 traffic (and monitor
+mode) for wireless adapters** enabled. Install Scapy with `pip install -e ".[monitor]"`, then run this
+in an Administrator PowerShell, replacing `Wi-Fi 2` with the dedicated USB adapter's name:
 
-For a remote deployment, use the tested
-[production HTTPS profile](deploy/README.md), which reads the signing secret
-and user map from mounted files rather than environment values.
+```powershell
+& "$env:SystemRoot\System32\Npcap\WlanHelper.exe" "Wi-Fi 2" mode monitor
+```
+
+Set `monitor_mode.interface` below to that adapter name on Windows, or to the monitor interface name
+on Linux. Windows channel hopping uses Npcap's WlanHelper and requires Administrator permissions.
+Net Sentry checks the adapter's mode and does not switch an ordinary Wi-Fi connection automatically.
+To return the Windows adapter to normal Wi-Fi use, run the same command with `mode managed`.
+
+```yaml
+scan:
+  monitor_mode_enabled: true
+monitor_mode:
+  interface: "wlan1"
+  channel_hop: true             # Needs iw and CAP_NET_ADMIN
+  hop_interval_seconds: 0.5
+  capture_duration_seconds: 30
+```
+
+Linux capture needs root or `CAP_NET_RAW`; Windows capture needs the installed Npcap driver's permissions.
+It also picks up devices that are not yours, so check that this
+is allowed where you are. Phones randomize their MAC addresses while probing, so one phone can appear
+as several devices.
 
 ---
 
@@ -244,7 +249,7 @@ curl http://localhost:8000/openapi.json
 curl http://localhost:8000/api/v1/health
 
 # List all devices (paginated)
-curl "http://localhost:8000/api/v1/devices?page=1&page_size=20"
+curl "http://localhost:8000/api/v1/devices?limit=20&offset=0"
 
 # Get a specific device
 curl http://localhost:8000/api/v1/devices/aa:bb:cc:dd:ee:ff
@@ -269,31 +274,37 @@ curl -H 'Authorization: Bearer <token>' \
 
 | Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/api/v1/health` | Public liveness/readiness status |
-| `GET` | `/api/v1/devices` | List devices (`page`, `page_size`, `device_type`) |
-| `GET` | `/api/v1/devices/{mac}` | Single device with visibility history |
-| `GET` | `/api/v1/devices/{mac}/windows` | Paginated visibility windows |
-| `PATCH` | `/api/v1/devices/{mac}/notes` | Update operator label and notes |
-| `POST` | `/api/v1/devices/{mac}/photo` | Upload a validated JPEG/PNG/GIF/WebP |
-| `GET` | `/api/v1/devices/{mac}/timeline` | Timeline and absence gaps |
-| `GET` | `/api/v1/export/devices.csv` | Export devices as formula-safe CSV |
-| `GET` | `/api/v1/export/devices.json` | Export devices as JSON |
-| `GET` | `/api/v1/export/windows.csv` | Export visibility windows |
+| `GET` | `/api/v1/health` | Health check -> `{"status":"healthy", ...}`, including database connectivity |
+| `GET` | `/api/v1/devices` | List all known devices (supports `limit`/`offset`) |
+| `GET` | `/api/v1/devices/{mac}` | Single device |
+| `GET` | `/api/v1/devices/{mac}/windows` | Visibility windows for a device |
+| `GET` | `/api/v1/devices/{mac}/timeline` | Timeline data for a device |
+| `GET` | `/api/v1/devices/{mac}/merge-candidates` | Possible duplicates of a randomized-MAC device |
+| `PATCH` | `/api/v1/devices/{mac}/notes` | Update a device's notes |
+| `POST` | `/api/v1/devices/{mac}/photo` | Upload a device photo |
+| `GET` | `/api/v1/summary` | Summary statistics |
+| `GET` | `/api/v1/export/devices.csv` | Export all devices as CSV |
+| `GET` | `/api/v1/export/devices.json` | Export all devices as JSON |
+| `GET` | `/api/v1/export/windows.csv` | Export visibility windows as CSV |
 | `POST` | `/api/v1/auth/token` | Obtain JWT (when auth enabled) |
-| `GET` | `/metrics` | Prometheus metrics; authenticated when auth is enabled |
-| `GET` | `/docs`, `/redoc`, `/openapi.json` | API docs/schema; authenticated when auth is enabled |
-| `GET` | `/` | Live web dashboard |
+| `GET` | `/metrics` | Prometheus metrics (no auth) |
+| `GET` | `/` | HTMX web dashboard |
 | `GET` | `/devices/{mac}` | Device detail page |
+| `GET` | `/devices/{mac}/timeline` | Device timeline page |
 
 ---
 
 ## Metrics & Observability
 
-Net Sentry exposes Prometheus metrics at `/metrics`:
+Net Sentry exposes Prometheus metrics at `/metrics`, including:
 
 - `net_sentry_devices_total` — gauge of known devices by type
+- `net_sentry_new_devices_total` — counter of newly discovered devices
 - `net_sentry_scans_total` — scan cycle counter
+- `net_sentry_scan_errors_total` — scan errors by scanner
 - `net_sentry_scan_duration_seconds` — scan latency histogram
+
+See `src/metrics.py` for the full list.
 
 ### Grafana
 
@@ -311,83 +322,40 @@ It is auto-provisioned when you start the dashboards stack (see Docker section b
 docker compose up net-sentry
 ```
 
-Compose uses the tracked `config.yaml.example` on a clean checkout. To mount a
-custom file, set `NET_SENTRY_CONFIG_FILE=./config.yaml` after copying and editing
-the example; the long-form bind mount fails fast if the selected file is
-missing instead of silently creating a directory.
-
-On Docker Desktop for Windows, Bluetooth hardware is not passed through to the Linux container. The compose stack therefore disables Bluetooth and BLE scanners by default while still allowing the service to start. To opt in on a host/container setup that exposes Bluetooth:
-
+**Windows (Docker Desktop):**
 ```bash
-NET_SENTRY_SCAN_BLUETOOTH=true NET_SENTRY_SCAN_BLE=true docker compose up net-sentry
+docker compose -f docker-compose.yml -f docker-compose.windows.yml up net-sentry
 ```
-
-### Production HTTPS
-
-The production override enables auth, secure cookies, automatic certificate
-management, file-backed secrets, and restricted forwarded-header trust:
-
-```bash
-docker compose --env-file .env.production \
-  -f docker-compose.yml \
-  -f docker-compose.production.yml \
-  --profile production up -d --build
-```
-
-Follow [deploy/README.md](deploy/README.md) to create the environment and secret
-files. The Python service remains loopback-published; Caddy is the public
-ingress.
+> The Windows override removes `network_mode: host` and the `/dev/bluetooth` device mount, which are Linux-only.
+> Port 8000 is mapped to localhost. Bluetooth and raw-socket scanning is limited on Windows.
 
 ### Full stack (scanner + Prometheus + Grafana)
 
 ```yaml
 # docker-compose.yml is already in the repo
 # Prometheus: http://localhost:9090
-# Grafana:    http://localhost:3000  (admin / admin)
+# Grafana:    http://localhost:3000  (admin / GF_SECURITY_ADMIN_PASSWORD from .env;
+#             if unset, admin / admin and Grafana asks for a new password on first login)
 ```
 
 ```bash
 docker compose --profile dashboards up
 ```
 
-If a default host port is occupied, override it without editing Compose:
-`NET_SENTRY_PUBLISHED_PORT`, `PROMETHEUS_PUBLISHED_PORT`, or
-`GRAFANA_PUBLISHED_PORT`.
-
 ### With PostgreSQL
 
 ```bash
-$env:POSTGRES_PASSWORD = "replace-with-a-strong-password"  # PowerShell
-$env:DATABASE_URL = "postgresql+pg8000://net-sentry:$env:POSTGRES_PASSWORD@postgres:5432/net-sentry"
+# First set POSTGRES_PASSWORD and PGADMIN_DEFAULT_PASSWORD in .env (see .env.example);
+# Postgres and pgAdmin need them to start.
 docker compose --profile postgres up
-```
-
-### With SonarQube
-
-```bash
-docker compose --profile sonarqube up
-# SonarQube: http://localhost:9000  (admin / admin)
-# First login prompts you to change the password
-
-# Run analysis from host (requires sonar-scanner CLI):
-sonar-scanner
-```
-
-The project is configured with `sonar-project.properties` for static analysis.
-The optional CI scan runs only when the repository variable
-`SONAR_ENABLED=true` and a valid `SONAR_TOKEN` secret are both configured, so
-expired third-party credentials cannot block the required project-owned gates.
-Check local quality gate status with:
-
-```bash
-python scripts/check_sonarqube.py --url http://localhost:9000 --project tomassvensson_btwf --token <your-token>
+# Then set DATABASE_URL=postgresql+pg8000://net-sentry:<POSTGRES_PASSWORD>@localhost:5432/net-sentry
 ```
 
 ---
 
 ## Database Migrations
 
-Schema changes are managed with packaged Alembic revisions.
+Schema changes are managed with Alembic.
 
 ```bash
 # Apply all pending migrations
@@ -397,9 +365,9 @@ alembic upgrade head
 alembic revision --autogenerate -m "my change"
 ```
 
-Migrations run automatically at startup via `init_database()`. Databases from
-pre-Alembic releases are aligned once and stamped; subsequent changes always
-flow through versioned revisions under `src/migrations/`.
+At startup, `init_database()` creates missing tables and adds missing columns, but does not run
+Alembic migrations. Run `alembic upgrade head` yourself after upgrading. See
+[docs/database-migrations.md](docs/database-migrations.md).
 
 ---
 
@@ -407,7 +375,7 @@ flow through versioned revisions under `src/migrations/`.
 
 ### Pre-commit hooks
 
-Pre-commit hooks run Ruff, Ruff format, mypy, and Bandit before each commit.
+Pre-commit hooks run ruff (lint and format), mypy, and bandit before each commit.
 
 ```bash
 # Install hooks (once per clone)
@@ -419,6 +387,42 @@ pre-commit run --all-files
 # Update hook versions
 pre-commit autoupdate
 ```
+
+### Dependencies
+
+`uv.lock` pins every dependency for CI and the Docker image. After changing dependencies in
+`pyproject.toml`, run `uv lock` and commit the result; CI fails if the two disagree.
+
+### Pushing changes
+
+GitHub only receives commits that already passed CI on GitLab. Instead of `git push`, run:
+
+```bash
+scripts/push-via-gitlab.sh               # GitLab pipeline -> green -> push to GitHub -> watch Actions
+scripts/push-via-gitlab.sh --windows     # also run the slow Windows tests on GitLab first
+scripts/push-via-gitlab.sh --gitlab-only
+```
+
+The default run takes about 4 minutes. GitLab skips Windows unless you pass `--windows`, so a
+Windows-only failure first shows up on GitHub, after the commit has reached `main`.
+
+On failure the script prints the failing jobs' logs and does not touch GitHub.
+`.gitlab-ci.yml` mirrors `.github/workflows/ci.yml` (SonarCloud, CodeQL, ZAP, Lighthouse and the
+Docker-based jobs stay GitHub-only); keep the two in sync when changing CI.
+
+### SonarCloud authentication
+
+GitHub Actions uses secretless analysis: GitHub OIDC is exchanged for a short-lived,
+project-scoped SonarCloud token on each run. No `SONAR_TOKEN` secret or manual renewal is needed.
+Enable **Secretless analysis for GitHub Actions** in the SonarCloud organization's
+**Administration > Organization settings > Analysis**, and bind the project to its GitHub repository.
+
+`sonar-project.properties` points at the main project. To scan a fork with its own bound SonarCloud
+project, enable secretless analysis in that organization and set the `SONAR_PROJECT_KEY` repository
+variable. The authentication action supplies the organization key automatically. Unconfigured forks,
+pull requests from forks, and Dependabot runs skip the scan.
+
+### Running checks locally
 
 ```bash
 # Run all tests
@@ -439,17 +443,16 @@ pytest --cov=src --cov-report=term-missing
 
 ## Security
 
-- The default listener is `127.0.0.1`; authentication is disabled only for this
-  local-development posture. Configuration validation rejects weak authenticated deployments.
-- Auth covers the API, dashboard, uploaded media, metrics, and API documentation.
-- Browser sessions use HttpOnly cookies plus CSRF checks; API automation uses bearer tokens.
-- The default container drops every Linux capability, runs non-root with a read-only root
-  filesystem, and publishes only on localhost. Monitor mode must be enabled deliberately
-  through a private deployment override.
-- Use the production Caddy profile for remote TLS, file-backed secrets, exact
-  trusted hosts/origins, and restricted proxy-header trust. Add an OIDC-aware
-  identity proxy before any direct public-internet use that requires MFA or
-  centralized revocation.
+- JWT authentication on the API is **enabled in `config.yaml.example`**, but off if `api.auth_enabled`
+  is missing from your config. Keep it on for any internet-facing deployment. Set `NET_SENTRY_JWT_SECRET`
+  through your deployment's secret management to keep tokens valid across restarts. An unset or placeholder
+  key falls back to one random key held only in process memory; Net Sentry never writes generated keys to
+  configuration files. Tokens signed with the fallback key expire when the application restarts.
+- Alert logs omit device addresses, names, vendors, and private rule labels. Rule messages use their
+  one-based position in `alert.rules`; device observations remain available in the dashboard and database.
+- Docker Compose has no default PostgreSQL or pgAdmin password: set them in `.env`.
+- The scanner requires `NET_ADMIN` / `NET_RAW` capabilities (or root) for raw-socket operations.
+  The Docker container is **not** run in `privileged` mode by default.
 - See [SECURITY.md](SECURITY.md) for the vulnerability disclosure policy.
 
 ---
@@ -464,10 +467,14 @@ net-sentry/
 │   ├── models.py          # SQLAlchemy ORM models (Device, VisibilityWindow)
 │   ├── database.py        # DB init, session factory, retention
 │   ├── device_tracker.py  # Visibility window logic
-│   ├── api.py             # FastAPI application (REST + live dashboard)
+│   ├── mac_merge.py       # Randomized-MAC merge candidates
+│   ├── presence_monitor.py  # Watched-device appear/disappear notifications
+│   ├── api.py             # FastAPI application (REST + HTMX dashboard)
 │   ├── auth.py            # JWT auth helpers
-│   ├── migrations/        # Packaged Alembic environment and revisions
+│   ├── templates/, static/  # Dashboard HTML and assets
 │   ├── metrics.py         # Prometheus metrics
+│   ├── tracing.py         # OpenTelemetry tracing
+│   ├── logging_setup.py   # Plain and JSON logging
 │   ├── wifi_scanner.py    # WiFi scanning
 │   ├── bluetooth_scanner.py  # Classic BT + BLE
 │   ├── network_discovery.py  # ARP table + ping sweep (network_segment support)
@@ -477,6 +484,8 @@ net-sentry/
 │   ├── ssdp_scanner.py    # SSDP/UPnP
 │   ├── netbios_scanner.py # NetBIOS name resolution
 │   ├── ipv6_scanner.py    # IPv6 NDP table
+│   ├── dhcp_scanner.py    # ISC DHCP lease files
+│   ├── scanner_plugin.py  # Third-party scanner plugin interface
 │   ├── monitor_scanner.py # 802.11 monitor mode (Scapy)
 │   ├── snmp_scanner.py    # SNMP polling
 │   ├── mqtt_publisher.py  # MQTT event publishing
@@ -485,35 +494,22 @@ net-sentry/
 │   ├── categorizer.py     # Device type categorization
 │   ├── fingerprint.py     # OS / device fingerprinting
 │   └── oui_lookup.py      # MAC vendor resolution
+├── alembic/               # Database migrations
 ├── tests/                 # pytest unit + integration + E2E tests
 ├── grafana/               # Grafana provisioning
 ├── prometheus/            # Prometheus config
-├── docs/                  # Architecture decision records
+├── ansible/               # Deployment role
+├── scripts/               # Push, pre-push and OUI update scripts
+├── docs/                  # Architecture, migrations, decision records
 └── docker-compose.yml
 ```
 
 ---
 
-## Reviewer walkthrough
+## Demo
 
-```bash
-python -m pip install "uv==0.11.29"
-uv lock --check
-uv sync --locked --extra dev
-uv run --no-sync pytest tests/ -m "not integration and not e2e" --cov=src --cov-report=term-missing
-uv run --no-sync ruff check src tests
-uv run --no-sync ruff format --check src tests
-uv run --no-sync mypy src --ignore-missing-imports
-uv run --no-sync bandit -r src -ll -q
-uv export --quiet --locked --all-extras --no-hashes --no-emit-project --output-file .audit-requirements.txt
-uv run --no-sync pip-audit --requirement .audit-requirements.txt --strict --desc on
-uv run --no-sync python -m build
-docker compose config
-```
-
-Then run `net-sentry --once`, open `http://127.0.0.1:8000`, and inspect
-`/docs`. The focused cross-cutting security regression is
-`tests/test_auth_integration.py`.
+> **TODO**: A demo GIF/video (dashboard + new device alert + Grafana panel) will be added here.
+> To record one yourself: start the full Docker stack, open `http://localhost:3000`, and use a tool such as [LICEcap](https://www.cockos.com/licecap/) or [asciinema](https://asciinema.org/) to capture a short clip.
 
 ---
 
@@ -528,3 +524,43 @@ For a full architecture description see [docs/architecture.md](docs/architecture
 ## License
 
 [MIT](LICENSE)
+
+### Manual port scans in the web UI
+
+The dashboard shows cached open TCP ports and offers **Scan ports** for each device with a usable IPv4 address, plus **Scan ports on all devices**. Device detail pages show the same results and scan control. Manual scans run in the background using `port_scan.ports`, `timeout_seconds`, and worker settings, even when automatic scanning is disabled. One manual job runs at a time; the UI reports progress and refreshes results when finished. Bluetooth-only devices and other devices without a usable IP address cannot be port scanned. “None found” means no configured TCP ports accepted a connection; service labels are inferred from port numbers.
+
+BLE sightings retain received signal strength (RSSI in dBm) from advertisements. The dashboard Signal column shows the latest available reading, and visibility windows retain minimum and maximum readings. The Windows classic Bluetooth device-list scan does not supply RSSI; those devices show no signal unless also observed through BLE. RSSI varies with obstacles, orientation, and transmit power and is not a calibrated distance measurement.
+
+Network devices show their latest ICMP ping round-trip time in the dashboard Signal column, with the measurement time in a tooltip and on device details. Each scan cycle sends one echo request per distinct discovered IPv4 address, with up to eight hosts measured concurrently and a one-second reply timeout. Set `scan.network_ping_enabled: false` to disable these probes. Only the latest result is retained; ping values are separate from radio RSSI and visibility history. “No ping reply” can mean a sleeping device, an unreachable address, or ICMP filtering, and does not establish that the device is offline. Ping measures network responsiveness, not physical distance or connection bandwidth.
+
+Manual port scans of devices without a sighting inside `scan.gap_seconds` first send a ping. If the device does not reply, the request remains pending instead of replacing cached ports with an empty result. Pending requests survive restarts and are retried after each discovery cycle, even with automatic port scanning disabled. A successful ping or a recent scanner sighting allows the scan; devices that block ICMP can therefore still be scanned after rediscovery. Retries use the latest known IP address, and the dashboard marks pending requests as “Waiting for device”.
+
+For network devices, **Scans / replies** shows cumulative ICMP replies / attempts and the percentage without an echo reply (for example `18/20 pings · 10.0% loss`). The counters include discovery ping checks and stale-device port-scan reachability checks. They start with new measurements, survive restarts and IP changes, and use atomic updates when scanner and UI checks overlap. Local failures such as a missing ping executable do not count as lost replies. Ping loss can reflect ICMP filtering, sleeping devices, or unreachable addresses, not just network packet loss. Wi-Fi and BLE entries retain their sighting counts because passive discovery has no equivalent request/reply denominator.
+
+Device visibility histories also show per-window ping replies / attempts and ping loss for network devices (and other devices with recorded ping checks). These counters aggregate within each visibility window rather than storing individual ping rows. Measurements made outside a recent visibility window remain in lifetime totals only. Historical windows without recorded outcomes show “Not recorded”; a window already in progress when tracking starts covers only measurements since its tooltip timestamp. The window API and CSV export include these statistics.
+
+### Radio diagnostics
+
+Open **Radio diagnostics** from the dashboard to see aggregate monitor-capture summaries: observed frame/retry counts, reported bad-FCS flags, signal level, and noise/SNR when the adapter actually supplies them. A missing noise or frequency field stays unavailable. Capture samples are incomplete while channel hopping and do not measure total packet loss, channel utilization, or prove interference. Packet payloads are not stored.
+
+The same page can import explicit radar-detection messages pasted from a router system log. It stores the source and reported timestamp without guessing missing years/time zones, ignores ordinary channel changes and negative detections, and deduplicates repeat imports. These are router-reported events, not independent RF confirmation. Automatic router syslog ingestion is not connected. A 2.4 GHz-only adapter cannot monitor the 5 GHz DFS bands; use the router logs or suitable hardware for those events.
+
+The device table shows each stored category with a decorative icon and has a separate **Ping loss** column. Clicking its header sorts all devices, not just the current page; unknown loss is last in both directions. Pagination and automatic/manual refresh preserve the selected ordering. Visibility-window histories also separate replies from loss and support loss sorting.
+
+Wi-Fi details retain bounded header evidence: observed frame types, BSSIDs, requested SSIDs, HT/VHT capabilities, channel when reported, and explicit WPS manufacturer/model/device-name fields when advertised. BSSIDs are matched with already-discovered access-point names. A locally administered address is labeled as possibly randomized and does not provide a reliable manufacturer OUI. AP-to-client data is sufficient AP-role evidence even without a beacon, and can correct a prior `wifi_client` classification. The UI distinguishes radio roles from phone/laptop/IoT categories and does not infer a phone merely from a private MAC or Wi-Fi capabilities.
+
+All main-table headings toggle ascending/descending sorting over the complete device list. Text sorts ignore case, times sort by the underlying timestamp, scan counts use answered pings or sightings, and open ports sort by their count. Missing measurements stay last. The Signal sort groups ping times and dBm readings by unit, and Port scan sorts by availability/pending status. Pagination and both refresh modes retain the selected column and direction.
+
+Web request errors include the local date/time, the operation, HTTP method and API path, and HTTP status when available. Query strings and submitted form data are omitted. Progress-poll failures keep their initial failure time until recovery; refresh errors clear after a successful retry. Notes/photo failures remain visible long enough to copy for troubleshooting.
+
+### Windows nearby discovery
+
+Enable `scan.windows_nearby_enabled: true` on Windows to run a bounded 12-second WCN, Wi-Fi Direct and classic Bluetooth device watcher alongside each scan cycle. The **Nearby devices** link opens `/nearby`, with advertised names, manufacturers, models, reported addresses and first/last sightings, paginated at 50 rows. Windows must report an endpoint as present; cached paired devices alone are not sightings. Scan health also records successful empty scans and protocol failures.
+
+Discovery does not pair, provision, connect, or change adapter mode. The OS may transmit discovery queries. Phones need to expose discoverable information, so detection and names are not guaranteed. BLE and monitor-mode Wi-Fi observations remain in the main table. OS endpoints are stored separately in `nearby_devices` with hashed Windows endpoint identities; missing MACs are not invented, and observations are not proof of LAN access. Names are device-supplied. Separate protocols or changed IDs can refer to the same physical device. Historical sightings remain after a device leaves.
+
+This uses built-in Windows PowerShell, .NET and Windows Runtime metadata; there is no additional Python dependency. The PowerShell script-policy override applies only to the child process. Scanner processes have a 35-second hard timeout. See [Microsoft's protocol enumeration documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/enumerate-devices-over-a-network) and [presence property documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/device-information-properties).
+
+### Production deployment
+
+See the [production readiness guide](docs/production-readiness.md) for the Caddy HTTPS profile, authentication and secret setup, and the [migration guide](docs/database-migrations.md) for upgrading an existing deployment.

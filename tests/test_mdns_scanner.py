@@ -310,6 +310,13 @@ class TestResolveInstance:
         assert result.hostname == "myhost.local"
 
 
+@pytest.fixture()
+def _single_interface():
+    with patch("src.mdns_scanner.multicast_interface_addresses", return_value=[]):
+        yield
+
+
+@pytest.mark.usefixtures("_single_interface")
 class TestScanMdnsServices:
     """Integration-style tests for scan_mdns_services."""
 

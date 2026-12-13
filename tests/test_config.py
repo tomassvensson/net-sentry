@@ -8,10 +8,8 @@ import pytest
 from src.config import (
     AlertConfig,
     AppConfig,
-    ArpConfig,
     DatabaseConfig,
     MonitorModeConfig,
-    OuiConfig,
     ScanConfig,
     SnmpConfig,
     _apply_env_overrides,
@@ -47,12 +45,10 @@ class TestAppConfigDefaults:
     def test_defaults(self) -> None:
         config = AppConfig()
         assert isinstance(config.scan, ScanConfig)
-        assert isinstance(config.arp, ArpConfig)
         assert isinstance(config.snmp, SnmpConfig)
         assert isinstance(config.database, DatabaseConfig)
         assert isinstance(config.alert, AlertConfig)
         assert config.whitelist == []
-        assert isinstance(config.oui, OuiConfig)
         assert isinstance(config.monitor_mode, MonitorModeConfig)
         assert config.database.url == "sqlite:///net-sentry.db"
         assert config.snmp.timeout_seconds == pytest.approx(2.0)
@@ -65,6 +61,9 @@ class TestAppConfigDefaults:
 
 class TestParseRawConfig:
     """Tests for parsing raw YAML config dictionaries."""
+
+    def test_network_ping_can_be_disabled(self) -> None:
+        assert _parse_raw_config({"scan": {"network_ping_enabled": False}}).scan.network_ping_enabled is False
 
     @pytest.mark.timeout(30)
     def test_empty_dict(self) -> None:
@@ -121,13 +120,6 @@ class TestParseRawConfig:
         assert config.whitelist[0].name == "Valid"
 
     @pytest.mark.timeout(30)
-    def test_arp_section(self) -> None:
-        raw = {"arp": {"resolve_hostnames": False, "timeout_seconds": 5.0}}
-        config = _parse_raw_config(raw)
-        assert config.arp.resolve_hostnames is False
-        assert config.arp.timeout_seconds == pytest.approx(5.0)
-
-    @pytest.mark.timeout(30)
     def test_snmp_section(self) -> None:
         raw = {"snmp": {"community": "private", "version": 3}}
         config = _parse_raw_config(raw)
@@ -160,18 +152,67 @@ class TestParseRawConfig:
         assert config.snmp.target_hosts == ["192.168.1.1"]
 
     @pytest.mark.timeout(30)
-    def test_oui_section(self) -> None:
-        raw = {"oui": {"auto_update": False, "update_interval_hours": 48}}
-        config = _parse_raw_config(raw)
-        assert config.oui.auto_update is False
-        assert config.oui.update_interval_hours == 48
+    def test_removed_settings_are_ignored(self) -> None:
+        """Configs written for older versions must keep loading."""
+        raw = {
+            "arp": {"max_concurrent": 5},
+            "oui": {"auto_update": False},
+            "alert": {"sound_enabled": True},
+            "database": {"vacuum_on_cleanup": False},
+            "monitor_mode": {"use_docker": False, "docker_image": "x"},
+        }
+        assert _parse_raw_config(raw).scan.wifi_enabled is True
 
     @pytest.mark.timeout(30)
     def test_monitor_mode_section(self) -> None:
-        raw = {"monitor_mode": {"interface": "wlan1", "use_docker": False}}
+        raw = {"monitor_mode": {"interface": "wlan1", "channel_hop": False}}
         config = _parse_raw_config(raw)
         assert config.monitor_mode.interface == "wlan1"
-        assert config.monitor_mode.use_docker is False
+        assert config.monitor_mode.channel_hop is False
+
+    def test_presence_watches_section(self) -> None:
+        raw = {
+            "presence_watches": [
+                {
+                    "hostname": "Mi-10T-Pro.fritz.box",
+                    "name": "Xiaomi Mi 10T Pro",
+                    "stable_minutes": 120,
+                    "notify_on_appear": True,
+                    "notify_on_disappear": False,
+                },
+            ]
+        }
+        config = _parse_raw_config(raw)
+        assert len(config.presence_watches) == 1
+        assert config.presence_watches[0].hostname == "Mi-10T-Pro.fritz.box"
+        assert config.presence_watches[0].name == "Xiaomi Mi 10T Pro"
+        assert config.presence_watches[0].stable_minutes == 120
+        assert config.presence_watches[0].notify_on_appear is True
+        assert config.presence_watches[0].notify_on_disappear is False
+
+    def test_presence_watches_defaults(self) -> None:
+        raw = {
+            "presence_watches": [
+                {"hostname": "phone.local"},
+            ]
+        }
+        config = _parse_raw_config(raw)
+        assert len(config.presence_watches) == 1
+        assert config.presence_watches[0].stable_minutes == 180
+        assert config.presence_watches[0].notify_on_appear is True
+        assert config.presence_watches[0].notify_on_disappear is True
+
+    def test_presence_watches_skips_invalid(self) -> None:
+        raw = {
+            "presence_watches": [
+                {"name": "No hostname"},
+                "not a dict",
+                {"hostname": "valid.local", "name": "Valid"},
+            ]
+        }
+        config = _parse_raw_config(raw)
+        assert len(config.presence_watches) == 1
+        assert config.presence_watches[0].hostname == "valid.local"
 
 
 class TestApplyEnvOverrides:
@@ -383,3 +424,17 @@ class TestValidateConfig:
         config.api.forwarded_allow_ips = "caddy"
         with pytest.raises(ValueError, match="IP address or CIDR"):
             validate_config(config)
+
+
+class TestJwtSecretPrivacy:
+    @pytest.mark.parametrize("configured_key", ["change-me-in-production-use-env-var", ""])
+    def test_invalid_key_config_is_never_rewritten(self, configured_key, tmp_path, monkeypatch) -> None:
+        monkeypatch.delenv("NET_SENTRY_JWT_SECRET", raising=False)
+        monkeypatch.delenv("BTWIFI_JWT_SECRET", raising=False)
+        path = tmp_path / "config.yaml"
+        original = f'api:\n  auth_enabled: true\n  jwt_secret: "{configured_key}"\n'
+        path.write_text(original, encoding="utf-8")
+        with pytest.raises(ValueError):
+            load_config(str(path))
+        assert path.read_text(encoding="utf-8") == original
+        assert list(tmp_path.iterdir()) == [path]

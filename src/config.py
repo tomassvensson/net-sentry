@@ -9,7 +9,6 @@ import json
 import logging
 import os
 import re
-import secrets
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -19,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_CONFIG_PATH = "config.yaml"
 # Placeholder secret used in the example config.  If the loaded config still
-# contains this value, a new random secret is generated and written back.
+# contains this value, a process-local random secret is used without writing it to disk.
 _PLACEHOLDER_JWT_SECRET = "change-me-in-production-use-env-var"
 
 
@@ -32,9 +31,11 @@ class ScanConfig:
     gap_seconds: int = 300
     wifi_enabled: bool = True
     bluetooth_enabled: bool = True
+    windows_nearby_enabled: bool = False
     ble_enabled: bool = True
     ble_scanning_mode: Literal["active", "passive"] = "passive"
     arp_enabled: bool = True
+    network_ping_enabled: bool = True
     mdns_enabled: bool = True
     ssdp_enabled: bool = True
     netbios_enabled: bool = True
@@ -43,18 +44,6 @@ class ScanConfig:
     ipv6_enabled: bool = True
     dhcp_enabled: bool = False
     dhcp_lease_file: str = "/var/lib/dhcp/dhcpd.leases"
-
-
-@dataclass
-class ArpConfig:
-    """ARP hostname resolution settings."""
-
-    resolve_hostnames: bool = True
-    max_concurrent: int = 10
-    timeout_seconds: float = 2.0
-    min_delay_seconds: float = 0.05
-    max_delay_seconds: float = 0.2
-    jitter: bool = True
 
 
 @dataclass
@@ -124,7 +113,6 @@ class DatabaseConfig:
 
     url: str = "sqlite:///net-sentry.db"
     retention_days: int = 0  # 0 = keep forever
-    vacuum_on_cleanup: bool = True
 
 
 @dataclass
@@ -147,7 +135,7 @@ class AlertRule:
     end_hour: int = 6  # 0-23 exclusive (alert if start_hour <= hour < end_hour)
     device_type_filter: str | None = None  # optional; e.g. "bluetooth"
     # -- common --
-    label: str = ""  # human-readable name for log messages
+    label: str = ""  # operator label; logs identify rules by their configuration position
 
 
 @dataclass
@@ -157,7 +145,6 @@ class AlertConfig:
     enabled: bool = True
     log_new_devices: bool = True
     log_file: str | None = None
-    sound_enabled: bool = False
     cooldown_seconds: int = 300  # Minimum seconds between alerts for the same MAC address
     rules: list[AlertRule] = field(default_factory=list)
     # Webhook URL for outbound alert notifications.  Leave empty to disable.
@@ -179,12 +166,14 @@ class WhitelistEntry:
 
 
 @dataclass
-class OuiConfig:
-    """OUI database update settings."""
+class PresenceWatchEntry:
+    """A device to watch for presence state changes."""
 
-    auto_update: bool = True
-    update_interval_hours: int = 168  # 1 week
-    cache_file: str = "data/oui_cache.txt"
+    hostname: str
+    name: str = ""
+    stable_minutes: int = 180
+    notify_on_appear: bool = True
+    notify_on_disappear: bool = True
 
 
 @dataclass
@@ -201,8 +190,6 @@ class MonitorModeConfig:
     """Monitor mode (scapy) settings."""
 
     interface: str = "wlan0mon"
-    use_docker: bool = True
-    docker_image: str = "net-sentry-monitor:latest"
     channel_hop: bool = True
     hop_interval_seconds: float = 0.5
     capture_duration_seconds: int = 30
@@ -275,13 +262,11 @@ class AppConfig:
     """Root application configuration."""
 
     scan: ScanConfig = field(default_factory=ScanConfig)
-    arp: ArpConfig = field(default_factory=ArpConfig)
     ping_sweep: PingSweepConfig = field(default_factory=PingSweepConfig)
     snmp: SnmpConfig = field(default_factory=SnmpConfig)
     database: DatabaseConfig = field(default_factory=DatabaseConfig)
     alert: AlertConfig = field(default_factory=AlertConfig)
     whitelist: list[WhitelistEntry] = field(default_factory=list)
-    oui: OuiConfig = field(default_factory=OuiConfig)
     mdns: MdnsConfig = field(default_factory=MdnsConfig)
     monitor_mode: MonitorModeConfig = field(default_factory=MonitorModeConfig)
     api: ApiConfig = field(default_factory=ApiConfig)
@@ -291,16 +276,14 @@ class AppConfig:
     home_assistant: HomeAssistantConfig = field(default_factory=HomeAssistantConfig)
     json_logging: bool = False
     tracing: TracingConfig = field(default_factory=TracingConfig)
+    presence_watches: list[PresenceWatchEntry] = field(default_factory=list)
 
 
 def load_config(config_path: str | None = None) -> AppConfig:
     """Load configuration from YAML file with env var overrides.
 
-    If the loaded configuration still has the placeholder JWT secret
-    (``change-me-in-production-use-env-var``), a cryptographically random
-    secret is generated and written back to ``config.yaml`` so that
-    subsequent startups use the same stable secret without requiring
-    manual intervention.
+    Set NET_SENTRY_JWT_SECRET to a private signing key before enabling authentication.
+    Loading configuration does not generate or write a signing key.
 
     Args:
         config_path: Path to YAML config file. Defaults to config.yaml.
@@ -316,7 +299,9 @@ def load_config(config_path: str | None = None) -> AppConfig:
             import yaml  # noqa: F811
         except ImportError:
             logger.warning("PyYAML not installed. Using default configuration. Install with: pip install pyyaml")
-            return _apply_env_overrides(config)
+            config = _apply_env_overrides(config)
+            validate_config(config)
+            return config
 
         try:
             with open(path, encoding="utf-8") as f:
@@ -330,105 +315,9 @@ def load_config(config_path: str | None = None) -> AppConfig:
 
     config = _apply_env_overrides(config)
 
-    # Auto-generate JWT secret if auth is enabled and the placeholder remains.
-    _maybe_rotate_jwt_secret(config, path)
     validate_config(config)
 
     return config
-
-
-def _maybe_rotate_jwt_secret(config: AppConfig, config_path: str) -> None:
-    """Generate and persist a random JWT secret if the placeholder is still set.
-
-    This runs once on startup so operators don't need to manually generate a
-    secret for basic deployments.  The generated secret is written back to
-    ``config_path`` so the same token remains valid across restarts.
-
-    A secret set via the ``NET_SENTRY_JWT_SECRET`` / ``BTWIFI_JWT_SECRET``
-    environment variable is never overwritten — the env override wins.
-
-    Args:
-        config: Loaded application configuration (mutated in place).
-        config_path: Path to the config file to update.
-    """
-    if not config.api.auth_enabled:
-        return
-
-    # Respect an explicit env-var override — don't replace it.
-    env_secret = os.environ.get("NET_SENTRY_JWT_SECRET") or os.environ.get("BTWIFI_JWT_SECRET")
-    if env_secret:
-        return
-
-    if config.api.jwt_secret != _PLACEHOLDER_JWT_SECRET:
-        return
-
-    new_secret = secrets.token_urlsafe(32)
-    config.api.jwt_secret = new_secret
-    logger.warning(
-        "JWT secret was set to the insecure placeholder. A random secret has been generated and will be written to %s.",
-        config_path,
-    )
-
-    # A changing secret invalidates every browser/API session at restart, so
-    # refuse to continue unless it can be persisted.
-    if not _write_jwt_secret_to_config(config_path, new_secret):
-        raise ValueError(
-            "Authentication is enabled but the generated JWT secret could not be persisted. "
-            "Set NET_SENTRY_JWT_SECRET to a stable random value."
-        )
-
-
-def _write_jwt_secret_to_config(config_path: str, new_secret: str) -> bool:
-    """Write the generated JWT secret back to the config YAML file.
-
-    Performs a targeted line-by-line replacement to preserve all comments and
-    formatting in the file.
-
-    Args:
-        config_path: Path to the config YAML file.
-        new_secret: The new JWT secret to write.
-    """
-    # Resolve to a canonical path to prevent path-traversal exploits.
-    # Only write to YAML files within the current working directory tree.
-    try:
-        resolved = Path(config_path).resolve()
-        allowed_base = Path.cwd().resolve()
-        rel = resolved.relative_to(allowed_base)  # raises ValueError if outside cwd
-    except ValueError:
-        logger.warning("Refusing to write JWT secret: config path is outside the working directory: %s", config_path)
-        return False
-    except (OSError, RuntimeError):
-        logger.warning("Could not resolve config path: %s", config_path)
-        return False
-
-    if resolved.suffix not in (".yaml", ".yml"):
-        logger.warning("Refusing to write JWT secret to non-YAML file: %s", config_path)
-        return False
-
-    # Reconstruct from the validated base using only the sanitised relative
-    # path parts — none of the components come from user-controlled input.
-    safe_parts: list[str] = list(rel.parts)
-    safe_path = Path(str(allowed_base)).joinpath(*safe_parts)
-
-    if not safe_path.exists():
-        return False
-    try:
-        content = safe_path.read_text(encoding="utf-8")
-        lines = content.splitlines(keepends=True)
-        updated_lines = []
-        for line in lines:
-            stripped = line.lstrip()
-            if stripped.startswith("jwt_secret:"):
-                indent = line[: len(line) - len(stripped)]
-                updated_lines.append(f'{indent}jwt_secret: "{new_secret}"\n')
-            else:
-                updated_lines.append(line)
-        safe_path.write_text("".join(updated_lines), encoding="utf-8")  # NOSONAR — cwd-bounded, suffix-checked
-        logger.info("JWT secret written to %s.", config_path)
-        return True
-    except OSError:
-        logger.warning("Could not write generated JWT secret to %s (read-only filesystem?).", config_path)
-        return False
 
 
 def _parse_alert_rules(raw_rules: list) -> list[AlertRule]:
@@ -456,7 +345,6 @@ def _parse_alert_section(al: dict, default: AlertConfig) -> AlertConfig:
         enabled=al.get("enabled", default.enabled),
         log_new_devices=al.get("log_new_devices", default.log_new_devices),
         log_file=al.get("log_file", default.log_file),
-        sound_enabled=al.get("sound_enabled", default.sound_enabled),
         cooldown_seconds=al.get("cooldown_seconds", default.cooldown_seconds),
         rules=_parse_alert_rules(al.get("rules", [])),
         webhook_url=al.get("webhook_url", default.webhook_url),
@@ -498,8 +386,10 @@ def _parse_raw_config(raw: dict) -> AppConfig:
             gap_seconds=s.get("gap_seconds", config.scan.gap_seconds),
             wifi_enabled=s.get("wifi_enabled", config.scan.wifi_enabled),
             bluetooth_enabled=s.get("bluetooth_enabled", config.scan.bluetooth_enabled),
+            windows_nearby_enabled=s.get("windows_nearby_enabled", config.scan.windows_nearby_enabled),
             ble_enabled=s.get("ble_enabled", config.scan.ble_enabled),
             arp_enabled=s.get("arp_enabled", config.scan.arp_enabled),
+            network_ping_enabled=s.get("network_ping_enabled", config.scan.network_ping_enabled),
             mdns_enabled=s.get("mdns_enabled", config.scan.mdns_enabled),
             ssdp_enabled=s.get("ssdp_enabled", config.scan.ssdp_enabled),
             netbios_enabled=s.get("netbios_enabled", config.scan.netbios_enabled),
@@ -508,17 +398,6 @@ def _parse_raw_config(raw: dict) -> AppConfig:
             ipv6_enabled=s.get("ipv6_enabled", config.scan.ipv6_enabled),
             dhcp_enabled=s.get("dhcp_enabled", config.scan.dhcp_enabled),
             dhcp_lease_file=s.get("dhcp_lease_file", config.scan.dhcp_lease_file),
-        )
-
-    if "arp" in raw:
-        a = raw["arp"]
-        config.arp = ArpConfig(
-            resolve_hostnames=a.get("resolve_hostnames", config.arp.resolve_hostnames),
-            max_concurrent=a.get("max_concurrent", config.arp.max_concurrent),
-            timeout_seconds=a.get("timeout_seconds", config.arp.timeout_seconds),
-            min_delay_seconds=a.get("min_delay_seconds", config.arp.min_delay_seconds),
-            max_delay_seconds=a.get("max_delay_seconds", config.arp.max_delay_seconds),
-            jitter=a.get("jitter", config.arp.jitter),
         )
 
     if "ping_sweep" in raw:
@@ -571,7 +450,6 @@ def _parse_raw_config(raw: dict) -> AppConfig:
         config.database = DatabaseConfig(
             url=db.get("url", config.database.url),
             retention_days=db.get("retention_days", config.database.retention_days),
-            vacuum_on_cleanup=db.get("vacuum_on_cleanup", config.database.vacuum_on_cleanup),
         )
 
     if "alert" in raw:
@@ -580,14 +458,6 @@ def _parse_raw_config(raw: dict) -> AppConfig:
 
     if "whitelist" in raw:
         config.whitelist = _parse_whitelist_entries(raw["whitelist"])
-
-    if "oui" in raw:
-        o = raw["oui"]
-        config.oui = OuiConfig(
-            auto_update=o.get("auto_update", config.oui.auto_update),
-            update_interval_hours=o.get("update_interval_hours", config.oui.update_interval_hours),
-            cache_file=o.get("cache_file", config.oui.cache_file),
-        )
 
     if "mdns" in raw:
         md = raw["mdns"]
@@ -654,12 +524,23 @@ def _apply_output_settings(raw: dict, config: AppConfig) -> None:
         mm = raw["monitor_mode"]
         config.monitor_mode = MonitorModeConfig(
             interface=mm.get("interface", config.monitor_mode.interface),
-            use_docker=mm.get("use_docker", config.monitor_mode.use_docker),
-            docker_image=mm.get("docker_image", config.monitor_mode.docker_image),
             channel_hop=mm.get("channel_hop", config.monitor_mode.channel_hop),
             hop_interval_seconds=mm.get("hop_interval_seconds", config.monitor_mode.hop_interval_seconds),
             capture_duration_seconds=mm.get("capture_duration_seconds", config.monitor_mode.capture_duration_seconds),
         )
+
+    if "presence_watches" in raw:
+        config.presence_watches = [
+            PresenceWatchEntry(
+                hostname=entry.get("hostname", ""),
+                name=entry.get("name", ""),
+                stable_minutes=entry.get("stable_minutes", 180),
+                notify_on_appear=entry.get("notify_on_appear", True),
+                notify_on_disappear=entry.get("notify_on_disappear", True),
+            )
+            for entry in raw["presence_watches"]
+            if isinstance(entry, dict) and entry.get("hostname")
+        ]
 
 
 def _env(primary: str, fallback: str) -> str | None:
@@ -810,7 +691,7 @@ def validate_config(config: AppConfig) -> None:
     if config.api.auth_enabled:
         if not config.api.api_users:
             raise ValueError("api.auth_enabled=true requires at least one bcrypt-hashed api_users entry")
-        if len(config.api.jwt_secret.encode("utf-8")) < 32:
+        if config.api.jwt_secret == _PLACEHOLDER_JWT_SECRET or len(config.api.jwt_secret.encode("utf-8")) < 32:
             raise ValueError("api.jwt_secret must contain at least 32 bytes when authentication is enabled")
         invalid_users = []
         for username, password_hash in config.api.api_users.items():

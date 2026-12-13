@@ -88,9 +88,9 @@ class TestScanBleDevices:
             def __init__(self, **_kwargs: object) -> None:
                 pass
 
-            async def discover(self, timeout: float):  # type: ignore[override]
+            async def discover(self, timeout: float, **_kwargs: object):  # type: ignore[override]
                 assert timeout == pytest.approx(3.0)
-                return [outer_self.FakeBleDevice("AA:BB:CC:DD:EE:FF", "Sensor")]
+                return {"AA:BB:CC:DD:EE:FF": (outer_self.FakeBleDevice("AA:BB:CC:DD:EE:FF", "Sensor"), None)}
 
         with patch.dict("sys.modules", {"bleak": types.SimpleNamespace(BleakScanner=FakeBleakScanner)}):
             devices = scan_ble_devices(timeout_seconds=3.0)
@@ -111,3 +111,68 @@ class TestScanBleDevices:
     @pytest.mark.timeout(30)
     def test_wsl_returns_empty(self, _mock_platform, _mock_wsl) -> None:
         assert scan_ble_devices() == []
+
+
+class TestBleScanningMode:
+    """The mode passed to bleak must be one the platform's backend accepts."""
+
+    @staticmethod
+    def _scan_on(system: str, mode: str) -> dict[str, object]:
+        seen: dict[str, object] = {}
+
+        class FakeBleakScanner:
+            def __init__(self, **kwargs: object) -> None:
+                seen.update(kwargs)
+
+            async def discover(self, timeout: float, **_kwargs: object) -> dict[str, object]:
+                return {}
+
+        with (
+            patch("src.bluetooth_scanner._is_wsl", return_value=False),
+            patch("src.bluetooth_scanner.platform.system", return_value=system),
+            patch.dict("sys.modules", {"bleak": types.SimpleNamespace(BleakScanner=FakeBleakScanner)}),
+        ):
+            scan_ble_devices(timeout_seconds=0.1, scanning_mode=mode)  # type: ignore[arg-type]
+        return seen
+
+    def test_linux_uses_active_because_bluez_rejects_plain_passive(self) -> None:
+        assert self._scan_on("Linux", "passive") == {"scanning_mode": "active"}
+
+    def test_windows_scans_and_keeps_passive(self) -> None:
+        assert self._scan_on("Windows", "passive") == {"scanning_mode": "passive"}
+
+    def test_other_platforms_do_not_scan(self) -> None:
+        assert self._scan_on("Darwin", "passive") == {}
+
+    def test_scanner_is_scheduled_on_windows(self) -> None:
+        from src.config import AppConfig
+        from src.main import _build_scanner_tasks
+
+        with patch("src.main.platform.system", return_value="Windows"):
+            assert "BLE" in _build_scanner_tasks(AppConfig(), [])
+
+    def test_name_from_advertisement_is_used(self) -> None:
+        """Bleak returns (device, advertisement) pairs; Windows names are often only in the latter."""
+        device = types.SimpleNamespace(address="AA:BB:CC:DD:EE:01", name=None)
+        advertisement = types.SimpleNamespace(local_name="Thermometer")
+
+        class FakeBleakScanner:
+            def __init__(self, **_kwargs: object) -> None:
+                pass
+
+            async def discover(self, timeout: float, return_adv: bool = False) -> dict[str, object]:
+                assert return_adv is True
+                return {device.address: (device, advertisement)}
+
+        with (
+            patch("src.bluetooth_scanner._is_wsl", return_value=False),
+            patch("src.bluetooth_scanner.platform.system", return_value="Windows"),
+            patch.dict("sys.modules", {"bleak": types.SimpleNamespace(BleakScanner=FakeBleakScanner)}),
+        ):
+            devices = scan_ble_devices(timeout_seconds=0.1)
+        assert [d.device_name for d in devices] == ["Thermometer"]
+
+    def test_windows_script_excludes_the_local_radio(self) -> None:
+        from src.bluetooth_scanner import _BT_DISCOVERY_SCRIPT
+
+        assert "-notmatch '^SWD\\\\RADIO'" in _BT_DISCOVERY_SCRIPT

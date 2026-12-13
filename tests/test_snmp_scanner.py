@@ -2,6 +2,8 @@
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -40,10 +42,10 @@ class TestQuerySnmpDevice:
         """query_snmp_device returns None when error_indication is set."""
 
         fake_module = MagicMock()
-        fake_module.getCmd = AsyncMock(return_value=("Timeout", None, 0, []))
+        fake_module.get_cmd = AsyncMock(return_value=("Timeout", None, 0, []))
         fake_module.SnmpEngine.return_value = MagicMock()
         fake_module.CommunityData.return_value = MagicMock()
-        fake_module.UdpTransportTarget.return_value = MagicMock()
+        fake_module.UdpTransportTarget.create = AsyncMock(return_value=MagicMock())
         fake_module.ContextData.return_value = MagicMock()
         fake_module.ObjectType.side_effect = lambda x: x
         fake_module.ObjectIdentity.side_effect = lambda x: x
@@ -74,10 +76,10 @@ class TestQuerySnmpDevice:
 
         # error_index=0 avoids index lookup into the (empty) result list
         fake_module = MagicMock()
-        fake_module.getCmd = AsyncMock(return_value=(None, error_status_mock, 0, []))
+        fake_module.get_cmd = AsyncMock(return_value=(None, error_status_mock, 0, []))
         fake_module.SnmpEngine.return_value = MagicMock()
         fake_module.CommunityData.return_value = MagicMock()
-        fake_module.UdpTransportTarget.return_value = MagicMock()
+        fake_module.UdpTransportTarget.create = AsyncMock(return_value=MagicMock())
         fake_module.ContextData.return_value = MagicMock()
         fake_module.ObjectType.side_effect = lambda x: x
         fake_module.ObjectIdentity.side_effect = lambda x: x
@@ -111,10 +113,10 @@ class TestQuerySnmpDevice:
         ]
 
         fake_module = MagicMock()
-        fake_module.getCmd = AsyncMock(return_value=(None, None, 0, varbinds))
+        fake_module.get_cmd = AsyncMock(return_value=(None, None, 0, varbinds))
         fake_module.SnmpEngine.return_value = MagicMock()
         fake_module.CommunityData.return_value = MagicMock()
-        fake_module.UdpTransportTarget.return_value = MagicMock()
+        fake_module.UdpTransportTarget.create = AsyncMock(return_value=MagicMock())
         fake_module.ContextData.return_value = MagicMock()
         fake_module.ObjectType.side_effect = lambda x: x
         fake_module.ObjectIdentity.side_effect = lambda x: x
@@ -326,3 +328,85 @@ class TestSnmpScannerPlugin:
         # Synthetic MAC should be non-empty
         assert results[0].mac_address != ""
         assert ":" in results[0].mac_address
+
+
+class TestPluginWiring:
+    def test_snmp_plugin_is_discovered_with_the_installed_library(self) -> None:
+        pytest.importorskip("pysnmp")
+        from src.scanner_plugin import ScannerPlugin
+        from src.snmp_scanner import SnmpScanner
+
+        assert issubclass(SnmpScanner, ScannerPlugin)
+
+    def test_library_provides_the_calls_the_scanner_uses(self) -> None:
+        """Earlier mocks hid that pysnmp 7 had renamed getCmd, which broke every real query."""
+        pytest.importorskip("pysnmp")
+        import inspect
+
+        from pysnmp.hlapi.asyncio import UdpTransportTarget, get_cmd
+
+        assert inspect.iscoroutinefunction(get_cmd)
+        assert inspect.iscoroutinefunction(UdpTransportTarget.create)
+
+    @pytest.mark.parametrize(("snmp_enabled", "scan_enabled"), [(True, False), (False, True)])
+    def test_either_setting_schedules_the_scan(self, snmp_enabled: bool, scan_enabled: bool) -> None:
+        from src.config import AppConfig
+        from src.main import _build_scanner_tasks
+        from src.snmp_scanner import SnmpScanner
+
+        config = AppConfig()
+        config.snmp.enabled = snmp_enabled
+        config.scan.snmp_enabled = scan_enabled
+        with patch("src.main._available_plugins", return_value=(SnmpScanner(),)):
+            assert "Plugin snmp" in _build_scanner_tasks(config, [])
+
+    def test_disabled_plugin_is_not_scheduled(self) -> None:
+        from src.config import AppConfig
+        from src.main import _build_scanner_tasks
+        from src.snmp_scanner import SnmpScanner
+
+        with patch("src.main._available_plugins", return_value=(SnmpScanner(),)):
+            assert "Plugin snmp" not in _build_scanner_tasks(AppConfig(), [])
+
+    def test_target_hosts_are_queried(self) -> None:
+        from src.config import AppConfig
+        from src.snmp_scanner import SnmpDeviceInfo, SnmpScanner
+
+        config = AppConfig()
+        config.snmp.enabled = True
+        config.snmp.target_hosts = ["192.0.2.7"]
+        info = SnmpDeviceInfo(ip_address="192.0.2.7", sys_name="switch")
+        with (
+            patch("src.snmp_scanner.scan_snmp_devices", return_value=[info]) as scan,
+            patch("src.snmp_scanner._resolve_mac_from_ip", return_value="aa:bb:cc:dd:ee:07"),
+        ):
+            results = SnmpScanner().scan(config)
+        assert scan.call_args.args[0] == ["192.0.2.7"]
+        assert results[0].device_name == "switch"
+
+    def test_results_are_stored(self, db_session) -> None:
+        from src.main import _ScanData, _store_scan_results
+        from src.models import Device
+        from src.scanner_plugin import ScanResult
+
+        data = _ScanData()
+        data.plugin_results = [
+            ScanResult(
+                mac_address="aa:bb:cc:dd:ee:07",
+                device_type="snmp",
+                source="snmp",
+                device_name="switch",
+                ip_address="192.0.2.7",
+                extra={"sys_descr": "24-port", "sys_contact": ""},
+            ),
+            ScanResult(mac_address="not-a-mac", device_type="snmp", source="snmp"),
+        ]
+        alerts = MagicMock()
+        whitelist = MagicMock()
+        whitelist.is_known.return_value = False
+        _store_scan_results(db_session, data, whitelist, alerts, 300)
+        db_session.flush()
+        device = db_session.query(Device).one()
+        assert (device.mac_address, device.device_name) == ("AA:BB:CC:DD:EE:07", "switch")
+        assert device.extra_info == "snmp: sys_descr: 24-port"
+        alerts.on_new_device.assert_called_once()

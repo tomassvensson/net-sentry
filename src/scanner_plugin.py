@@ -100,6 +100,14 @@ class ScannerPlugin(ABC):
     #: Human-readable description.
     description: str = ""
 
+    def is_enabled(self, config: Any) -> bool:
+        """Return True if this plugin should run with *config* (default: always).
+
+        Args:
+            config: The application configuration.
+        """
+        return True
+
     @abstractmethod
     def scan(self, config: Any) -> list[ScanResult]:
         """Perform a scan and return a list of observed devices.

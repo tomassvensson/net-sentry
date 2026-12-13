@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from src.oui_lookup import is_randomized_mac, lookup_vendor, normalize_mac
+from src.platform_utils import console_encoding
 
 logger = logging.getLogger(__name__)
 
@@ -105,6 +106,8 @@ def _scan_windows_wifi_networks() -> list[WifiNetwork]:
             ["netsh", "wlan", "show", "networks", "mode=bssid"],
             capture_output=True,
             text=True,
+            encoding=console_encoding(),
+            errors="replace",
             timeout=30,
             check=False,
         )
@@ -161,6 +164,8 @@ def _scan_linux_nmcli() -> list[WifiNetwork]:
         ],
         capture_output=True,
         text=True,
+        encoding=console_encoding(),
+        errors="replace",
         timeout=30,
         check=False,
     )
@@ -176,6 +181,8 @@ def _scan_linux_iw() -> list[WifiNetwork]:
         ["iw", "dev"],
         capture_output=True,
         text=True,
+        encoding=console_encoding(),
+        errors="replace",
         timeout=10,
         check=False,
     )
@@ -193,6 +200,8 @@ def _scan_linux_iw() -> list[WifiNetwork]:
             ["iw", "dev", interface_name, "scan"],
             capture_output=True,
             text=True,
+            encoding=console_encoding(),
+            errors="replace",
             timeout=30,
             check=False,
         )
@@ -489,7 +498,7 @@ def _parse_netsh_output(output: str) -> list[WifiNetwork]:
             continue
 
         # BSSID line — this starts a new access point entry
-        bssid_match = re.match(r"^BSSID\s*\d*\s*:\s*([0-9a-f:]{17})", line, re.IGNORECASE)
+        bssid_match = re.match(r"^BSSID\s*(?:\d+\s*)?:\s*([0-9a-f:]{17})", line, re.IGNORECASE)
         if bssid_match:
             network = _parse_bssid_entry(
                 bssid_match.group(1).strip(),
@@ -562,7 +571,7 @@ def _parse_bssid_entry(
     try:
         normalized_bssid = normalize_mac(bssid)
     except ValueError:
-        logger.warning("Skipping invalid BSSID: %s", bssid)
+        logger.warning("Skipping invalid BSSID")
         return None
 
     return WifiNetwork(
@@ -626,6 +635,8 @@ def get_wifi_interfaces() -> list[dict[str, str]]:
             ["netsh", "wlan", "show", "interfaces"],
             capture_output=True,
             text=True,
+            encoding=console_encoding(),
+            errors="replace",
             timeout=15,
             check=False,
         )
@@ -647,11 +658,9 @@ def get_wifi_interfaces() -> list[dict[str, str]]:
                 current = {}
             continue
 
-        match = re.match(r"^(.+?)\s*:\s*(.+)$", line)
-        if match:
-            key = match.group(1).strip()
-            value = match.group(2).strip()
-            current[key] = value
+        key, _, value = line.partition(":")
+        if key.strip() and value.strip():
+            current[key.strip()] = value.strip()
 
     if current:
         interfaces.append(current)

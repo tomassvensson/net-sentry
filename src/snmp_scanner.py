@@ -28,15 +28,22 @@ Typical keys:
 
 import asyncio
 import logging
+import platform
 import threading
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from ipaddress import IPv4Network
 from itertools import islice
 from typing import Any
 
+from src.platform_utils import console_encoding
+from src.scanner_plugin import ScannerPlugin, ScanResult
+
 logger = logging.getLogger(__name__)
+
+_MAX_CONCURRENT_QUERIES = 32
 
 # Standard SNMP System MIB OIDs
 _OID_SYS_DESCR = "1.3.6.1.2.1.1.1.0"
@@ -85,10 +92,13 @@ def _resolve_mac_from_ip(ip_address: str) -> str | None:
     import subprocess  # noqa: PLC0415
 
     try:
+        is_windows = platform.system().lower() == "windows"
         result = subprocess.run(
-            ["arp", "-n", ip_address],
+            ["arp", "-a", ip_address] if is_windows else ["ip", "neigh", "show", ip_address],
             capture_output=True,
             text=True,
+            encoding=console_encoding(),
+            errors="replace",
             timeout=3,
         )
         # Look for a MAC address pattern in the output
@@ -106,6 +116,7 @@ async def _snmp_get_async(
     port: int,
     retries: int,
     var_binds: list[Any],
+    timeout: float = 2,
 ) -> "SnmpDeviceInfo | None":
     """Async SNMP GET coroutine (requires pysnmp to be importable)."""
     from pysnmp.hlapi.asyncio import (  # noqa: PLC0415
@@ -113,16 +124,18 @@ async def _snmp_get_async(
         ContextData,
         SnmpEngine,
         UdpTransportTarget,
-        getCmd,
+        get_cmd,
     )
 
     engine = SnmpEngine()
-    transport = UdpTransportTarget((ip_address, port), retries=retries)
     auth = CommunityData(community, mpModel=1)  # mpModel=1 → SNMPv2c
-
-    error_indication, error_status, error_index, result = await getCmd(
-        engine, auth, transport, ContextData(), *var_binds
-    )
+    try:
+        transport = await UdpTransportTarget.create((ip_address, port), timeout=timeout, retries=retries)
+        error_indication, error_status, error_index, result = await get_cmd(
+            engine, auth, transport, ContextData(), *var_binds
+        )
+    finally:
+        engine.close_dispatcher()
 
     if error_indication:
         logger.debug("SNMP error for %s: %s", ip_address, error_indication)
@@ -177,8 +190,13 @@ def query_snmp_device(
     var_binds: list[Any] = [ObjectType(ObjectIdentity(oid)) for oid in oids]
 
     async def _coro() -> SnmpDeviceInfo | None:
-        async with asyncio.timeout(timeout):
-            return await _snmp_get_async(ip_address, community, port, retries, var_binds)
+        try:
+            # The extra second lets pysnmp's own per-try timeouts report the result first.
+            async with asyncio.timeout(timeout * (retries + 1) + 1):
+                return await _snmp_get_async(ip_address, community, port, retries, var_binds, timeout)
+        except (TimeoutError, OSError):
+            logger.debug("SNMP query failed for %s", ip_address, exc_info=True)
+            return None
 
     try:
         asyncio.get_running_loop()
@@ -227,25 +245,19 @@ def scan_snmp_devices(
     Returns:
         List of :class:`SnmpDeviceInfo` for responding hosts.
     """
-    results: list[SnmpDeviceInfo] = []
-    scanned = 0
-    for host in hosts:
-        if scanned >= max_hosts:
-            logger.info("SNMP scan reached max_hosts limit (%d)", max_hosts)
-            break
-        scanned += 1
-        info = query_snmp_device(
-            host,
-            community=community,
-            port=port,
-            timeout=timeout,
-            retries=retries,
-            oids=oids,
-        )
-        if info is not None:
-            results.append(info)
+    targets = list(islice(hosts, max_hosts + 1))
+    if len(targets) > max_hosts:
+        targets.pop()
+        logger.info("SNMP scan reached max_hosts limit (%d)", max_hosts)
 
-    logger.info("SNMP scan: %d/%d hosts responded", len(results), scanned)
+    def query(host: str) -> SnmpDeviceInfo | None:
+        return query_snmp_device(host, community=community, port=port, timeout=timeout, retries=retries, oids=oids)
+
+    # Most addresses in a subnet never answer, so querying them one by one could take many minutes.
+    with ThreadPoolExecutor(max_workers=_MAX_CONCURRENT_QUERIES) as pool:
+        results = [info for info in pool.map(query, targets) if info is not None]
+
+    logger.info("SNMP scan: %d/%d hosts responded", len(results), len(targets))
     return results
 
 
@@ -254,7 +266,7 @@ def scan_snmp_devices(
 # ---------------------------------------------------------------------------
 
 
-class SnmpScanner:
+class SnmpScanner(ScannerPlugin):
     """Net Sentry scanner plugin for SNMP device discovery.
 
     Registered automatically via the ``net_sentry.scanners`` entry-point
@@ -263,6 +275,12 @@ class SnmpScanner:
 
     name = "snmp"
     description = "SNMPv2c system-info query for local network devices (pysnmp)"
+
+    def is_enabled(self, config: Any) -> bool:
+        """Return True when either ``snmp.enabled`` or ``scan.snmp_enabled`` is set."""
+        snmp_cfg: Any = getattr(config, "snmp", None)
+        scan_cfg: Any = getattr(config, "scan", None)
+        return getattr(snmp_cfg, "enabled", False) is True or getattr(scan_cfg, "snmp_enabled", False) is True
 
     def is_available(self) -> bool:
         """Return True when pysnmp is installed."""
@@ -286,10 +304,8 @@ class SnmpScanner:
         Returns:
             List of :class:`~src.scanner_plugin.ScanResult` objects.
         """
-        from src.scanner_plugin import ScanResult  # noqa: PLC0415
-
         snmp_cfg: Any = getattr(config, "snmp", None)
-        if snmp_cfg is None or not getattr(snmp_cfg, "enabled", False):
+        if snmp_cfg is None or not self.is_enabled(config):
             return []
 
         community = getattr(snmp_cfg, "community", "public")
@@ -299,16 +315,17 @@ class SnmpScanner:
         max_hosts = getattr(snmp_cfg, "max_hosts", 254)
         subnet = getattr(snmp_cfg, "subnet", None)
 
-        if not subnet:
-            logger.info("SNMP scanner: no subnet configured — skipping")
+        target_hosts = getattr(snmp_cfg, "target_hosts", None)
+        hosts = target_hosts[:max_hosts] if isinstance(target_hosts, list) else []
+        if subnet:
+            try:
+                hosts += [str(ip) for ip in islice(IPv4Network(subnet, strict=False).hosts(), max_hosts - len(hosts))]
+            except ValueError:
+                logger.error("SNMP scanner: invalid subnet %r", subnet)
+                return []
+        if not hosts:
+            logger.info("SNMP scanner: no subnet or target_hosts configured — skipping")
             return []
-
-        try:
-            network = IPv4Network(subnet, strict=False)
-        except ValueError:
-            logger.error("SNMP scanner: invalid subnet %r", subnet)
-            return []
-        hosts = (str(ip) for ip in islice(network.hosts(), max_hosts))
 
         infos = scan_snmp_devices(
             hosts,

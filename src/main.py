@@ -5,9 +5,11 @@ then stores results in the database and displays a human-readable table.
 """
 
 import csv
+import functools
 import ipaddress
 import json
 import logging
+import os
 import platform
 import re
 import signal
@@ -23,7 +25,7 @@ from sqlalchemy.orm import Session as DbSession
 from tabulate import tabulate
 
 from src.alert import AlertManager
-from src.bluetooth_scanner import BluetoothDevice, scan_ble_devices, scan_bluetooth_devices
+from src.bluetooth_scanner import BLE_PLATFORMS, BluetoothDevice, scan_ble_devices, scan_bluetooth_devices
 from src.categorizer import categorize_device, get_category_label
 from src.config import AppConfig, load_config
 from src.database import get_session, init_database
@@ -39,13 +41,21 @@ from src.ipv6_scanner import Ipv6Neighbor, scan_ipv6_neighbors
 from src.logging_setup import setup_logging
 from src.mdns_scanner import MdnsDevice
 from src.models import Device, VisibilityWindow
+from src.monitor_scanner import MonitorCapture, MonitorModeDevice
 from src.network_discovery import NetworkDevice, discover_subnets_from_routing_table, ping_sweep, scan_arp_table
-from src.oui_lookup import is_multicast_mac, is_randomized_mac
+from src.network_latency import PingResult, measure_network_latency, record_ping
+from src.oui_lookup import is_multicast_mac, is_randomized_mac, lookup_vendor, normalize_mac
+from src.platform_utils import configure_output_streams
 from src.port_scanner import OpenPort, decode_open_ports, encode_open_ports, scan_host_ports
+from src.presence_monitor import PresenceMonitor
+from src.scanner_plugin import ScannerPlugin, ScanResult, load_scanner_plugins
 from src.ssdp_scanner import SsdpDevice
 from src.tracing import setup_tracing
+from src.web_port_scan import web_port_scan
 from src.whitelist import WhitelistManager
+from src.wifi_metadata import load_metadata, merge_metadata
 from src.wifi_scanner import WifiNetwork, scan_wifi_networks
+from src.windows_nearby import NearbyCapture, scan_windows_nearby, store_nearby_capture
 
 # Configure logging — can be overridden by run_scan() or config at startup
 logging.basicConfig(
@@ -56,6 +66,7 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 _FULL_TCP_PORTS = list(range(1, 65536))
+_PLUGIN_TASK_PREFIX = "Plugin "
 
 
 # Flag for graceful shutdown in continuous mode
@@ -65,8 +76,16 @@ _shutdown_requested = False
 def _handle_shutdown(signum: int, frame: object) -> None:
     """Handle shutdown signals for graceful exit."""
     global _shutdown_requested  # noqa: PLW0603
+    if _shutdown_requested:
+        logger.warning("Second shutdown signal (%d). Exiting now.", signum)
+        os._exit(128 + signum)
     _shutdown_requested = True
-    logger.info("Shutdown requested (signal %d). Finishing current scan...", signum)
+    logger.info("Shutdown requested (signal %d). Finishing current scan; signal again to exit now.", signum)
+
+
+def _is_shutdown_requested() -> bool:
+    """Return True once a shutdown signal has been received."""
+    return _shutdown_requested
 
 
 def _friendly_vendor(vendor: str | None, mac: str) -> str:
@@ -225,6 +244,7 @@ def run_scan(config: AppConfig | None = None, rescan_ports: bool = False) -> Non
 
     whitelist = WhitelistManager(config)
     alert_mgr = AlertManager(config.alert)
+    presence_monitor = PresenceMonitor(config.presence_watches)
 
     # Initialize MQTT if enabled
     mqtt_pub = None
@@ -242,7 +262,7 @@ def run_scan(config: AppConfig | None = None, rescan_ports: bool = False) -> Non
         mqtt_pub.connect()
 
     try:
-        _run_scan_cycles(engine, config, whitelist, alert_mgr, mqtt_pub, rescan_ports)
+        _run_scan_cycles(engine, config, whitelist, alert_mgr, presence_monitor, mqtt_pub, rescan_ports)
     finally:
         if mqtt_pub is not None:
             mqtt_pub.disconnect()
@@ -254,14 +274,17 @@ def _run_scan_cycles(
     config: AppConfig,
     whitelist: WhitelistManager,
     alert_mgr: AlertManager,
+    presence_monitor: PresenceMonitor,
     mqtt_pub: object | None,
     rescan_ports: bool,
 ) -> None:
     """Run one or more scan cycles using already-initialized resources."""
     if config.scan.continuous:
-        _run_continuous_scan(engine, config, whitelist, alert_mgr, mqtt_pub, rescan_ports=rescan_ports)
+        _run_continuous_scan(
+            engine, config, whitelist, alert_mgr, presence_monitor, mqtt_pub, rescan_ports=rescan_ports
+        )
     else:
-        _run_single_scan(engine, config, whitelist, alert_mgr, mqtt_pub, rescan_ports=rescan_ports)
+        _run_single_scan(engine, config, whitelist, alert_mgr, presence_monitor, mqtt_pub, rescan_ports=rescan_ports)
 
 
 def _run_continuous_scan(
@@ -269,6 +292,7 @@ def _run_continuous_scan(
     config: AppConfig,
     whitelist: WhitelistManager,
     alert_mgr: AlertManager,
+    presence_monitor: PresenceMonitor,
     mqtt_publisher: object | None,
     rescan_ports: bool = False,
 ) -> None:
@@ -279,12 +303,16 @@ def _run_continuous_scan(
     )
     signal.signal(signal.SIGINT, _handle_shutdown)
     signal.signal(signal.SIGTERM, _handle_shutdown)
+    if hasattr(signal, "SIGBREAK"):  # Ctrl+Break on Windows
+        signal.signal(signal.SIGBREAK, _handle_shutdown)
 
     scan_number = 0
     while not _shutdown_requested:
         scan_number += 1
         logger.info("--- Scan cycle #%d ---", scan_number)
-        _run_single_scan(engine, config, whitelist, alert_mgr, mqtt_publisher, rescan_ports=rescan_ports)
+        _run_single_scan(
+            engine, config, whitelist, alert_mgr, presence_monitor, mqtt_publisher, rescan_ports=rescan_ports
+        )
         rescan_ports = False  # Only force-rescan ports on the first cycle
 
         if _shutdown_requested:
@@ -309,6 +337,7 @@ def _run_single_scan(
     config: AppConfig,
     whitelist: WhitelistManager,
     alert_mgr: AlertManager,
+    presence_monitor: PresenceMonitor,
     mqtt_publisher: object | None = None,
     rescan_ports: bool = False,
 ) -> None:
@@ -319,6 +348,7 @@ def _run_single_scan(
         config: Application configuration.
         whitelist: Whitelist manager.
         alert_mgr: Alert manager.
+        presence_monitor: Presence state change monitor.
         mqtt_publisher: Optional MQTT publisher.
         rescan_ports: When True, force port re-scan even if cached data exists.
     """
@@ -343,8 +373,11 @@ def _run_single_scan(
         )
         _categorize_all_devices(session, whitelist)
         _alert_new_tracked_devices(wifi_results + bt_results, whitelist, alert_mgr)
+        presence_monitor.check(session, gap, datetime.now(UTC))
         session.flush()
         _display_results(session, whitelist)
+
+    web_port_scan.retry_pending(engine, config.port_scan, gap_seconds=gap)
 
     # Check disappearance rules (E: configurable alert rules)
     disappearance_macs = [r.mac_address for r in config.alert.rules if r.rule_type == "disappearance" and r.mac_address]
@@ -372,7 +405,7 @@ def _run_single_scan(
             .group_by(Device.mac_address, Device.device_type, Device.device_name)
             .all()
         )
-    alert_mgr.check_unseen_devices([tuple(row) for row in device_last_seen])
+    alert_mgr.check_unseen_devices([(mac, last_seen, kind, name) for mac, last_seen, kind, name in device_last_seen])
 
     scan_duration = time.time() - scan_start
 
@@ -413,6 +446,9 @@ class _ScanData:
         "netbios_names",
         "ipv6_neighbors",
         "monitor_devices",
+        "dhcp_devices",
+        "plugin_results",
+        "nearby_devices",
     )
 
     def __init__(self) -> None:
@@ -424,7 +460,10 @@ class _ScanData:
         self.ssdp_devices: list[SsdpDevice] = []
         self.netbios_names: dict[str, str] = {}
         self.ipv6_neighbors: list[Ipv6Neighbor] = []
-        self.monitor_devices: list[object] = []  # MonitorModeDevice when scapy available
+        self.monitor_devices: list[MonitorModeDevice] = []
+        self.dhcp_devices: list[NetworkDevice] = []
+        self.plugin_results: list[ScanResult] = []
+        self.nearby_devices: NearbyCapture | None = None
 
 
 @dataclass
@@ -466,7 +505,9 @@ def _build_scanner_tasks(
         tasks["WiFi"] = scan_wifi_networks
     if config.scan.bluetooth_enabled:
         tasks["Bluetooth"] = scan_bluetooth_devices
-    if config.scan.ble_enabled and platform.system().lower() == "linux":
+    if config.scan.windows_nearby_enabled and platform.system() == "Windows":
+        tasks["Nearby Windows"] = scan_windows_nearby
+    if config.scan.ble_enabled and platform.system().lower() in BLE_PLATFORMS:
         tasks["BLE"] = lambda: scan_ble_devices(scanning_mode=config.scan.ble_scanning_mode)
     if config.scan.arp_enabled:
         tasks["ARP"] = scan_arp_table
@@ -480,16 +521,25 @@ def _build_scanner_tasks(
         )
     if config.scan.mdns_enabled:
         allowed = config.mdns.service_types or None
-        tasks["mDNS"] = lambda: _import_and_scan_mdns(allowed_types=allowed)
+        tasks["mDNS"] = lambda: _import_and_scan_mdns(allowed_types=allowed, should_stop=_is_shutdown_requested)
     if config.scan.ssdp_enabled:
         tasks["SSDP"] = _import_and_scan_ssdp
     if config.scan.ipv6_enabled:
         tasks["IPv6"] = scan_ipv6_neighbors
     if config.scan.monitor_mode_enabled:
-        tasks["Monitor"] = _import_and_scan_monitor
+        tasks["Monitor"] = lambda: _import_and_scan_monitor(config)
     if config.scan.dhcp_enabled:
         tasks["DHCP"] = lambda: _import_and_scan_dhcp(config.scan.dhcp_lease_file)
+    for plugin in _available_plugins():
+        if plugin.is_enabled(config):
+            tasks[f"{_PLUGIN_TASK_PREFIX}{plugin.name}"] = functools.partial(plugin.scan, config)
     return tasks
+
+
+@functools.lru_cache(maxsize=1)
+def _available_plugins() -> tuple[ScannerPlugin, ...]:
+    """Load the installed scanner plugins once per process."""
+    return tuple(load_scanner_plugins())
 
 
 def _dispatch_scanner_result(name: str, result: list, data: "_ScanData") -> None:
@@ -498,6 +548,8 @@ def _dispatch_scanner_result(name: str, result: list, data: "_ScanData") -> None
         data.wifi_networks = result
     elif name in ("Bluetooth", "BLE"):
         data.bt_devices = _merge_bluetooth_devices(data.bt_devices, result)
+    elif name == "Nearby Windows" and isinstance(result, NearbyCapture):
+        data.nearby_devices = result
     elif name == "ARP":
         data.arp_devices = result
     elif name == "Ping Sweep":
@@ -510,6 +562,10 @@ def _dispatch_scanner_result(name: str, result: list, data: "_ScanData") -> None
         data.ipv6_neighbors = result
     elif name == "Monitor":
         data.monitor_devices = result
+    elif name == "DHCP":
+        data.dhcp_devices = result
+    elif name.startswith(_PLUGIN_TASK_PREFIX):
+        data.plugin_results.extend(result)
 
 
 def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False) -> _ScanData:
@@ -558,10 +614,17 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
         data.arp_devices = _merge_network_devices_by_mac(data.arp_devices, refreshed_arp)
         logger.info("ARP refresh finished: %d total ARP device(s).", len(data.arp_devices))
 
+    # Merge after any ARP refresh, with ARP last so a live address beats the one in a lease.
+    if data.dhcp_devices:
+        data.arp_devices = _merge_network_devices_by_mac(data.dhcp_devices, data.arp_devices)
+
     data.ping_sweep_devices = _drop_ping_sweep_devices_with_arp_match(
         data.arp_devices,
         data.ping_sweep_devices,
     )
+
+    if config.scan.network_ping_enabled:
+        measure_network_latency(data.arp_devices + data.ping_sweep_devices)
 
     # NetBIOS depends on ARP results — must run after
     if config.scan.netbios_enabled and data.arp_devices:
@@ -711,6 +774,8 @@ def _merge_bluetooth_devices(
             existing.device_name = device.device_name
         if not existing.vendor and device.vendor:
             existing.vendor = device.vendor
+        if device.signal_dbm is not None and (existing.signal_dbm is None or device.scan_time >= existing.scan_time):
+            existing.signal_dbm = device.signal_dbm
         existing.is_connected = existing.is_connected or device.is_connected
         existing.is_paired = existing.is_paired or device.is_paired
         existing.device_class = existing.device_class or device.device_class
@@ -718,11 +783,14 @@ def _merge_bluetooth_devices(
     return ordered_devices
 
 
-def _import_and_scan_mdns(allowed_types: list[str] | None = None) -> list[MdnsDevice]:
+def _import_and_scan_mdns(
+    allowed_types: list[str] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+) -> list[MdnsDevice]:
     """Import and run the mDNS scanner."""
     from src.mdns_scanner import scan_mdns_services
 
-    return scan_mdns_services(allowed_types=allowed_types)
+    return scan_mdns_services(allowed_types=allowed_types, should_stop=should_stop)
 
 
 def _import_and_scan_ssdp() -> list[SsdpDevice]:
@@ -732,11 +800,18 @@ def _import_and_scan_ssdp() -> list[SsdpDevice]:
     return scan_ssdp_devices()
 
 
-def _import_and_scan_monitor() -> list[object]:
-    """Import and run the monitor mode scanner."""
+def _import_and_scan_monitor(config: AppConfig) -> list[MonitorModeDevice]:
+    """Import and run the monitor mode scanner with the configured settings."""
     from src.monitor_scanner import scan_monitor_mode
 
-    return scan_monitor_mode()  # type: ignore[return-value]
+    settings = config.monitor_mode
+    return scan_monitor_mode(
+        interface=settings.interface,
+        duration_seconds=settings.capture_duration_seconds,
+        channel_hop=settings.channel_hop,
+        hop_interval_seconds=settings.hop_interval_seconds,
+        should_stop=_is_shutdown_requested,
+    )
 
 
 def _import_and_scan_dhcp(lease_file: str) -> list[NetworkDevice]:
@@ -831,6 +906,16 @@ def _store_scan_results(
 
     for ipv6_dev in data.ipv6_neighbors:
         _upsert_ipv6_device(session, ipv6_dev, whitelist, alert_mgr, gap)
+
+    for monitor_dev in data.monitor_devices:
+        _upsert_monitor_device(session, monitor_dev, whitelist, alert_mgr, gap)
+    if isinstance(data.monitor_devices, MonitorCapture):
+        session.add(data.monitor_devices.diagnostics)
+    if data.nearby_devices is not None:
+        store_nearby_capture(session, data.nearby_devices)
+
+    for plugin_result in data.plugin_results:
+        _upsert_plugin_result(session, plugin_result, whitelist, alert_mgr, gap)
 
     return wifi_results, bt_results
 
@@ -976,6 +1061,7 @@ def _upsert_network_device(
         The inserted or updated Device row.
     """
     existing = session.query(Device).filter_by(mac_address=arp_dev.mac_address).first()
+    address_changed = existing is not None and existing.ip_address != arp_dev.ip_address
 
     # Resolve NetBIOS name
     nb_name = netbios_names.get(arp_dev.ip_address, "")
@@ -1023,12 +1109,26 @@ def _upsert_network_device(
             existing.network_segment = arp_dev.network_segment
         device = existing
 
-    update_visibility(
+    window, _, _ = update_visibility(
         session,
         mac_address=arp_dev.mac_address,
         scan_time=arp_dev.scan_time,
         gap_seconds=gap_seconds,
     )
+    if address_changed:
+        device.ping_rtt_ms = None
+        device.ping_rtt_upper_bound = None
+        device.ping_checked_at = None
+    if arp_dev.ping_checked_at is not None:
+        record_ping(
+            session,
+            device,
+            PingResult(arp_dev.ping_rtt_ms, arp_dev.ping_rtt_upper_bound),
+            arp_dev.ping_checked_at,
+            attempts=arp_dev.ping_attempts,
+            replies=arp_dev.ping_replies,
+            window=window,
+        )
     return device
 
 
@@ -1198,6 +1298,137 @@ def _upsert_ssdp_device(
         session,
         mac_address=ssdp_dev.mac_address,
         scan_time=ssdp_dev.scan_time,
+        gap_seconds=gap_seconds,
+    )
+
+
+def _upsert_monitor_device(
+    session: DbSession,
+    monitor_dev: MonitorModeDevice,
+    whitelist: WhitelistManager,
+    alert_mgr: AlertManager,
+    gap_seconds: int,
+) -> None:
+    """Insert/update a device seen by the WiFi monitor mode scanner.
+
+    Args:
+        session: Database session.
+        monitor_dev: Device captured in monitor mode.
+        whitelist: Whitelist manager.
+        alert_mgr: Alert manager.
+        gap_seconds: Visibility gap threshold.
+    """
+    mac = monitor_dev.mac_address
+    existing = session.query(Device).filter_by(mac_address=mac).first()
+    probes = ", ".join(ssid for ssid in monitor_dev.probed_ssids if ssid)
+    extra_info = f"Probed SSIDs: {probes}" if probes else None
+    # A client's SSID is one it asked for, not one it belongs to, so only access points store it.
+    ssid = monitor_dev.ssid if monitor_dev.is_access_point else None
+
+    if existing is None:
+        device_type = "wifi_ap" if monitor_dev.is_access_point else "wifi_client"
+        vendor = None if is_randomized_mac(mac) else lookup_vendor(mac)
+        session.add(
+            Device(
+                mac_address=mac,
+                device_type=device_type,
+                vendor=vendor,
+                ssid=ssid,
+                device_name=ssid or monitor_dev.metadata.get("device_name"),
+                channel=monitor_dev.channel,
+                extra_info=extra_info,
+                wifi_metadata=json.dumps(monitor_dev.metadata) if monitor_dev.metadata else None,
+            )
+        )
+        # Clients rotate randomized MACs, so alerting on them would report the same phone repeatedly.
+        if not is_randomized_mac(mac):
+            alert_mgr.on_new_device(
+                mac_address=mac,
+                device_type=device_type,
+                vendor=vendor,
+                device_name=ssid,
+                is_whitelisted=whitelist.is_known(mac),
+            )
+    else:
+        if existing.device_type == "wifi_client" and monitor_dev.is_access_point:
+            existing.device_type = "wifi_ap"
+            if existing.category == "unknown":
+                existing.category = None
+        existing.channel = monitor_dev.channel or existing.channel
+        if monitor_dev.metadata:
+            metadata = merge_metadata(load_metadata(existing.wifi_metadata), monitor_dev.metadata, accumulate=False)
+            existing.wifi_metadata = json.dumps(metadata)
+            existing.device_name = existing.device_name or metadata.get("device_name")
+        existing.ssid = ssid or existing.ssid
+        if extra_info and extra_info not in (existing.extra_info or ""):
+            existing.extra_info = f"{existing.extra_info} | {extra_info}" if existing.extra_info else extra_info
+
+    update_visibility(
+        session,
+        mac_address=mac,
+        scan_time=monitor_dev.scan_time,
+        signal_dbm=monitor_dev.signal_dbm,
+        gap_seconds=gap_seconds,
+    )
+
+
+def _upsert_plugin_result(
+    session: DbSession,
+    result: ScanResult,
+    whitelist: WhitelistManager,
+    alert_mgr: AlertManager,
+    gap_seconds: int,
+) -> None:
+    """Insert/update a device reported by a scanner plugin.
+
+    Args:
+        session: Database session.
+        result: Observation returned by the plugin.
+        whitelist: Whitelist manager.
+        alert_mgr: Alert manager.
+        gap_seconds: Visibility gap threshold.
+    """
+    try:
+        mac = normalize_mac(result.mac_address)
+    except ValueError:
+        logger.warning("Scanner plugin %s returned an invalid MAC address; skipping it.", result.source)
+        return
+
+    details = ", ".join(f"{key}: {value}" for key, value in result.extra.items() if value)
+    extra_info = f"{result.source}: {details}" if details else None
+    existing = session.query(Device).filter_by(mac_address=mac).first()
+
+    if existing is None:
+        vendor = result.vendor or lookup_vendor(mac)
+        session.add(
+            Device(
+                mac_address=mac,
+                device_type=result.device_type,
+                vendor=vendor,
+                device_name=result.device_name,
+                ip_address=result.ip_address,
+                extra_info=extra_info,
+            )
+        )
+        alert_mgr.on_new_device(
+            mac_address=mac,
+            device_type=result.device_type,
+            vendor=vendor,
+            device_name=result.device_name,
+            is_whitelisted=whitelist.is_known(mac),
+        )
+    else:
+        existing.vendor = result.vendor or existing.vendor
+        existing.device_name = existing.device_name or result.device_name
+        existing.ip_address = result.ip_address or existing.ip_address
+        if extra_info and extra_info not in (existing.extra_info or ""):
+            existing.extra_info = f"{existing.extra_info} | {extra_info}" if existing.extra_info else extra_info
+
+    update_visibility(
+        session,
+        mac_address=mac,
+        scan_time=result.scan_time,
+        signal_dbm=result.signal_dbm,
         gap_seconds=gap_seconds,
     )
 
@@ -1468,6 +1699,7 @@ def main() -> None:
     - ``--export <csv|json>``: Dump all devices to stdout and exit.
     - ``--output <path>``: Write export to file instead of stdout.
     """
+    configure_output_streams()
     # Pre-parse scan-control flags (ignore unknown so --export still works below)
     import argparse as _ap
 
@@ -1657,7 +1889,7 @@ def _run_cli_export() -> None:  # noqa: PLR0912
                 buf: io.StringIO | io.TextIOWrapper = io.StringIO()
             else:
                 buf = stack.enter_context(
-                    open(args.output, "w", newline="", encoding="utf-8")  # noqa: SIM115
+                    open(args.output, "w", newline="", encoding="utf-8")  # noqa: SIM115  # NOSONAR — operator's own CLI path
                 )
 
             if args.export == "csv":

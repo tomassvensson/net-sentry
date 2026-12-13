@@ -1,8 +1,8 @@
 version: 2
 
 updates:
-  # Python (pip) dependencies
-  - package-ecosystem: "pip"
+  # Python dependencies (pyproject.toml and uv.lock)
+  - package-ecosystem: "uv"
     directory: "/"
     schedule:
       interval: "weekly"
@@ -24,8 +24,9 @@ updates:
           - "ruff"
           - "mypy"
           - "types-*"
-          - "httpx"
+          - "httpx2"
           - "bandit"
+          - "pip-audit"
           - "pre-commit"
           - "testcontainers*"
           - "pg8000"

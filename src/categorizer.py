@@ -49,6 +49,32 @@ CATEGORY_LABELS: dict[str, str] = {
     CATEGORY_UNKNOWN: "Unknown",
 }
 
+_CATEGORY_ICONS = {
+    CATEGORY_ROUTER: "🌐",
+    CATEGORY_AP: "📡",
+    CATEGORY_NAS: "🗄️",
+    CATEGORY_PRINTER: "🖨️",
+    CATEGORY_COMPUTER: "💻",
+    CATEGORY_MOBILE: "📱",
+    CATEGORY_TABLET: "📱",
+    CATEGORY_IOT: "🔌",
+    CATEGORY_TV: "📺",
+    CATEGORY_GAMING: "🎮",
+    CATEGORY_WEARABLE: "⌚",
+    CATEGORY_CAMERA: "📷",
+    CATEGORY_SPEAKER: "🔊",
+    CATEGORY_APPLIANCE: "🧺",
+    CATEGORY_NETWORK: "🔗",
+    CATEGORY_VIRTUAL: "🧩",
+    CATEGORY_UNKNOWN: "❔",
+}
+
+
+def get_category_icon(category: str) -> str:
+    """Return a decorative icon; the visible text remains the accessible label."""
+    return _CATEGORY_ICONS.get(category, "❔")
+
+
 # Patterns for vendor-based categorization (case-insensitive)
 _VENDOR_CATEGORY_RULES: list[tuple[str, str]] = [
     # NAS

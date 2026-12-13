@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from src.oui_lookup import is_multicast_mac, is_randomized_mac, lookup_vendor, normalize_mac
+from src.platform_utils import console_encoding
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +37,11 @@ class NetworkDevice:
     arp_type: str = "dynamic"  # "dynamic" or "static"
     network_segment: str | None = None  # Subnet/VLAN label from ping_sweep config
     scan_time: datetime = field(default_factory=lambda: datetime.now(UTC))
+    ping_rtt_ms: float | None = None
+    ping_rtt_upper_bound: bool = False
+    ping_checked_at: datetime | None = None
+    ping_attempts: int = 0
+    ping_replies: int = 0
 
     def __post_init__(self) -> None:
         """Post-initialization: look up vendor and check for randomization."""
@@ -66,6 +72,8 @@ def scan_arp_table() -> list[NetworkDevice]:
             cmd,
             capture_output=True,
             text=True,
+            encoding=console_encoding(),
+            errors="replace",
             timeout=15,
             check=False,
         )
@@ -111,7 +119,8 @@ def _parse_arp_output(output: str) -> list[NetworkDevice]:
         line = line.strip()
 
         # Interface line
-        iface_match = re.match(r"^Interface:\s*(\S+)", line, re.IGNORECASE)
+        # The label is translated (German: "Schnittstelle"), so match the structure: "<label>: <ip> --- 0x4".
+        iface_match = re.match(r"^\S+:\s*(\d+\.\d+\.\d+\.\d+)\s+---", line)
         if iface_match:
             current_interface = iface_match.group(1)
             continue
@@ -421,6 +430,8 @@ def _parse_linux_routing_table() -> list[str]:
             ["ip", "route", "show"],
             capture_output=True,
             text=True,
+            encoding=console_encoding(),
+            errors="replace",
             timeout=10,
             check=False,
         )
@@ -457,7 +468,7 @@ def _parse_linux_routing_table() -> list[str]:
 
 def _process_windows_route_line(stripped: str, ipv4_section: bool, subnets: set[str]) -> bool:
     """Process one stripped line from ``route print``; returns updated *ipv4_section* flag."""
-    if "IPv4 Route Table" in stripped or "Active Routes" in stripped:
+    if "IPv4" in stripped or "Active Routes" in stripped:  # "IPv4-Routentabelle" on German Windows
         return True
     if not ipv4_section:
         return False
@@ -489,6 +500,8 @@ def _parse_windows_routing_table() -> list[str]:
             ["route", "print", "-4"],
             capture_output=True,
             text=True,
+            encoding=console_encoding(),
+            errors="replace",
             timeout=10,
             check=False,
         )

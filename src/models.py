@@ -31,13 +31,21 @@ class Device(Base):
     channel: Mapped[int | None] = mapped_column(Integer, nullable=True)
     hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
     ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    ping_rtt_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ping_rtt_upper_bound: Mapped[bool | None] = mapped_column(nullable=True)
+    ping_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    ping_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    ping_replies: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    ping_statistics_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     category: Mapped[str | None] = mapped_column(String(50), nullable=True)
     extra_info: Mapped[str | None] = mapped_column(Text, nullable=True)
+    wifi_metadata: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_whitelisted: Mapped[bool] = mapped_column(default=False, nullable=False)
     reconnect_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # Comma-separated "port/service" pairs, e.g. "22/ssh,80/http,443/https".
     # Populated by the optional port scanner; None means not yet scanned.
     open_ports: Mapped[str | None] = mapped_column(Text, nullable=True)
+    port_scan_requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Subnet/VLAN label from ping_sweep config, e.g. "office", "IoT".
     network_segment: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # MAC address of the canonical device this record was merged into.
@@ -58,6 +66,13 @@ class Device(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+    @property
+    def ping_loss_percent(self) -> float | None:
+        """Percentage of recorded ICMP checks without an echo reply."""
+        if not self.ping_attempts:
+            return None
+        return round(100 * (self.ping_attempts - self.ping_replies) / self.ping_attempts, 1)
 
     def __repr__(self) -> str:
         """Return string representation of Device."""
@@ -82,9 +97,19 @@ class VisibilityWindow(Base):
     min_signal_dbm: Mapped[float | None] = mapped_column(Float, nullable=True)
     max_signal_dbm: Mapped[float | None] = mapped_column(Float, nullable=True)
     scan_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    ping_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    ping_replies: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    ping_statistics_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     # Composite index for the most common query: mac + time range
     __table_args__ = (Index("ix_visibility_windows_mac_last_seen", "mac_address", "last_seen"),)
+
+    @property
+    def ping_loss_percent(self) -> float | None:
+        """Loss among the ICMP checks recorded for this window."""
+        if not self.ping_attempts:
+            return None
+        return round(100 * (self.ping_attempts - self.ping_replies) / self.ping_attempts, 1)
 
     def __repr__(self) -> str:
         """Return string representation of VisibilityWindow."""
@@ -93,3 +118,65 @@ class VisibilityWindow(Base):
             f"first={self.first_seen}, last={self.last_seen}, "
             f"signal={self.signal_strength_dbm}dBm)>"
         )
+
+
+class RadioCapture(Base):
+    """One compact summary per monitor capture; never stores packet payloads."""
+
+    __tablename__ = "radio_captures"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    interface: Mapped[str] = mapped_column(String(100), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    completed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    frames: Mapped[int] = mapped_column(Integer, nullable=False)
+    data_management_frames: Mapped[int] = mapped_column(Integer, nullable=False)
+    retry_frames: Mapped[int] = mapped_column(Integer, nullable=False)
+    flags_reported_frames: Mapped[int] = mapped_column(Integer, nullable=False)
+    bad_fcs_frames: Mapped[int] = mapped_column(Integer, nullable=False)
+    signal_samples: Mapped[int] = mapped_column(Integer, nullable=False)
+    noise_samples: Mapped[int] = mapped_column(Integer, nullable=False)
+    signal_avg_dbm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    noise_avg_dbm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    snr_avg_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+    frequencies_mhz: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
+class NearbyDevice(Base):
+    """An OS discovery endpoint; its identity is not assumed to be a MAC address."""
+
+    __tablename__ = "nearby_devices"
+    identity: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source: Mapped[str] = mapped_column(String(20), nullable=False)
+    name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    manufacturer: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    first_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    scan_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class NearbyScan(Base):
+    """Discovery health, including successful scans that found no present endpoints."""
+
+    __tablename__ = "nearby_scans"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    completed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    protocols_started: Mapped[int] = mapped_column(Integer, nullable=False)
+    device_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    error: Mapped[str | None] = mapped_column(String(600), nullable=True)
+
+
+class RadioEvent(Base):
+    """An explicit radar detection reported in an imported router log."""
+
+    __tablename__ = "radio_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    event_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    source: Mapped[str] = mapped_column(String(64), nullable=False)
+    imported_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    reported_time: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    channel: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False)

@@ -14,16 +14,16 @@
         "categories:best-practices": ["warn", {"minScore": 0.7}],
         "categories:seo": ["warn", {"minScore": 0.6}],
         "is-on-https": "off",
-        "uses-http2": "off",
+        "modern-http-insight": "off",
         "redirects-http": "off",
         "has-hsts": "off",
         "canonical": "off",
-        "uses-long-cache-ttl": "off",
-        "uses-text-compression": "off",
+        "cache-insight": "off",
+        "document-latency-insight": "off",
         "total-byte-weight": "off",
         "unused-javascript": "off",
         "unused-css-rules": "off",
-        "uses-rel-preconnect": "off",
+        "network-dependency-tree-insight": "off",
         "csp-xss": "off",
         "clickjacking-mitigation": "off",
         "robots-txt": "off",
@@ -33,9 +33,8 @@
         "third-party-facades": "off",
         "unminified-css": "off",
         "unminified-javascript": "off",
-        "lcp-lazy-loaded": "off",
         "non-composited-animations": "off",
-        "prioritize-lcp-image": "off"
+        "lcp-discovery-insight": "off"
       }
     },
     "upload": {

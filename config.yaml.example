@@ -23,8 +23,10 @@ scan:
   # Enable/disable individual scan types
   wifi_enabled: true        # Windows: netsh, Linux: nmcli/iw
   bluetooth_enabled: true   # Classic Bluetooth (Windows PowerShell backend)
-  ble_enabled: true         # BLE scanning on Linux via bleak/BlueZ
+  windows_nearby_enabled: false # Windows WCN, Wi-Fi Direct and fresh classic Bluetooth discovery (12 seconds)
+  ble_enabled: true         # BLE scanning on Linux (BlueZ) and Windows via bleak
   arp_enabled: true
+  network_ping_enabled: true # One ICMP echo per discovered IPv4 host per scan cycle
   mdns_enabled: true
   ssdp_enabled: true
   netbios_enabled: true
@@ -33,14 +35,6 @@ scan:
   # Set dhcp_enabled to true if you run an ISC DHCP server locally
   dhcp_enabled: false
   dhcp_lease_file: /var/lib/dhcp/dhcpd.leases
-
-arp:
-  resolve_hostnames: true
-  max_concurrent: 10
-  timeout_seconds: 2.0
-  min_delay_seconds: 0.05
-  max_delay_seconds: 0.2
-  jitter: true
 
 # Ping sweep for discovering hosts on remote subnets (useful in WSL2/NAT)
 ping_sweep:
@@ -76,14 +70,11 @@ database:
   url: "sqlite:///net-sentry.db"
   # Number of days to keep visibility windows.  Set to 0 to keep forever (default).
   retention_days: 0
-  # Run VACUUM on SQLite after a purge to reclaim disk space.
-  vacuum_on_cleanup: true
 
 alert:
   enabled: true
   log_new_devices: true
   log_file: null
-  sound_enabled: false
   cooldown_seconds: 300
   # Webhook URL for alert notifications (Slack, PagerDuty, etc.)
   webhook_url: ""
@@ -112,22 +103,30 @@ whitelist: []
   #   category: "mobile"
   #   trusted: true
 
-oui:
-  auto_update: true
-  update_interval_hours: 168  # 1 week
-  cache_file: "data/oui_cache.txt"
-
 # mDNS scanner settings
 mdns:
   # Restrict scanning to specific service types. Leave empty to scan all built-in types.
   # Example: ["_http._tcp.local.", "_ssh._tcp.local.", "_airplay._tcp.local."]
   service_types: []
 
+# Watch devices for presence state changes.
+# Notify when a device appears/disappears after being in a stable state.
+# Devices are matched by hostname (case-insensitive substring match).
+#   hostname: the hostname shown in the Name/SSID column of the scan output
+#   name: optional display label for notifications (can be anything you like)
+#   stable_minutes: how long the previous state must have been held (0 = any change)
+presence_watches: []
+  # - hostname: "Mi-10T-Pro.fritz.box"
+  #   name: "Xiaomi Mi 10T Pro"
+  #   stable_minutes: 180
+  #   notify_on_appear: true
+  #   notify_on_disappear: true
+
+# Requires scan.monitor_mode_enabled, the "monitor" extra (pip install "net-sentry[monitor]"), root or
+# CAP_NET_RAW on Linux, or Npcap raw 802.11 support on Windows. Prepare the adapter in monitor mode first.
 monitor_mode:
-  interface: "wlan0mon"
-  use_docker: true
-  docker_image: "net-sentry-monitor:latest"
-  channel_hop: true
+  interface: "wlan0mon"     # Windows: the USB adapter name, e.g. "Wi-Fi 2"
+  channel_hop: true         # Linux: iw + CAP_NET_ADMIN; Windows: Npcap WlanHelper + Administrator
   hop_interval_seconds: 0.5
   capture_duration_seconds: 30
 

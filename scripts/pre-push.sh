@@ -7,10 +7,10 @@ set -euo pipefail
 echo "Running pre-push checks..."
 
 # Activate virtual environment if present
-if [ -f ".venv/bin/activate" ]; then
+if [[ -f ".venv/bin/activate" ]]; then
     # shellcheck disable=SC1091
     source .venv/bin/activate
-elif [ -f ".venv/Scripts/activate" ]; then
+elif [[ -f ".venv/Scripts/activate" ]]; then
     # Windows Git Bash
     # shellcheck disable=SC1091
     source .venv/Scripts/activate
