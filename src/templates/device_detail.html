@@ -2,12 +2,13 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
+    <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false}'>
+    <script src="/static/js/htmx.min.js"></script>
     <meta charset="UTF-8">
     <script src="/static/js/request-errors.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ device.device_name or device.mac_address }} — BtWiFi</title>
+    <title>{{ device.device_name or device.mac_address }} — Net Sentry</title>
     <link rel="icon" href="data:,">
-    <script src="/static/js/htmx.min.js"></script>
     <style>
         :root {
             --bg: #1a1a2e;
@@ -98,7 +99,7 @@
         <div class="breadcrumb"><a href="/">← Back to Dashboard</a></div>
         <h1>Device Detail</h1>
     </div>
-    <button class="theme-btn">
+    <button class="theme-btn" type="button">
         Toggle theme
     </button>
 </div>
@@ -293,18 +294,28 @@
                     {% if show_ping_stats %}<th>Ping replies</th><th aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == 'ping_loss' else 'none' }}"><a href="/devices/{{ device.mac_address }}?sort=ping_loss&amp;order={{ loss_sort_order }}">Ping loss{% if sort == 'ping_loss' %} {{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>{% endif %}
                 </tr>
             </thead>
-            <tbody id="windows-table-body"
-                   hx-get="/api/v1/devices/{{ device.mac_address }}/windows-table?page={{ page }}&amp;sort={{ sort }}&amp;order={{ order }}"
-                   hx-trigger="load"
-                   hx-swap="innerHTML">
+            <tbody id="windows-table-body">
                 {% include "windows_table.html" %}
             </tbody>
         </table>
     </div>
 </div>
 
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
     const _THEME_KEY = 'net-sentry-theme';
+    function getCookie(name) {
+        const prefix = name + '=';
+        const match = document.cookie.split('; ').find((item) => item.startsWith(prefix));
+        return match ? decodeURIComponent(match.slice(prefix.length)) : '';
+    }
+    function authenticatedMutationOptions(method, body) {
+        return {
+            method: method,
+            body: body,
+            credentials: 'same-origin',
+            headers: {'X-CSRFToken': getCookie('csrftoken')}
+        };
+    }
     function toggleTheme() {
         const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
         document.documentElement.dataset.theme = next;
@@ -318,11 +329,22 @@
         const btn = document.querySelector('.theme-btn');
         if (btn) btn.onclick = toggleTheme;
 
+        document.getElementById('windows-table-body').addEventListener('click', async function(event) {
+            const button = event.target.closest('[data-page-url]');
+            if (!button) return;
+            const response = await fetch(button.dataset.pageUrl, {credentials: 'same-origin'});
+            if (response.redirected) {
+                window.location.assign(response.url);
+                return;
+            }
+            if (response.ok) this.innerHTML = await response.text();
+        });
+
         // Save label + notes (D)
         const saveBtn = document.getElementById('save-notes-btn');
         if (saveBtn) {
             saveBtn.addEventListener('click', async function() {
-                const mac = '{{ device.mac_address }}';
+                const mac = {{ device.mac_address | tojson }};
                 const label = document.getElementById('label-input').value;
                 const notes = document.getElementById('notes-input').value;
                 const fd = new FormData();
@@ -341,7 +363,7 @@
         const uploadBtn = document.getElementById('upload-photo-btn');
         if (uploadBtn) {
             uploadBtn.addEventListener('click', async function() {
-                const mac = '{{ device.mac_address }}';
+                const mac = {{ device.mac_address | tojson }};
                 const fileInput = document.getElementById('photo-input');
                 if (!fileInput.files.length) { return; }
                 const fd = new FormData();

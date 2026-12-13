@@ -5,7 +5,6 @@ Revises: 007_fingerprint_confidence
 """
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision = "008_network_ping"

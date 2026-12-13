@@ -35,6 +35,6 @@
     </table></div>
     <nav aria-label="Pagination">{% if page > 1 %}<a href="/nearby?page={{ page - 1 }}">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page < pages %}<a href="/nearby?page={{ page + 1 }}">Next</a>{% endif %}</nav>
 </main>
-<script>const savedTheme = localStorage.getItem('net-sentry-theme'); if (savedTheme) document.documentElement.dataset.theme = savedTheme;</script>
+<script nonce="{{ request.state.csp_nonce }}">const savedTheme = localStorage.getItem('net-sentry-theme'); if (savedTheme) document.documentElement.dataset.theme = savedTheme;</script>
 </body>
 </html>

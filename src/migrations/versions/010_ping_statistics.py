@@ -5,7 +5,6 @@ Revises: 009_pending_port_scans
 """
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision = "010_ping_statistics"

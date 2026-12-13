@@ -5,7 +5,6 @@ Revises: 010_ping_statistics
 """
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision = "011_window_ping_statistics"

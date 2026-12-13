@@ -93,15 +93,13 @@ jobs:
         run: uv sync --frozen --extra dev --no-build
       - name: Run integration tests (TestContainers)
         run: |
-          pytest tests/test_database_integration.py -m integration -v --timeout=180
-        continue-on-error: true
+          pytest tests/test_database_integration.py tests/test_production_compose_integration.py -m integration -v --timeout=300
 
   e2e:
     # Keep Playwright's browser dependencies stable across runner image upgrades.
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    continue-on-error: true
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - name: Set up uv
@@ -216,7 +214,6 @@ jobs:
         continue-on-error: true
       - name: Build Docker image for scanning
         run: docker build -t net-sentry:ci .
-        continue-on-error: true
       - name: Trivy Docker image scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

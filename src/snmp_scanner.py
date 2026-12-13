@@ -30,10 +30,12 @@ import asyncio
 import logging
 import platform
 import threading
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from ipaddress import IPv4Network
+from itertools import islice
 from typing import Any
 
 from src.platform_utils import console_encoding
@@ -220,7 +222,7 @@ def query_snmp_device(
 
 
 def scan_snmp_devices(
-    hosts: list[str],
+    hosts: Iterable[str],
     community: str = "public",
     port: int = 161,
     timeout: int = 2,
@@ -243,8 +245,9 @@ def scan_snmp_devices(
     Returns:
         List of :class:`SnmpDeviceInfo` for responding hosts.
     """
-    targets = hosts[:max_hosts]
-    if len(hosts) > max_hosts:
+    targets = list(islice(hosts, max_hosts + 1))
+    if len(targets) > max_hosts:
+        targets.pop()
         logger.info("SNMP scan reached max_hosts limit (%d)", max_hosts)
 
     def query(host: str) -> SnmpDeviceInfo | None:
@@ -264,7 +267,7 @@ def scan_snmp_devices(
 
 
 class SnmpScanner(ScannerPlugin):
-    """Scanner plugin for SNMP device discovery.
+    """Net Sentry scanner plugin for SNMP device discovery.
 
     Registered automatically via the ``net_sentry.scanners`` entry-point
     group in :file:`pyproject.toml`.
@@ -313,10 +316,10 @@ class SnmpScanner(ScannerPlugin):
         subnet = getattr(snmp_cfg, "subnet", None)
 
         target_hosts = getattr(snmp_cfg, "target_hosts", None)
-        hosts = list(target_hosts) if isinstance(target_hosts, list) else []
+        hosts = target_hosts[:max_hosts] if isinstance(target_hosts, list) else []
         if subnet:
             try:
-                hosts += [str(ip) for ip in IPv4Network(subnet, strict=False).hosts()]
+                hosts += [str(ip) for ip in islice(IPv4Network(subnet, strict=False).hosts(), max_hosts - len(hosts))]
             except ValueError:
                 logger.error("SNMP scanner: invalid subnet %r", subnet)
                 return []

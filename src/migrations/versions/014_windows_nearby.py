@@ -5,7 +5,6 @@ Revises: 013_wifi_metadata
 """
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision = "014_windows_nearby"

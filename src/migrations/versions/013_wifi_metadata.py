@@ -5,7 +5,6 @@ Revises: 012_radio_diagnostics
 """
 
 import sqlalchemy as sa
-
 from alembic import op
 
 revision = "013_wifi_metadata"

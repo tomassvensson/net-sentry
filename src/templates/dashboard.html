@@ -2,28 +2,14 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
+    <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false}'>
+    <script src="/static/js/htmx.min.js"></script>
     <meta charset="UTF-8">
     <script src="/static/js/request-errors.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Net Sentry — track which WiFi, Bluetooth, and network devices are visible, when, and how strongly.">
     <title>Net Sentry Device Tracker</title>
     <link rel="icon" href="data:,">
-    <link rel="preconnect" href="https://unpkg.com" crossorigin>
-    <script src="/static/js/htmx.min.js" defer></script>
-    <script>
-        document.addEventListener("DOMContentLoaded", function () {
-            // Automatically send CSRF token with all HTMX mutating requests
-            document.body.addEventListener("htmx:configRequest", function (evt) {
-                var csrfToken = document.cookie.split("; ").reduce(function (acc, c) {
-                    var parts = c.split("=");
-                    return parts[0] === "csrftoken" ? parts[1] : acc;
-                }, "");
-                if (csrfToken) {
-                    evt.detail.headers["X-CSRFToken"] = csrfToken;
-                }
-            });
-        });
-    </script>
     <style>
         :root {
             --bg: #1a1a2e;
@@ -158,7 +144,7 @@
         .time-ago { color: var(--text-dim); font-size: 0.8rem; }
         #theme-toggle { cursor: pointer; background: none; border: none; font-size: 1.2rem; }
         .refresh-indicator { display: none; color: var(--accent); }
-        .htmx-request .refresh-indicator { display: inline; }
+        .controls.refreshing .refresh-indicator { display: inline; }
     </style>
 </head>
 <body>
@@ -176,10 +162,13 @@
             <a class="btn" href="/nearby" style="text-decoration:none;">Nearby devices</a>
             <button class="btn" data-port-scan="">Scan ports on all devices</button>
             <span class="refresh-indicator">Refreshing...</span>
-            <button class="btn" id="device-refresh">
+            <button class="btn" id="device-refresh" type="button">
                 Refresh
             </button>
-            <button id="theme-toggle" onclick="toggleTheme()" aria-label="Toggle theme">🌓</button>
+            {% if auth_enabled %}
+            <button class="btn" id="logout-button" type="button">Sign out</button>
+            {% endif %}
+            <button id="theme-toggle" type="button" aria-label="Toggle color theme">🌓</button>
         </div>
     </div>
 
@@ -219,7 +208,7 @@
     </div>
     </main>
 
-    <script>
+    <script nonce="{{ request.state.csp_nonce }}">
         const _THEME_KEY = 'net-sentry-theme';
         function toggleTheme() {
             const html = document.documentElement;
@@ -229,7 +218,27 @@
         }
         // Restore saved theme (G: dark-mode persistence)
         const saved = localStorage.getItem(_THEME_KEY);
-        if (saved) document.documentElement.dataset.theme = saved;
+        if (saved) document.documentElement.setAttribute('data-theme', saved);
+
+        document.getElementById('theme-toggle').addEventListener('click', toggleTheme);
+        function getCookie(name) {
+            const prefix = name + '=';
+            const match = document.cookie.split('; ').find((item) => item.startsWith(prefix));
+            return match ? decodeURIComponent(match.slice(prefix.length)) : '';
+        }
+
+        const logoutButton = document.getElementById('logout-button');
+        if (logoutButton) {
+            logoutButton.addEventListener('click', async function () {
+                const response = await fetch('/logout', {
+                    method: 'POST',
+                    headers: {'X-CSRFToken': getCookie('csrftoken')},
+                    credentials: 'same-origin',
+                    redirect: 'follow'
+                });
+                window.location.assign(response.url || '/login');
+            });
+        }
     </script>
 <script src="/static/js/port-scan.js"></script>
 <script src="/static/js/dashboard.js" defer></script>

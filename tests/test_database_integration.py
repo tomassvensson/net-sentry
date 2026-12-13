@@ -288,13 +288,22 @@ class TestMigrateColumnsPostgres:
 class TestAlembicMigrationsPostgres:
     """Run Alembic migrations against PostgreSQL from scratch."""
 
+    @staticmethod
+    def _drop_migrated_tables(engine) -> None:
+        from sqlalchemy import text
+
+        from src.models import Base
+
+        Base.metadata.drop_all(engine)
+        with engine.begin() as conn:
+            conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
+
     @pytest.mark.timeout(120)
     def test_alembic_upgrade_head(self, pg_container) -> None:
         """Alembic migrations should apply cleanly to a fresh PostgreSQL DB."""
+        from alembic import command
         from alembic.config import Config
         from sqlalchemy import create_engine, inspect
-
-        from alembic import command
 
         # Point Alembic at the container URL
         alembic_cfg = Config("alembic.ini")
@@ -309,23 +318,15 @@ class TestAlembicMigrationsPostgres:
             tables = inspector.get_table_names()
             assert "devices" in tables, "Alembic upgrade did not create 'devices' table"
         finally:
-            # Clean up so other tests start fresh
-            from sqlalchemy import text
-
-            with engine.connect() as conn:
-                conn.execute(text("DROP TABLE IF EXISTS visibility_windows CASCADE"))
-                conn.execute(text("DROP TABLE IF EXISTS devices CASCADE"))
-                conn.execute(text("DROP TABLE IF EXISTS alembic_version CASCADE"))
-                conn.commit()
+            self._drop_migrated_tables(engine)
             engine.dispose()
 
     @pytest.mark.timeout(120)
     def test_alembic_downgrade_base(self, pg_container) -> None:
         """Alembic downgrade to base should remove all managed tables."""
+        from alembic import command
         from alembic.config import Config
         from sqlalchemy import create_engine, inspect
-
-        from alembic import command
 
         alembic_cfg = Config("alembic.ini")
         alembic_cfg.set_main_option("sqlalchemy.url", pg_container.get_connection_url())
@@ -338,12 +339,8 @@ class TestAlembicMigrationsPostgres:
             inspector = inspect(engine)
             tables = inspector.get_table_names()
             assert "devices" not in tables
+            assert "radio_captures" not in tables
+            assert "nearby_devices" not in tables
         finally:
-            from sqlalchemy import text
-
-            with engine.connect() as conn:
-                conn.execute(text("DROP TABLE IF EXISTS visibility_windows CASCADE"))
-                conn.execute(text("DROP TABLE IF EXISTS devices CASCADE"))
-                conn.execute(text("DROP TABLE IF EXISTS alembic_version CASCADE"))
-                conn.commit()
+            self._drop_migrated_tables(engine)
             engine.dispose()

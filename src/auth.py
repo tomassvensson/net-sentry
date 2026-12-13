@@ -14,7 +14,7 @@ To enable auth, add to config.yaml::
 
     api:
       auth_enabled: true
-      jwt_secret: "<long-random-string>"   # also settable via BTWIFI_JWT_SECRET env var
+      jwt_secret: "<long-random-string>"   # preferably NET_SENTRY_JWT_SECRET
       jwt_expire_minutes: 60
       api_users:
         admin: "$2b$12$..."   # bcrypt hash; see comment in ApiConfig
@@ -34,10 +34,12 @@ Use the token::
 """
 
 import logging
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
+from urllib.parse import quote
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 
 logger = logging.getLogger(__name__)
@@ -49,17 +51,19 @@ _jwt: Any = None
 _bcrypt: Any = None
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token", auto_error=False)
+ACCESS_COOKIE_NAME = "net_sentry_access_token"
+_DUMMY_PASSWORD_HASH = "$2b$12$KvScd62IQgvmRNUtGL3g/eq2yyO/fMu8sK1aKPuR.CFHL5ciIJC1S"
 
 
 def _load_jwt() -> Any:
     global _jwt  # noqa: PLW0603
     if _jwt is None:
         try:
-            import jwt as _jwt_mod
+            import jwt as jwt_module
 
-            _jwt = _jwt_mod
+            _jwt = jwt_module
         except ImportError as exc:  # pragma: no cover
-            raise RuntimeError("PyJWT is required for JWT auth. Install it with: pip install PyJWT[crypto]") from exc
+            raise RuntimeError("PyJWT is required for JWT auth. Install it with: pip install PyJWT") from exc
     return _jwt
 
 
@@ -92,11 +96,18 @@ def create_access_token(
     Returns:
         Encoded JWT string.
     """
-    jwt = _load_jwt()
+    jwt_module = _load_jwt()
     payload = dict(data)
-    expire = datetime.now(UTC) + timedelta(minutes=expires_minutes)
+    subject = payload.get("sub")
+    if not isinstance(subject, str) or not subject:
+        raise ValueError("JWT access tokens require a non-empty 'sub' claim")
+    now = datetime.now(UTC)
+    expire = now + timedelta(minutes=expires_minutes)
     payload["exp"] = expire
-    return cast("str", jwt.encode(payload, secret, algorithm=algorithm))
+    payload["iat"] = now
+    payload["jti"] = str(uuid.uuid4())
+    payload["type"] = "access"
+    return cast("str", jwt_module.encode(payload, secret, algorithm=algorithm))
 
 
 def decode_access_token(token: str, secret: str, algorithm: str = "HS256") -> dict[str, Any]:
@@ -113,10 +124,23 @@ def decode_access_token(token: str, secret: str, algorithm: str = "HS256") -> di
     Raises:
         HTTPException 401: If the token is invalid or expired.
     """
-    jwt = _load_jwt()
+    jwt_module = _load_jwt()
     try:
-        return cast("dict[str, Any]", jwt.decode(token, secret, algorithms=[algorithm]))
-    except jwt.PyJWTError as exc:
+        claims = cast(
+            "dict[str, Any]",
+            jwt_module.decode(
+                token,
+                secret,
+                algorithms=[algorithm],
+                options={"require": ["sub", "exp", "iat", "jti", "type"]},
+            ),
+        )
+        if not isinstance(claims.get("sub"), str) or not claims["sub"]:
+            raise jwt_module.InvalidTokenError("Missing or invalid subject")
+        if claims.get("type") != "access":
+            raise jwt_module.InvalidTokenError("Invalid token type")
+        return claims
+    except jwt_module.PyJWTError as exc:
         logger.debug("JWT decode error: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -153,6 +177,7 @@ _jwt_secret: str = ""
 _jwt_algorithm: str = "HS256"
 _jwt_expire_minutes: int = 60
 _api_users: dict[str, str] = {}
+_cookie_secure: bool = False
 
 
 def configure_auth(
@@ -161,24 +186,31 @@ def configure_auth(
     algorithm: str,
     expire_minutes: int,
     users: dict[str, str],
+    cookie_secure: bool = False,
 ) -> None:
     """Inject auth configuration from AppConfig into this module.
 
     Called once during application startup.
     """
-    global _auth_enabled, _jwt_secret, _jwt_algorithm, _jwt_expire_minutes, _api_users  # noqa: PLW0603
+    global _auth_enabled, _jwt_secret, _jwt_algorithm, _jwt_expire_minutes, _api_users, _cookie_secure  # noqa: PLW0603
     _auth_enabled = enabled
     _jwt_secret = secret
     _jwt_algorithm = algorithm
     _jwt_expire_minutes = expire_minutes
-    _api_users = users
+    _api_users = dict(users)
+    _cookie_secure = cookie_secure
     if enabled:
         logger.info("JWT auth enabled (algorithm=%s, expire=%d min)", algorithm, expire_minutes)
     else:
         logger.info("JWT auth disabled — all API endpoints are public")
 
 
-def require_auth(token: str | None = Depends(oauth2_scheme)) -> str | None:
+def _resolve_request_token(request: Request, bearer_token: str | None) -> str | None:
+    """Resolve a bearer token first, then the secure browser-session cookie."""
+    return bearer_token or request.cookies.get(ACCESS_COOKIE_NAME)
+
+
+def require_auth(request: Request, token: str | None = Depends(oauth2_scheme)) -> str | None:
     """FastAPI dependency: validate Bearer token when auth is enabled.
 
     When ``auth_enabled=false`` (default) this is a no-op and returns ``None``.
@@ -194,14 +226,37 @@ def require_auth(token: str | None = Depends(oauth2_scheme)) -> str | None:
     """
     if not _auth_enabled:
         return None
-    if not token:
+    resolved_token = _resolve_request_token(request, token)
+    if not resolved_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    claims = decode_access_token(token, _jwt_secret, _jwt_algorithm)
-    return claims.get("sub")
+    claims = decode_access_token(resolved_token, _jwt_secret, _jwt_algorithm)
+    username = cast("str", claims["sub"])
+    if username not in _api_users:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token user is no longer active",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return username
+
+
+def require_ui_auth(request: Request, token: str | None = Depends(oauth2_scheme)) -> str | None:
+    """Protect browser pages and redirect unauthenticated users to login."""
+    try:
+        return require_auth(request=request, token=token)
+    except HTTPException as exc:
+        if exc.status_code != status.HTTP_401_UNAUTHORIZED:
+            raise
+        next_path = quote(request.url.path, safe="/")
+        raise HTTPException(
+            status_code=status.HTTP_303_SEE_OTHER,
+            detail="Login required",
+            headers={"Location": f"/login?next={next_path}"},
+        ) from exc
 
 
 def authenticate_user(username: str, password: str) -> bool:
@@ -214,11 +269,31 @@ def authenticate_user(username: str, password: str) -> bool:
     Returns:
         True if credentials are valid.
     """
-    if username not in _api_users:
-        return False
-    return verify_password(password, _api_users[username])
+    password_hash = _api_users.get(username, _DUMMY_PASSWORD_HASH)
+    valid = verify_password(password, password_hash)
+    return valid and username in _api_users
 
 
 def get_jwt_expire_minutes() -> int:
     """Return the configured JWT expiry duration."""
     return _jwt_expire_minutes
+
+
+def issue_access_token(username: str) -> str:
+    """Issue an access token using the active runtime configuration."""
+    return create_access_token(
+        {"sub": username},
+        secret=_jwt_secret,
+        algorithm=_jwt_algorithm,
+        expires_minutes=_jwt_expire_minutes,
+    )
+
+
+def is_auth_enabled() -> bool:
+    """Return whether runtime authentication is enabled."""
+    return _auth_enabled
+
+
+def is_cookie_secure() -> bool:
+    """Return whether browser cookies must carry the Secure attribute."""
+    return _cookie_secure
