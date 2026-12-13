@@ -14,14 +14,14 @@
     text-decoration: none !important;
     transition: background 0.15s, border-color 0.15s;
 }
-.back-btn .back-btn-arrow { color: #e94560; font-size: 1rem; line-height: 1; }
+.back-btn .back-btn-arrow { color: #ff7a90; font-size: 1rem; line-height: 1; }
 .back-btn:hover { background: rgba(233, 69, 96, 0.24); border-color: #e94560; }
 .back-btn:focus-visible { outline: 2px solid #ffd54f; outline-offset: 2px; }
 .back-btn.secondary { background: transparent; border-color: rgba(127, 127, 127, 0.45); font-weight: 500; }
-.back-btn.secondary .back-btn-arrow { color: inherit; opacity: 0.7; }
+.back-btn.secondary .back-btn-arrow, [data-theme="light"] .back-btn.secondary .back-btn-arrow { color: inherit; }
 .back-btn.secondary:hover { background: rgba(127, 127, 127, 0.15); }
 [data-theme="light"] .back-btn { background: rgba(211, 47, 47, 0.08); border-color: rgba(211, 47, 47, 0.5); }
-[data-theme="light"] .back-btn .back-btn-arrow { color: #d32f2f; }
+[data-theme="light"] .back-btn .back-btn-arrow { color: #b71c1c; }
 [data-theme="light"] .back-btn:hover { background: rgba(211, 47, 47, 0.16); }
 [data-theme="light"] .back-btn.secondary { background: transparent; border-color: rgba(0, 0, 0, 0.25); }
 .back-nav { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.5rem; }

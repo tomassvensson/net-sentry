@@ -15,7 +15,7 @@
             --bg: #1a1a2e;
             --surface: #16213e;
             --primary: #0f3460;
-            --accent: #e94560;
+            --accent: #f2566f;
             --text: #eee;
             --text-dim: #999;
             --success: #4caf50;
@@ -25,7 +25,7 @@
         [data-theme="light"] {
             --bg: #f5f5f5;
             --surface: #fff;
-            --primary: #1565c0;
+            --primary: #d6e4f5;
             --accent: #d32f2f;
             --text: #222;
             --text-dim: #666;
@@ -115,6 +115,13 @@
         .channel-hint { font-size: 0.8rem; }
         .watch-form input[type=number] { width: 5.5rem; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 0.25rem 0.4rem; }
         .status-hint { font-size: 0.8rem; color: var(--text-dim); margin-top: 0.6rem; }
+        /* Readable text (WCAG AA 4.5:1) in both themes. */
+        .btn.active, .pagination .btn.active { background: #c62845; border-color: #c62845; color: #fff; }
+        [data-theme="light"] .btn.active, [data-theme="light"] .pagination .btn.active { background: #b71c1c; border-color: #b71c1c; }
+        .signal-weak { color: #ff6b8b; }
+        [data-theme="light"] .signal-weak { color: #c62828; }
+        [data-theme="light"] .signal-good { color: #2e7d32; }
+        [data-theme="light"] .signal-fair { color: #a65200; }
     </style>
 </head>
 <body>
@@ -146,7 +153,7 @@
 
     <!-- Presence notifications -->
     <div class="card" id="notifications">
-        <h2>Notifications {% if watch %}<span class="badge" style="background:var(--success);color:#fff;">🔔 on</span>{% endif %}</h2>
+        <h2>Notifications {% if watch %}<span class="badge" style="background:#2e7d32;color:#fff;">🔔 on</span>{% endif %}</h2>
         <form id="watch-form" class="watch-form">
             <div class="watch-row">
                 <label><input type="checkbox" name="notify_leave" {% if not watch or watch.notify_leave %}checked{% endif %}> Notify when it <strong>leaves</strong></label>

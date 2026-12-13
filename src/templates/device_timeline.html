@@ -11,7 +11,7 @@
             --bg: #1a1a2e;
             --surface: #16213e;
             --primary: #0f3460;
-            --accent: #e94560;
+            --accent: #f2566f;
             --text: #eee;
             --text-dim: #999;
             --success: #4caf50;
@@ -28,14 +28,14 @@
         [data-theme="light"] {
             --bg: #f5f5f5;
             --surface: #fff;
-            --primary: #1565c0;
+            --primary: #d6e4f5;
             --accent: #d32f2f;
             --text: #222;
             --text-dim: #666;
             --success: #2e7d32;
             --warning: #f57c00;
             --border: #ddd;
-            --window-bar: #42a5f5;
+            --window-bar: #1565c0;
             --gap-bar: #fce4ec;
             --pc-present: #2e7d32;
             --pc-absent: #cfd8e3;
@@ -79,7 +79,7 @@
             color: var(--text); border-radius: 4px;
         }
         .gap-controls button {
-            padding: 0.3rem 0.8rem; background: var(--accent); border: none; color: #fff;
+            padding: 0.3rem 0.8rem; background: #c62845; border: none; color: #fff;
             border-radius: 4px; cursor: pointer; font-size: 0.85rem;
         }
 
@@ -128,11 +128,13 @@
         .tl-signal {
             margin-left: auto;
             font-size: 0.7rem;
-            opacity: 0.85;
         }
-        .signal-good { color: #81c784; }
-        .signal-fair { color: #ffb74d; }
-        .signal-weak { color: #ef9a9a; }
+        /* Signal values sit on the blue bar: white text, quality shown by a coloured dot. */
+        .tl-signal { color: #fff; }
+        .tl-signal::before { content: '\25CF\00a0'; }
+        .tl-signal.signal-good::before { color: #a5e8a8; }
+        .tl-signal.signal-fair::before { color: #ffd180; }
+        .tl-signal.signal-weak::before { color: #ffb3c0; }
 
         /* Proportional width based on duration */
         /* JS sets inline width as percentage of total span */
