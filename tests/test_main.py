@@ -34,6 +34,14 @@ from src.main import (
     run_scan,
 )
 from src.models import Base, Device, VisibilityWindow
+from src.network_latency import PingResult
+
+
+@pytest.fixture(autouse=True)
+def mock_latency_network_io():
+    """Keep orchestration tests from sending real ICMP probes."""
+    with patch("src.network_latency.ping_latency", return_value=PingResult(None, attempted=False)):
+        yield
 
 
 @pytest.fixture
@@ -770,6 +778,39 @@ class TestUpsertSsdpDevice:
 
 class TestUpsertNetworkDeviceUpdate:
     """Tests for _upsert_network_device — update path."""
+
+    def test_latest_ping_replaces_stale_results(self, in_memory_engine) -> None:
+        from src.network_discovery import NetworkDevice
+
+        now = datetime.now(UTC)
+        with get_session(in_memory_engine) as session:
+            observation = NetworkDevice(
+                ip_address="192.168.1.41",
+                mac_address="CC:DD:EE:FF:00:11",
+                ping_rtt_ms=3.2,
+                ping_attempts=1,
+                ping_replies=1,
+                ping_checked_at=now,
+            )
+            device = _upsert_network_device(session, observation, MagicMock(), MagicMock(), {}, 300)
+            assert device.ping_rtt_ms == 3.2
+            observation.ping_rtt_ms = None
+            observation.ping_replies = 0
+            device = _upsert_network_device(session, observation, MagicMock(), MagicMock(), {}, 300)
+            assert device.ping_rtt_ms is None
+            assert device.ping_attempts == 2
+            assert device.ping_replies == 1
+            assert device.ping_loss_percent == 50
+            window = session.query(VisibilityWindow).one()
+            assert window.ping_attempts == 2
+            assert window.ping_replies == 1
+            assert window.ping_loss_percent == 50
+            observation.ip_address = "192.168.1.42"
+            observation.ping_checked_at = None
+            device.ping_rtt_ms = 9
+            device = _upsert_network_device(session, observation, MagicMock(), MagicMock(), {}, 300)
+            assert device.ping_rtt_ms is None
+            assert device.ping_checked_at is None
 
     @pytest.mark.timeout(30)
     def test_update_existing_network_device(self, in_memory_engine) -> None:

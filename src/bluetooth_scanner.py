@@ -37,6 +37,7 @@ class BluetoothDevice:
     vendor: str | None = None
     is_randomized: bool = False
     scan_time: datetime = field(default_factory=lambda: datetime.now(UTC))
+    signal_dbm: float | None = None
 
     def __post_init__(self) -> None:
         """Post-initialization: look up vendor and check for randomization."""
@@ -269,12 +270,21 @@ def _process_ble_item(
         return None
     seen_macs.add(normalized_mac)
     device_name = getattr(ble_device, "name", None) or getattr(advertisement, "local_name", None)
+    # Modern Bleak exposes RSSI on AdvertisementData; older versions put it on BLEDevice.
+    rssi = getattr(advertisement, "rssi", None)
+    if rssi is None:
+        rssi = getattr(ble_device, "rssi", None)
+    # 127 denotes unavailable RSSI. Reject malformed/non-finite readings too.
+    signal_dbm = (
+        float(rssi) if isinstance(rssi, (int, float)) and not isinstance(rssi, bool) and -127 <= rssi <= 20 else None
+    )
     return BluetoothDevice(
         mac_address=normalized_mac,
         device_name=device_name,
         is_connected=False,
         is_paired=False,
         device_class="BLE",
+        signal_dbm=signal_dbm,
     )
 
 

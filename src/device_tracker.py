@@ -228,7 +228,7 @@ def track_bluetooth_scan(
             session,
             mac_address=bt_device.mac_address,
             scan_time=bt_device.scan_time,
-            signal_dbm=None,  # Bluetooth signal not available from PnP scan
+            signal_dbm=bt_device.signal_dbm,
             gap_seconds=gap_seconds,
         )
         if is_new and device.reconnect_count is not None:

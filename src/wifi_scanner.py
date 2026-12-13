@@ -571,7 +571,7 @@ def _parse_bssid_entry(
     try:
         normalized_bssid = normalize_mac(bssid)
     except ValueError:
-        logger.warning("Skipping invalid BSSID: %s", bssid)
+        logger.warning("Skipping invalid BSSID")
         return None
 
     return WifiNetwork(

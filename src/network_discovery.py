@@ -37,6 +37,11 @@ class NetworkDevice:
     arp_type: str = "dynamic"  # "dynamic" or "static"
     network_segment: str | None = None  # Subnet/VLAN label from ping_sweep config
     scan_time: datetime = field(default_factory=lambda: datetime.now(UTC))
+    ping_rtt_ms: float | None = None
+    ping_rtt_upper_bound: bool = False
+    ping_checked_at: datetime | None = None
+    ping_attempts: int = 0
+    ping_replies: int = 0
 
     def __post_init__(self) -> None:
         """Post-initialization: look up vendor and check for randomization."""

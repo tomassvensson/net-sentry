@@ -40,8 +40,9 @@ from src.ipv6_scanner import Ipv6Neighbor, scan_ipv6_neighbors
 from src.logging_setup import setup_logging
 from src.mdns_scanner import MdnsDevice
 from src.models import Device, VisibilityWindow
-from src.monitor_scanner import MonitorModeDevice
+from src.monitor_scanner import MonitorCapture, MonitorModeDevice
 from src.network_discovery import NetworkDevice, discover_subnets_from_routing_table, ping_sweep, scan_arp_table
+from src.network_latency import PingResult, measure_network_latency, record_ping
 from src.oui_lookup import is_multicast_mac, is_randomized_mac, lookup_vendor, normalize_mac
 from src.platform_utils import configure_output_streams
 from src.port_scanner import OpenPort, decode_open_ports, encode_open_ports, scan_host_ports
@@ -49,8 +50,11 @@ from src.presence_monitor import PresenceMonitor
 from src.scanner_plugin import ScannerPlugin, ScanResult, load_scanner_plugins
 from src.ssdp_scanner import SsdpDevice
 from src.tracing import setup_tracing
+from src.web_port_scan import web_port_scan
 from src.whitelist import WhitelistManager
+from src.wifi_metadata import load_metadata, merge_metadata
 from src.wifi_scanner import WifiNetwork, scan_wifi_networks
+from src.windows_nearby import NearbyCapture, scan_windows_nearby, store_nearby_capture
 
 # Configure logging — can be overridden by run_scan() or config at startup
 logging.basicConfig(
@@ -358,6 +362,8 @@ def _run_single_scan(
         session.flush()
         _display_results(session, whitelist)
 
+    web_port_scan.retry_pending(engine, config.port_scan, gap_seconds=gap)
+
     # Check disappearance rules (E: configurable alert rules)
     disappearance_macs = [r.mac_address for r in config.alert.rules if r.rule_type == "disappearance" and r.mac_address]
     if disappearance_macs:
@@ -412,6 +418,7 @@ class _ScanData:
         "monitor_devices",
         "dhcp_devices",
         "plugin_results",
+        "nearby_devices",
     )
 
     def __init__(self) -> None:
@@ -426,6 +433,7 @@ class _ScanData:
         self.monitor_devices: list[MonitorModeDevice] = []
         self.dhcp_devices: list[NetworkDevice] = []
         self.plugin_results: list[ScanResult] = []
+        self.nearby_devices: NearbyCapture | None = None
 
 
 @dataclass
@@ -467,6 +475,8 @@ def _build_scanner_tasks(
         tasks["WiFi"] = scan_wifi_networks
     if config.scan.bluetooth_enabled:
         tasks["Bluetooth"] = scan_bluetooth_devices
+    if config.scan.windows_nearby_enabled and platform.system() == "Windows":
+        tasks["Nearby Windows"] = scan_windows_nearby
     if config.scan.ble_enabled and platform.system().lower() in BLE_PLATFORMS:
         tasks["BLE"] = lambda: scan_ble_devices(scanning_mode=config.scan.ble_scanning_mode)
     if config.scan.arp_enabled:
@@ -507,6 +517,8 @@ def _dispatch_scanner_result(name: str, result: list, data: "_ScanData") -> None
         data.wifi_networks = result
     elif name in ("Bluetooth", "BLE"):
         data.bt_devices = _merge_bluetooth_devices(data.bt_devices, result)
+    elif name == "Nearby Windows" and isinstance(result, NearbyCapture):
+        data.nearby_devices = result
     elif name == "ARP":
         data.arp_devices = result
     elif name == "Ping Sweep":
@@ -579,6 +591,9 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
         data.arp_devices,
         data.ping_sweep_devices,
     )
+
+    if config.scan.network_ping_enabled:
+        measure_network_latency(data.arp_devices + data.ping_sweep_devices)
 
     # NetBIOS depends on ARP results — must run after
     if config.scan.netbios_enabled and data.arp_devices:
@@ -728,6 +743,8 @@ def _merge_bluetooth_devices(
             existing.device_name = device.device_name
         if not existing.vendor and device.vendor:
             existing.vendor = device.vendor
+        if device.signal_dbm is not None and (existing.signal_dbm is None or device.scan_time >= existing.scan_time):
+            existing.signal_dbm = device.signal_dbm
         existing.is_connected = existing.is_connected or device.is_connected
         existing.is_paired = existing.is_paired or device.is_paired
         existing.device_class = existing.device_class or device.device_class
@@ -861,6 +878,10 @@ def _store_scan_results(
 
     for monitor_dev in data.monitor_devices:
         _upsert_monitor_device(session, monitor_dev, whitelist, alert_mgr, gap)
+    if isinstance(data.monitor_devices, MonitorCapture):
+        session.add(data.monitor_devices.diagnostics)
+    if data.nearby_devices is not None:
+        store_nearby_capture(session, data.nearby_devices)
 
     for plugin_result in data.plugin_results:
         _upsert_plugin_result(session, plugin_result, whitelist, alert_mgr, gap)
@@ -1009,6 +1030,7 @@ def _upsert_network_device(
         The inserted or updated Device row.
     """
     existing = session.query(Device).filter_by(mac_address=arp_dev.mac_address).first()
+    address_changed = existing is not None and existing.ip_address != arp_dev.ip_address
 
     # Resolve NetBIOS name
     nb_name = netbios_names.get(arp_dev.ip_address, "")
@@ -1056,12 +1078,26 @@ def _upsert_network_device(
             existing.network_segment = arp_dev.network_segment
         device = existing
 
-    update_visibility(
+    window, _, _ = update_visibility(
         session,
         mac_address=arp_dev.mac_address,
         scan_time=arp_dev.scan_time,
         gap_seconds=gap_seconds,
     )
+    if address_changed:
+        device.ping_rtt_ms = None
+        device.ping_rtt_upper_bound = None
+        device.ping_checked_at = None
+    if arp_dev.ping_checked_at is not None:
+        record_ping(
+            session,
+            device,
+            PingResult(arp_dev.ping_rtt_ms, arp_dev.ping_rtt_upper_bound),
+            arp_dev.ping_checked_at,
+            attempts=arp_dev.ping_attempts,
+            replies=arp_dev.ping_replies,
+            window=window,
+        )
     return device
 
 
@@ -1260,16 +1296,17 @@ def _upsert_monitor_device(
 
     if existing is None:
         device_type = "wifi_ap" if monitor_dev.is_access_point else "wifi_client"
-        vendor = lookup_vendor(mac)
+        vendor = None if is_randomized_mac(mac) else lookup_vendor(mac)
         session.add(
             Device(
                 mac_address=mac,
                 device_type=device_type,
                 vendor=vendor,
                 ssid=ssid,
-                device_name=ssid,
+                device_name=ssid or monitor_dev.metadata.get("device_name"),
                 channel=monitor_dev.channel,
                 extra_info=extra_info,
+                wifi_metadata=json.dumps(monitor_dev.metadata) if monitor_dev.metadata else None,
             )
         )
         # Clients rotate randomized MACs, so alerting on them would report the same phone repeatedly.
@@ -1282,6 +1319,15 @@ def _upsert_monitor_device(
                 is_whitelisted=whitelist.is_known(mac),
             )
     else:
+        if existing.device_type == "wifi_client" and monitor_dev.is_access_point:
+            existing.device_type = "wifi_ap"
+            if existing.category == "unknown":
+                existing.category = None
+        existing.channel = monitor_dev.channel or existing.channel
+        if monitor_dev.metadata:
+            metadata = merge_metadata(load_metadata(existing.wifi_metadata), monitor_dev.metadata, accumulate=False)
+            existing.wifi_metadata = json.dumps(metadata)
+            existing.device_name = existing.device_name or metadata.get("device_name")
         existing.ssid = ssid or existing.ssid
         if extra_info and extra_info not in (existing.extra_info or ""):
             existing.extra_info = f"{existing.extra_info} | {extra_info}" if existing.extra_info else extra_info

@@ -20,9 +20,9 @@ from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -31,29 +31,56 @@ from prometheus_client import generate_latest
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
-from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import Session, aliased
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response as StarletteResponse
 from starlette.types import ASGIApp
 
 from src.auth import configure_auth, require_auth
+from src.categorizer import CATEGORY_LABELS, get_category_icon, get_category_label
 from src.database import get_session, init_database, purge_old_windows
-from src.models import Device, VisibilityWindow
+from src.models import Device, NearbyDevice, NearbyScan, RadioCapture, RadioEvent, VisibilityWindow
+from src.oui_lookup import is_randomized_mac
+from src.port_scanner import decode_open_ports
+from src.radio_diagnostics import import_radar_events
 from src.tracing import instrument_fastapi
+from src.web_port_scan import can_scan
+from src.web_port_scan import web_port_scan as _web_port_scan
+from src.wifi_metadata import load_metadata
 
 logger = logging.getLogger(__name__)
 
 # Template directory
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+templates.env.filters["open_ports"] = decode_open_ports
+templates.env.filters["can_scan"] = can_scan
+templates.env.filters["category_label"] = get_category_label
+templates.env.filters["category_icon"] = get_category_icon
 
 # Module-level engine reference (set during lifespan)
 _engine = None
 
 # Shared string constants
 _DEVICE_NOT_FOUND = "Device not found"
+_DASHBOARD_PAGE_SIZE = 50
+DashboardSort = Literal[
+    "recent",
+    "mac",
+    "type",
+    "category",
+    "name",
+    "vendor",
+    "signal",
+    "last_seen",
+    "first_seen",
+    "scans",
+    "ping_loss",
+    "ports",
+    "port_scan",
+]
 
 # Rate limiter (key by client IP)
 limiter = Limiter(key_func=get_remote_address)
@@ -256,6 +283,54 @@ AuthUser = Annotated[str | None, Depends(require_auth)]
 # API v1 router
 # ---------------------------------------------------------------------------
 v1 = APIRouter(prefix="/api/v1")
+
+
+@v1.get("/port-scan")
+def port_scan_status(_user: AuthUser = None) -> dict[str, Any]:
+    """Report progress of the current or most recent manual port scan."""
+    return _web_port_scan.status()
+
+
+@v1.post("/port-scan", status_code=202)
+@limiter.limit("5/minute")
+def start_port_scan(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    session: DbSession,
+    mac_address: str | None = None,
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Queue a scan of one known device, or all devices with usable IPs."""
+    from src.config import load_config
+
+    query = session.query(Device)
+    if mac_address is not None:
+        query = query.filter_by(mac_address=mac_address)
+    devices = query.all()
+    if mac_address is not None and not devices:
+        raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
+    targets = [(d.mac_address, d.ip_address) for d in devices if d.ip_address and can_scan(d.ip_address)]
+    if not targets:
+        raise HTTPException(status_code=422, detail="No devices with a usable IP address to scan")
+    config = load_config()
+    settings = config.port_scan
+    if _engine is None:
+        raise HTTPException(status_code=503, detail="Database not initialized")
+    try:
+        status = _web_port_scan.reserve(len(targets))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    requested_at = datetime.now(UTC)
+    for device in devices:
+        if device.ip_address and can_scan(device.ip_address):
+            device.port_scan_requested_at = requested_at
+    try:
+        session.commit()  # Background workers use their own sessions.
+    except Exception:
+        _web_port_scan.cancel_reservation()
+        raise
+    background_tasks.add_task(_web_port_scan.run, _engine, targets, settings, config.scan.gap_seconds)
+    return status
 
 
 # ---------------------------------------------------------------------------
@@ -574,8 +649,100 @@ def get_summary(
 # ---------------------------------------------------------------------------
 # Dashboard (HTMX)
 # ---------------------------------------------------------------------------
+def _ping_loss_order(model: type[Device] | type[VisibilityWindow], order: str) -> tuple[Any, ...]:
+    """Sort measured loss globally, with unknown outcomes last in both directions."""
+    loss = 100.0 * (model.ping_attempts - model.ping_replies) / func.nullif(model.ping_attempts, 0)
+    return ((model.ping_attempts > 0).desc(), loss.asc() if order == "asc" else loss.desc(), model.id.asc())
+
+
+def _dashboard_context(session: Session, page: int, sort: str, order: str) -> dict[str, Any]:
+    """Share ordering and pagination between full-page and fragment rendering."""
+    total = session.query(func.count(Device.id)).scalar() or 0
+    latest = aliased(VisibilityWindow)
+    latest_id = (
+        select(VisibilityWindow.id)
+        .where(VisibilityWindow.mac_address == Device.mac_address)
+        .order_by(VisibilityWindow.last_seen.desc(), VisibilityWindow.id.desc())
+        .limit(1)
+        .correlate(Device)
+        .scalar_subquery()
+    )
+    query = session.query(Device, latest).outerjoin(latest, latest.id == latest_id)
+    if sort == "ping_loss":
+        ordering = _ping_loss_order(Device, order)
+    elif sort == "recent":
+        ordering = (Device.updated_at.desc(), Device.id.asc())
+    else:
+        ordering = _device_column_order(latest, sort, order)
+    devices = query.order_by(*ordering).offset((page - 1) * _DASHBOARD_PAGE_SIZE).limit(_DASHBOARD_PAGE_SIZE).all()
+    rows = [{"device": device, "window": window} for device, window in devices]
+    return {
+        "total_devices": total,
+        "devices": rows,
+        "page": page,
+        "pages": (total + _DASHBOARD_PAGE_SIZE - 1) // _DASHBOARD_PAGE_SIZE,
+        "sort": sort,
+        "order": order,
+        "loss_sort_order": "asc" if sort == "ping_loss" and order == "desc" else "desc",
+        "now": datetime.now(UTC),
+    }
+
+
+def _device_column_order(latest: Any, sort: str, order: str) -> tuple[Any, ...]:
+    """Use underlying values, not formatted ages, badges, or percentage text."""
+    name = func.coalesce(
+        func.nullif(Device.device_name, ""), func.nullif(Device.ssid, ""), func.nullif(Device.hostname, "")
+    )
+    category = case(
+        *((Device.category == key, label) for key, label in CATEGORY_LABELS.items()),
+        else_=func.replace(Device.category, "_", " "),
+    )
+    ports = case(
+        (Device.open_ports.is_(None), None),
+        (Device.open_ports == "", 0),
+        else_=func.length(Device.open_ports) - func.length(func.replace(Device.open_ports, ",", "")) + 1,
+    )
+    scans = case(
+        (Device.ping_attempts > 0, Device.ping_replies),
+        (Device.device_type != "network", latest.scan_count),
+        else_=None,
+    )
+    signal = case((Device.device_type == "network", Device.ping_rtt_ms), else_=latest.signal_strength_dbm)
+    scan_status = case(
+        (Device.port_scan_requested_at.is_not(None), 2),
+        (Device.ip_address.contains(".") & ~Device.ip_address.contains(":"), 1),
+        else_=0,
+    )
+    values = {
+        "mac": func.lower(Device.mac_address),
+        "type": func.lower(Device.device_type),
+        "category": case((Device.category == "unknown", None), else_=func.lower(category)),
+        "name": func.lower(name),
+        "vendor": func.lower(func.nullif(Device.vendor, "")),
+        "signal": signal,
+        "last_seen": latest.last_seen,
+        "first_seen": latest.first_seen,
+        "scans": scans,
+        "ports": ports,
+        "port_scan": scan_status,
+    }
+    value = values[sort]
+    direction = value.asc() if order == "asc" else value.desc()
+    if sort == "signal":
+        # Milliseconds and dBm are different measurements, so keep their units grouped.
+        units = case((Device.device_type == "network", 0), else_=1)
+        return (value.is_not(None).desc(), units.asc(), direction, Device.id.asc())
+    return (value.is_not(None).desc(), direction, Device.id.asc())
+
+
 @app.get("/", response_class=HTMLResponse)
-def dashboard(request: Request, session: DbSession = None) -> HTMLResponse:  # type: ignore[assignment]
+def dashboard(
+    request: Request,
+    page: Annotated[int, Query(ge=1)] = 1,
+    sort: DashboardSort = "recent",
+    order: Literal["asc", "desc"] = "desc",
+    session: DbSession = None,  # type: ignore[assignment]
+) -> HTMLResponse:
     """Render the HTMX-powered dashboard.
 
     Args:
@@ -585,27 +752,10 @@ def dashboard(request: Request, session: DbSession = None) -> HTMLResponse:  # t
     Returns:
         Rendered HTML dashboard.
     """
-    total_devices = session.query(func.count(Device.id)).scalar() or 0
-    devices = session.query(Device).order_by(Device.updated_at.desc()).limit(50).all()
-
-    device_list = []
-    for device in devices:
-        window = (
-            session.query(VisibilityWindow)
-            .filter_by(mac_address=device.mac_address)
-            .order_by(VisibilityWindow.last_seen.desc())
-            .first()
-        )
-        device_list.append({"device": device, "window": window})
-
     return templates.TemplateResponse(
         request=request,
         name="dashboard.html",
-        context={
-            "total_devices": total_devices,
-            "devices": device_list,
-            "now": datetime.now(UTC),
-        },
+        context=_dashboard_context(session, page, sort, order),
     )
 
 
@@ -613,6 +763,8 @@ def dashboard(request: Request, session: DbSession = None) -> HTMLResponse:  # t
 def devices_table_fragment(
     request: Request,
     page: Annotated[int, Query(ge=1)] = 1,
+    sort: DashboardSort = "recent",
+    order: Literal["asc", "desc"] = "desc",
     session: DbSession = None,  # type: ignore[assignment]
 ) -> HTMLResponse:
     """HTMX fragment: device table rows for live updates.
@@ -625,44 +777,36 @@ def devices_table_fragment(
     Returns:
         HTML table rows fragment.
     """
-    page_size = 20
-    devices = (
-        session.query(Device).order_by(Device.updated_at.desc()).offset((page - 1) * page_size).limit(page_size).all()
-    )
-
-    device_list = []
-    for device in devices:
-        window = (
-            session.query(VisibilityWindow)
-            .filter_by(mac_address=device.mac_address)
-            .order_by(VisibilityWindow.last_seen.desc())
-            .first()
-        )
-        device_list.append({"device": device, "window": window})
-
-    total = session.query(func.count(Device.id)).scalar() or 0
-    pages = (total + page_size - 1) // page_size
-
     return templates.TemplateResponse(
         request=request,
         name="devices_table.html",
-        context={
-            "devices": device_list,
-            "page": page,
-            "pages": pages,
-            "now": datetime.now(UTC),
-        },
+        context=_dashboard_context(session, page, sort, order),
     )
 
 
 # ---------------------------------------------------------------------------
 # Device detail page (visibility windows UI)
 # ---------------------------------------------------------------------------
+def _wifi_context(device: Device, session: Session) -> dict[str, Any]:
+    metadata = load_metadata(device.wifi_metadata)
+    bssids = metadata.get("bssids", [])[:16]
+    known = session.query(Device).filter(Device.mac_address.in_(bssids)).all() if bssids else []
+    names = {d.mac_address: d.ssid for d in known}
+    return {
+        "observations": metadata,
+        "local_mac": is_randomized_mac(device.mac_address),
+        "networks": [{"mac": mac, "ssid": names.get(mac)} for mac in bssids],
+        "visible": device.device_type.startswith("wifi_") or bool(metadata),
+    }
+
+
 @app.get("/devices/{mac_address}", response_class=HTMLResponse)
 def device_detail_page(
     request: Request,
     mac_address: str,
     page: Annotated[int, Query(ge=1)] = 1,
+    sort: Literal["recent", "ping_loss"] = "recent",
+    order: Literal["asc", "desc"] = "desc",
     session: DbSession = None,  # type: ignore[assignment]
 ) -> HTMLResponse:
     """Render the device detail page showing all visibility windows.
@@ -682,7 +826,15 @@ def device_detail_page(
 
     page_size = 20
     windows_query = (
-        session.query(VisibilityWindow).filter_by(mac_address=mac_address).order_by(VisibilityWindow.last_seen.desc())
+        session.query(VisibilityWindow)
+        .filter_by(mac_address=mac_address)
+        .order_by(
+            *(
+                _ping_loss_order(VisibilityWindow, order)
+                if sort == "ping_loss"
+                else (VisibilityWindow.last_seen.desc(),)
+            )
+        )
     )
     total_windows = windows_query.count()
     windows = windows_query.offset((page - 1) * page_size).limit(page_size).all()
@@ -693,10 +845,16 @@ def device_detail_page(
         name="device_detail.html",
         context={
             "device": device,
+            "mac_address": device.mac_address,
+            "wifi": _wifi_context(device, session),
+            "sort": sort,
+            "order": order,
+            "loss_sort_order": "asc" if sort == "ping_loss" and order == "desc" else "desc",
             "windows": windows,
             "page": page,
             "pages": pages,
             "total_windows": total_windows,
+            "show_ping_stats": device.device_type == "network" or bool(device.ping_attempts),
             "now": datetime.now(UTC),
         },
     )
@@ -773,6 +931,8 @@ def windows_table_fragment(
     request: Request,
     mac_address: str,
     page: Annotated[int, Query(ge=1)] = 1,
+    sort: Literal["recent", "ping_loss"] = "recent",
+    order: Literal["asc", "desc"] = "desc",
     session: DbSession = None,  # type: ignore[assignment]
 ) -> HTMLResponse:
     """HTMX fragment: visibility windows table rows for a device.
@@ -786,9 +946,19 @@ def windows_table_fragment(
     Returns:
         HTML table rows fragment.
     """
+    device = session.query(Device).filter_by(mac_address=mac_address).first()
+    show_ping_stats = device is not None and (device.device_type == "network" or bool(device.ping_attempts))
     page_size = 20
     windows_query = (
-        session.query(VisibilityWindow).filter_by(mac_address=mac_address).order_by(VisibilityWindow.last_seen.desc())
+        session.query(VisibilityWindow)
+        .filter_by(mac_address=mac_address)
+        .order_by(
+            *(
+                _ping_loss_order(VisibilityWindow, order)
+                if sort == "ping_loss"
+                else (VisibilityWindow.last_seen.desc(),)
+            )
+        )
     )
     total_windows = windows_query.count()
     windows = windows_query.offset((page - 1) * page_size).limit(page_size).all()
@@ -800,6 +970,9 @@ def windows_table_fragment(
         context={
             "mac_address": mac_address,
             "windows": windows,
+            "show_ping_stats": show_ping_stats,
+            "sort": sort,
+            "order": order,
             "page": page,
             "pages": pages,
         },
@@ -884,6 +1057,10 @@ _WINDOW_CSV_FIELDS = [
     "min_signal_dbm",
     "max_signal_dbm",
     "scan_count",
+    "ping_attempts",
+    "ping_replies",
+    "ping_loss_percent",
+    "ping_statistics_started_at",
 ]
 
 
@@ -1095,6 +1272,60 @@ def get_merge_candidates(
     }
 
 
+@app.get("/nearby", response_class=HTMLResponse)
+def nearby_devices_page(
+    request: Request,
+    session: DbSession,
+    page: int = Query(default=1, ge=1),
+    _user: AuthUser = None,
+) -> HTMLResponse:
+    """Display OS discovery endpoints independently of LAN and MAC identities."""
+    total = session.query(NearbyDevice).count()
+    pages = max(1, (total + 49) // 50)
+    page = min(page, pages)
+    devices = (
+        session.query(NearbyDevice)
+        .order_by(NearbyDevice.last_seen.desc(), NearbyDevice.identity)
+        .offset((page - 1) * 50)
+        .limit(50)
+        .all()
+    )
+    latest = session.query(NearbyScan).order_by(NearbyScan.id.desc()).first()
+    return templates.TemplateResponse(
+        request=request,
+        name="nearby.html",
+        context={"devices": devices, "latest": latest, "total": total, "page": page, "pages": pages},
+    )
+
+
+@app.get("/radio", response_class=HTMLResponse)
+def radio_diagnostics_page(request: Request, session: DbSession, _user: AuthUser = None) -> HTMLResponse:
+    """Show observed capture indicators separately from router-reported radar events."""
+    captures = session.query(RadioCapture).order_by(RadioCapture.started_at.desc()).limit(25).all()
+    events = session.query(RadioEvent).order_by(RadioEvent.imported_at.desc(), RadioEvent.id.desc()).limit(100).all()
+    return templates.TemplateResponse(
+        request=request,
+        name="radio.html",
+        context={"captures": captures, "events": events},
+    )
+
+
+@v1.post("/radio/events/import")
+@limiter.limit("5/minute")
+def import_radio_log(
+    request: Request,
+    session: DbSession,
+    log_text: Annotated[str, Form(max_length=200000)],
+    source: Annotated[str, Form(max_length=64)] = "Router log",
+    _user: AuthUser = None,
+) -> dict[str, int]:
+    """Import only explicit radar-detection messages from a pasted router log."""
+    if len(log_text.splitlines()) > 5000:
+        raise HTTPException(status_code=422, detail="Use at most 5,000 log lines per import")
+    imported = import_radar_events(session, log_text, source.strip() or "Router log")
+    return {"imported": imported}
+
+
 # Register all v1 routes with the app
 app.include_router(v1)
 
@@ -1107,12 +1338,28 @@ def _serialize_device(device: Device) -> dict[str, Any]:
     return {
         "id": device.id,
         "mac_address": device.mac_address,
+        "mac_address_type": "locally_administered"
+        if is_randomized_mac(device.mac_address)
+        else "globally_administered",
+        "wifi_metadata": load_metadata(device.wifi_metadata),
         "device_type": device.device_type,
         "vendor": device.vendor,
         "device_name": device.device_name,
         "ssid": device.ssid,
         "hostname": device.hostname,
         "ip_address": device.ip_address,
+        "ping_rtt_ms": device.ping_rtt_ms,
+        "ping_rtt_upper_bound": device.ping_rtt_upper_bound,
+        "ping_checked_at": device.ping_checked_at.isoformat() if device.ping_checked_at else None,
+        "ping_attempts": device.ping_attempts,
+        "ping_replies": device.ping_replies,
+        "ping_loss_percent": device.ping_loss_percent,
+        "ping_statistics_started_at": (
+            device.ping_statistics_started_at.isoformat() if device.ping_statistics_started_at else None
+        ),
+        "open_ports": [{"port": p.port, "service": p.service} for p in decode_open_ports(device.open_ports)],
+        "ports_scanned": device.open_ports is not None,
+        "port_scan_pending": device.port_scan_requested_at is not None,
         "category": device.category,
         "is_whitelisted": device.is_whitelisted,
         "reconnect_count": device.reconnect_count,
@@ -1135,6 +1382,12 @@ def _serialize_window(window: VisibilityWindow) -> dict[str, Any]:
         "min_signal_dbm": window.min_signal_dbm,
         "max_signal_dbm": window.max_signal_dbm,
         "scan_count": window.scan_count,
+        "ping_attempts": window.ping_attempts,
+        "ping_replies": window.ping_replies,
+        "ping_loss_percent": window.ping_loss_percent,
+        "ping_statistics_started_at": (
+            window.ping_statistics_started_at.isoformat() if window.ping_statistics_started_at else None
+        ),
     }
 
 

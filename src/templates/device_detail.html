@@ -1,7 +1,9 @@
+{% set sort = sort|default('recent') %}{% set order = order|default('desc') %}{% set loss_sort_order = loss_sort_order|default('desc') %}
 <!DOCTYPE html>
 <html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8">
+    <script src="/static/js/request-errors.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ device.device_name or device.mac_address }} — BtWiFi</title>
     <link rel="icon" href="data:,">
@@ -63,6 +65,8 @@
             display: inline-block; padding: 0.2em 0.6em; border-radius: 4px;
             font-size: 0.75rem; font-weight: 600; text-transform: uppercase;
         }
+        .port-link { color: inherit; text-decoration: underline; text-underline-offset: 0.2em; }
+        .port-link:hover, .port-link:focus-visible { background: var(--primary); }
         .badge-wifi { background: #1565c0; color: #fff; }
         .badge-bluetooth { background: #5c35a8; color: #fff; }
         .badge-network { background: #2e7d32; color: #fff; }
@@ -79,6 +83,7 @@
         .btn {
             padding: 0.4rem 0.8rem; border: 1px solid var(--border); border-radius: 4px;
             background: var(--primary); color: var(--text); cursor: pointer; font-size: 0.85rem; text-decoration: none;
+            white-space: nowrap;
         }
         .btn:hover { opacity: 0.85; }
         .btn.active { background: var(--accent); border-color: var(--accent); }
@@ -87,6 +92,7 @@
     </style>
 </head>
 <body>
+    {% include "demo_banner.html" %}
 <div class="header">
     <div>
         <div class="breadcrumb"><a href="/">← Back to Dashboard</a></div>
@@ -145,6 +151,14 @@
                 <span class="meta-label">IP Address</span>
                 <span>{{ device.ip_address }}</span>
             </div>
+            <div class="meta-item">
+                <span class="meta-label">Ping round-trip time</span>
+                {% include "ping_reading.html" %}
+            </div>
+            <div class="meta-item">
+                <span class="meta-label">Ping replies / attempts</span>
+                {% include "ping_statistics.html" %}
+            </div>
             {% endif %}
             {% if device.category %}
             <div class="meta-item">
@@ -179,6 +193,47 @@
                 <span>{{ device.updated_at }}</span>
             </div>
         </div>
+    </div>
+
+    {% if wifi is defined and wifi.visible %}
+    <div class="card">
+        <h2>Wi-Fi observations</h2>
+        <div class="meta-grid">
+            <div class="meta-item"><span class="meta-label">MAC address type</span><span>{% if wifi.local_mac %}Locally administered / possibly randomized{% else %}Globally administered{% endif %}</span></div>
+            <div class="meta-item"><span class="meta-label">MAC manufacturer lookup</span><span>{% if wifi.local_mac %}Not reliable for this address{% else %}{{ device.vendor or 'Unknown' }}{% endif %}</span></div>
+            <div class="meta-item"><span class="meta-label">Observed frame types</span><span>{{ wifi.observations.frame_types|join(', ') if wifi.observations.frame_types else 'Not recorded yet' }}</span></div>
+            <div class="meta-item"><span class="meta-label">Advertised capabilities</span><span>{{ wifi.observations.capabilities|join(', ') if wifi.observations.capabilities else 'Not advertised / not captured' }}</span></div>
+            {% for key, label in [('manufacturer', 'Advertised manufacturer'), ('model_name', 'Advertised model'), ('model_number', 'Advertised model number'), ('device_name', 'Advertised device name')] %}
+            {% if wifi.observations.get(key) %}<div class="meta-item"><span class="meta-label">{{ label }}</span><span>{{ wifi.observations.get(key) }}</span></div>{% endif %}
+            {% endfor %}
+            <div class="meta-item"><span class="meta-label">Observed BSSIDs / network names</span><span>{% for network in wifi.networks %}{{ network.ssid or 'Unknown network name' }} ({{ network.mac }}){% if not loop.last %}, {% endif %}{% else %}Not captured{% endfor %}</span></div>
+            <div class="meta-item"><span class="meta-label">Networks requested in probes</span><span>{{ wifi.observations.probed_ssids|join(', ') if wifi.observations.probed_ssids else 'No named networks observed' }}{% if wifi.observations.wildcard_probe %}; broadcast discovery observed{% endif %}</span></div>
+            {% if wifi.observations.frames %}<div class="meta-item"><span class="meta-label">Latest capture frames / retries</span><span>{{ wifi.observations.frames }} / {{ wifi.observations.retry_frames }}</span></div>{% endif %}
+        </div>
+        <p style="font-size:0.8rem;color:var(--text-dim);margin-top:0.8rem;">Frame headers can distinguish client traffic from access-point traffic, but do not by themselves identify a phone, laptop, or IoT device. Requested network names do not prove a connection. Advertised names and models are device-reported. Metadata starts with new captures; absent fields remain unknown.</p>
+    </div>
+    {% endif %}
+
+    <div class="card">
+        <h2>Open TCP ports</h2>
+        {% if device.port_scan_requested_at %}<p>Scan pending: waiting for the device to respond to ping or be detected again. The scanner will retry automatically.</p>{% endif %}
+        <p style="margin-bottom:0.6rem;">
+            {% if device.open_ports is none %}Not scanned yet.
+            {% elif not device.open_ports %}No open ports found in the scanned port list.
+            {% else %}
+                {% for port in device.open_ports|open_ports %}
+                    {% if device.ip_address|can_scan and 1 <= port.port <= 65535 %}
+                        {% set protocol = 'https' if port.port in [443, 4443, 5001, 5986, 6443, 8006, 8443, 9443] or port.service|lower in ['https', 'https-alt', 'alt-https', 'winrm-https'] else 'http' %}
+                        <a class="badge port-link" href="{{ protocol }}://{{ device.ip_address }}:{{ port.port }}/" target="_blank" rel="noopener noreferrer" title="Open {{ protocol }}://{{ device.ip_address }}:{{ port.port }}/ in a new tab">{{ port.port }}/{{ port.service }}</a>
+                    {% else %}
+                        <span class="badge">{{ port.port }}/{{ port.service }}</span>
+                    {% endif %}
+                {% endfor %}
+            {% endif %}
+        </p>
+        <p style="font-size:0.8rem;margin-bottom:0.6rem;">Cached results. Scans check the configured TCP port list; service names are inferred from port numbers.</p>
+        {% if device.ip_address|can_scan %}<button class="btn" data-port-scan="{{ device.mac_address }}">Scan ports</button>{% else %}<p>No usable IP address: this device cannot be port scanned.</p>{% endif %}
+        <p id="port-scan-status" role="status" aria-live="polite"></p>
     </div>
 
     <!-- Label / Notes / Photo card -->
@@ -235,10 +290,11 @@
                     <th>Signal (min)</th>
                     <th>Signal (max)</th>
                     <th>Scan Count</th>
+                    {% if show_ping_stats %}<th>Ping replies</th><th aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == 'ping_loss' else 'none' }}"><a href="/devices/{{ device.mac_address }}?sort=ping_loss&amp;order={{ loss_sort_order }}">Ping loss{% if sort == 'ping_loss' %} {{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>{% endif %}
                 </tr>
             </thead>
             <tbody id="windows-table-body"
-                   hx-get="/api/v1/devices/{{ device.mac_address }}/windows-table?page={{ page }}"
+                   hx-get="/api/v1/devices/{{ device.mac_address }}/windows-table?page={{ page }}&amp;sort={{ sort }}&amp;order={{ order }}"
                    hx-trigger="load"
                    hx-swap="innerHTML">
                 {% include "windows_table.html" %}
@@ -274,11 +330,10 @@
                 fd.append('notes', notes);
                 const status = document.getElementById('notes-status');
                 try {
-                    const resp = await fetch('/api/v1/devices/' + encodeURIComponent(mac) + '/notes', {method: 'PATCH', body: fd});
-                    if (resp.ok) { status.textContent = 'Saved.'; status.style.color = 'var(--success)'; }
-                    else { const j = await resp.json(); status.textContent = 'Error: ' + (j.detail || resp.status); status.style.color = 'var(--accent)'; }
-                } catch(e) { console.error(e); status.textContent = 'Network error.'; status.style.color = 'var(--accent)'; }
-                setTimeout(() => { status.textContent = ''; }, 3000);
+                    await NetSentryRequests.fetchJson('Save device notes', '/api/v1/devices/' + encodeURIComponent(mac) + '/notes', {method: 'PATCH', body: fd});
+                    status.textContent = 'Saved.'; status.style.color = 'var(--success)';
+                    setTimeout(() => { if (status.textContent === 'Saved.') status.textContent = ''; }, 3000);
+                } catch(e) { console.error(e); status.textContent = e.message; status.style.color = 'var(--accent)'; }
             });
         }
 
@@ -293,14 +348,14 @@
                 fd.append('photo', fileInput.files[0]);
                 const status = document.getElementById('photo-status');
                 try {
-                    const resp = await fetch('/api/v1/devices/' + encodeURIComponent(mac) + '/photo', {method: 'POST', body: fd});
-                    if (resp.ok) { status.textContent = 'Uploaded — reload to see photo.'; status.style.color = 'var(--success)'; }
-                    else { const j = await resp.json(); status.textContent = 'Error: ' + (j.detail || resp.status); status.style.color = 'var(--accent)'; }
-                } catch(e) { console.error(e); status.textContent = 'Network error.'; status.style.color = 'var(--accent)'; }
-                setTimeout(() => { status.textContent = ''; }, 4000);
+                    await NetSentryRequests.fetchJson('Upload device photo', '/api/v1/devices/' + encodeURIComponent(mac) + '/photo', {method: 'POST', body: fd});
+                    status.textContent = 'Uploaded — reload to see photo.'; status.style.color = 'var(--success)';
+                    setTimeout(() => { if (status.textContent === 'Uploaded — reload to see photo.') status.textContent = ''; }, 4000);
+                } catch(e) { console.error(e); status.textContent = e.message; status.style.color = 'var(--accent)'; }
             });
         }
     });
 </script>
+<script src="/static/js/port-scan.js"></script>
 </body>
 </html>

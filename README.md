@@ -33,10 +33,11 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 | **SSDP / UPnP** | Discovers UPnP-advertising devices |
 | **NetBIOS** | Reverse-resolves Windows hostnames from IP |
 | **IPv6 NDP** | Reads IPv6 neighbour discovery table |
-| **Monitor mode** | Passive 802.11 capture via Scapy, including devices not connected to any network (Linux, with a suitable adapter) |
+| **Monitor mode** | Passive 802.11 capture via Scapy, including devices outside the local network (Linux, or Windows with Npcap and a suitable adapter) |
 | **SNMP** | Polls SNMP-capable devices for system description (set `snmp.enabled` and `snmp.subnet` or `snmp.target_hosts`) |
 | **Home Assistant** | Enriches device names and areas from HA `device_tracker.*` entities |
 | **OUI vendor lookup** | Maps MAC OUI prefix to manufacturer name |
+| **Synthetic development data** | Hardware-free UI demo and collector replay; see [synthetic examples](examples/synthetic/README.md) |
 | **Visibility windows** | Only start/end of each presence window is stored (efficient, not every ping) |
 | **REST API** | Versioned FastAPI at `/api/v1/` with JSON endpoints |
 | **Web dashboard** | HTMX-powered live table at `http://localhost:8000/` |
@@ -62,7 +63,7 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 - Python 3.13+
 - Windows or Linux. Under WSL or in a container on Windows, Net Sentry cannot see your LAN, WiFi or Bluetooth, so run it directly on Windows
 - For BLE scanning: Bluetooth turned on, and BlueZ on Linux
-- For monitor mode (Linux only): a wireless adapter that supports it + Scapy (`pip install -e ".[monitor]"`). See [Monitor mode](#monitor-mode)
+- For monitor mode: a compatible wireless adapter + Scapy (`pip install -e ".[monitor]"`); Windows also needs Npcap with raw 802.11 support. See [Monitor mode](#monitor-mode)
 
 ### Install
 
@@ -183,8 +184,11 @@ mqtt:
 
 ### Monitor mode
 
-Monitor mode also finds devices that are not connected to any network. It only runs on Linux, and most
-built-in adapters do not support it. Put the adapter in monitor mode first, then enable the scanner:
+Monitor mode observes nearby Wi-Fi transmitters regardless of which network they join. It can also
+find devices probing for networks. It works on Linux and Windows with Npcap; most built-in adapters
+do not support it. Use a dedicated adapter, since monitor mode disconnects it from its access point.
+
+On Linux, put the adapter in monitor mode first:
 
 ```bash
 pip install -e ".[monitor]"
@@ -192,6 +196,19 @@ sudo ip link set wlan1 down
 sudo iw dev wlan1 set type monitor
 sudo ip link set wlan1 up
 ```
+
+On Windows, install [Npcap](https://npcap.com/#download) with **Support raw 802.11 traffic (and monitor
+mode) for wireless adapters** enabled. Install Scapy with `pip install -e ".[monitor]"`, then run this
+in an Administrator PowerShell, replacing `Wi-Fi 2` with the dedicated USB adapter's name:
+
+```powershell
+& "$env:SystemRoot\System32\Npcap\WlanHelper.exe" "Wi-Fi 2" mode monitor
+```
+
+Set `monitor_mode.interface` below to that adapter name on Windows, or to the monitor interface name
+on Linux. Windows channel hopping uses Npcap's WlanHelper and requires Administrator permissions.
+Net Sentry checks the adapter's mode and does not switch an ordinary Wi-Fi connection automatically.
+To return the Windows adapter to normal Wi-Fi use, run the same command with `mode managed`.
 
 ```yaml
 scan:
@@ -203,7 +220,8 @@ monitor_mode:
   capture_duration_seconds: 30
 ```
 
-Capturing needs root or `CAP_NET_RAW`. It also picks up devices that are not yours, so check that this
+Linux capture needs root or `CAP_NET_RAW`; Windows capture needs the installed Npcap driver's permissions.
+It also picks up devices that are not yours, so check that this
 is allowed where you are. Phones randomize their MAC addresses while probing, so one phone can appear
 as several devices.
 
@@ -506,3 +524,39 @@ For a full architecture description see [docs/architecture.md](docs/architecture
 ## License
 
 [MIT](LICENSE)
+
+### Manual port scans in the web UI
+
+The dashboard shows cached open TCP ports and offers **Scan ports** for each device with a usable IPv4 address, plus **Scan ports on all devices**. Device detail pages show the same results and scan control. Manual scans run in the background using `port_scan.ports`, `timeout_seconds`, and worker settings, even when automatic scanning is disabled. One manual job runs at a time; the UI reports progress and refreshes results when finished. Bluetooth-only devices and other devices without a usable IP address cannot be port scanned. “None found” means no configured TCP ports accepted a connection; service labels are inferred from port numbers.
+
+BLE sightings retain received signal strength (RSSI in dBm) from advertisements. The dashboard Signal column shows the latest available reading, and visibility windows retain minimum and maximum readings. The Windows classic Bluetooth device-list scan does not supply RSSI; those devices show no signal unless also observed through BLE. RSSI varies with obstacles, orientation, and transmit power and is not a calibrated distance measurement.
+
+Network devices show their latest ICMP ping round-trip time in the dashboard Signal column, with the measurement time in a tooltip and on device details. Each scan cycle sends one echo request per distinct discovered IPv4 address, with up to eight hosts measured concurrently and a one-second reply timeout. Set `scan.network_ping_enabled: false` to disable these probes. Only the latest result is retained; ping values are separate from radio RSSI and visibility history. “No ping reply” can mean a sleeping device, an unreachable address, or ICMP filtering, and does not establish that the device is offline. Ping measures network responsiveness, not physical distance or connection bandwidth.
+
+Manual port scans of devices without a sighting inside `scan.gap_seconds` first send a ping. If the device does not reply, the request remains pending instead of replacing cached ports with an empty result. Pending requests survive restarts and are retried after each discovery cycle, even with automatic port scanning disabled. A successful ping or a recent scanner sighting allows the scan; devices that block ICMP can therefore still be scanned after rediscovery. Retries use the latest known IP address, and the dashboard marks pending requests as “Waiting for device”.
+
+For network devices, **Scans / replies** shows cumulative ICMP replies / attempts and the percentage without an echo reply (for example `18/20 pings · 10.0% loss`). The counters include discovery ping checks and stale-device port-scan reachability checks. They start with new measurements, survive restarts and IP changes, and use atomic updates when scanner and UI checks overlap. Local failures such as a missing ping executable do not count as lost replies. Ping loss can reflect ICMP filtering, sleeping devices, or unreachable addresses, not just network packet loss. Wi-Fi and BLE entries retain their sighting counts because passive discovery has no equivalent request/reply denominator.
+
+Device visibility histories also show per-window ping replies / attempts and ping loss for network devices (and other devices with recorded ping checks). These counters aggregate within each visibility window rather than storing individual ping rows. Measurements made outside a recent visibility window remain in lifetime totals only. Historical windows without recorded outcomes show “Not recorded”; a window already in progress when tracking starts covers only measurements since its tooltip timestamp. The window API and CSV export include these statistics.
+
+### Radio diagnostics
+
+Open **Radio diagnostics** from the dashboard to see aggregate monitor-capture summaries: observed frame/retry counts, reported bad-FCS flags, signal level, and noise/SNR when the adapter actually supplies them. A missing noise or frequency field stays unavailable. Capture samples are incomplete while channel hopping and do not measure total packet loss, channel utilization, or prove interference. Packet payloads are not stored.
+
+The same page can import explicit radar-detection messages pasted from a router system log. It stores the source and reported timestamp without guessing missing years/time zones, ignores ordinary channel changes and negative detections, and deduplicates repeat imports. These are router-reported events, not independent RF confirmation. Automatic router syslog ingestion is not connected. A 2.4 GHz-only adapter cannot monitor the 5 GHz DFS bands; use the router logs or suitable hardware for those events.
+
+The device table shows each stored category with a decorative icon and has a separate **Ping loss** column. Clicking its header sorts all devices, not just the current page; unknown loss is last in both directions. Pagination and automatic/manual refresh preserve the selected ordering. Visibility-window histories also separate replies from loss and support loss sorting.
+
+Wi-Fi details retain bounded header evidence: observed frame types, BSSIDs, requested SSIDs, HT/VHT capabilities, channel when reported, and explicit WPS manufacturer/model/device-name fields when advertised. BSSIDs are matched with already-discovered access-point names. A locally administered address is labeled as possibly randomized and does not provide a reliable manufacturer OUI. AP-to-client data is sufficient AP-role evidence even without a beacon, and can correct a prior `wifi_client` classification. The UI distinguishes radio roles from phone/laptop/IoT categories and does not infer a phone merely from a private MAC or Wi-Fi capabilities.
+
+All main-table headings toggle ascending/descending sorting over the complete device list. Text sorts ignore case, times sort by the underlying timestamp, scan counts use answered pings or sightings, and open ports sort by their count. Missing measurements stay last. The Signal sort groups ping times and dBm readings by unit, and Port scan sorts by availability/pending status. Pagination and both refresh modes retain the selected column and direction.
+
+Web request errors include the local date/time, the operation, HTTP method and API path, and HTTP status when available. Query strings and submitted form data are omitted. Progress-poll failures keep their initial failure time until recovery; refresh errors clear after a successful retry. Notes/photo failures remain visible long enough to copy for troubleshooting.
+
+### Windows nearby discovery
+
+Enable `scan.windows_nearby_enabled: true` on Windows to run a bounded 12-second WCN, Wi-Fi Direct and classic Bluetooth device watcher alongside each scan cycle. The **Nearby devices** link opens `/nearby`, with advertised names, manufacturers, models, reported addresses and first/last sightings, paginated at 50 rows. Windows must report an endpoint as present; cached paired devices alone are not sightings. Scan health also records successful empty scans and protocol failures.
+
+Discovery does not pair, provision, connect, or change adapter mode. The OS may transmit discovery queries. Phones need to expose discoverable information, so detection and names are not guaranteed. BLE and monitor-mode Wi-Fi observations remain in the main table. OS endpoints are stored separately in `nearby_devices` with hashed Windows endpoint identities; missing MACs are not invented, and observations are not proof of LAN access. Names are device-supplied. Separate protocols or changed IDs can refer to the same physical device. Historical sightings remain after a device leaves.
+
+This uses built-in Windows PowerShell, .NET and Windows Runtime metadata; there is no additional Python dependency. The PowerShell script-policy override applies only to the child process. Scanner processes have a 35-second hard timeout. See [Microsoft's protocol enumeration documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/enumerate-devices-over-a-network) and [presence property documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/device-information-properties).

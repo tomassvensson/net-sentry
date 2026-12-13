@@ -34,6 +34,19 @@ pytest.importorskip("playwright", reason="playwright is not installed — skippi
 from playwright.sync_api import Page, expect, sync_playwright  # noqa: E402  # type: ignore[import]
 
 
+@pytest.mark.e2e
+def test_nearby_discovery_page(page: Page, base_url: str):
+    page.goto(base_url)
+    page.get_by_role("link", name="Nearby devices", exact=True).click()
+    expect(page.get_by_role("heading", name="Nearby devices", exact=True)).to_be_visible()
+    expect(page.locator("#nearby-status")).to_contain_text("No Windows nearby scan has completed")
+    expect(page.get_by_role("columnheader", name="Reported address")).to_be_visible()
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.get_by_role("link", name="Refresh", exact=True).click()
+    expect(page.locator("#nearby-status")).to_be_visible()
+
+
 def _chromium_available() -> bool:
     """Return True when the Playwright Chromium binary is installed locally."""
     try:
@@ -91,11 +104,19 @@ def _start_server(port: int) -> threading.Thread:
 
 
 @pytest.fixture(scope="session")
-def base_url() -> Generator[str]:
+def base_url(tmp_path_factory) -> Generator[str]:
     """Start the FastAPI server once per test session and yield the base URL."""
+    from src.api import set_engine
+    from src.database import init_database
+
+    database = tmp_path_factory.mktemp("browser-db") / "net-sentry.db"
+    engine = init_database("sqlite:///" + database.as_posix())
+    set_engine(engine)
     port = _get_free_port()
     _start_server(port)
     yield f"http://127.0.0.1:{port}"
+    set_engine(None)
+    engine.dispose()
 
 
 # ---------------------------------------------------------------------------
@@ -220,3 +241,259 @@ class TestApiDevicesTable:
         assert any("devices-table" in url for url in requests), (
             "Clicking Refresh did not trigger a request to /api/v1/devices-table"
         )
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("deferred", [0, 1])
+def test_manual_port_scan_controls(page: Page, base_url: str, deferred: int) -> None:
+    """The bulk control submits CSRF, displays progress, then refreshes results."""
+    started = False
+    polls = 0
+
+    def handle(route):
+        nonlocal started, polls
+        if route.request.method == "POST":
+            assert route.request.headers.get("x-csrftoken")
+            started = True
+            route.fulfill(status=202, json={"state": "running", "total": 2, "completed": 0, "failed": 0})
+        else:
+            if started:
+                polls += 1
+            state = "idle" if not started else ("running" if polls < 2 else "completed")
+            route.fulfill(
+                json={
+                    "state": state,
+                    "total": 2,
+                    "completed": 2 if polls >= 2 else 0,
+                    "failed": 0,
+                    "deferred": deferred if polls >= 2 else 0,
+                }
+            )
+
+    page.route("**/api/v1/port-scan", handle)
+    page.goto(base_url)
+    expect(page.get_by_role("columnheader", name="Open TCP ports")).to_be_visible()
+    button = page.get_by_role("button", name="Scan ports on all devices", exact=True)
+    button.click()
+    expect(button).to_be_disabled()
+    expect(page.locator("#port-scan-status")).to_contain_text("Scanning TCP ports")
+    expect(page.locator("#port-scan-status")).to_contain_text("Scan attempt finished: 2/2", timeout=10000)
+    expect(page.locator("#port-scan-status")).to_contain_text(f"{deferred} waiting for device")
+    expect(button).to_be_enabled()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_manual_scan_error_visible(page: Page, base_url: str) -> None:
+    """A refused scan leaves the control available and explains the error."""
+
+    def handle(route):
+        if route.request.method == "POST":
+            route.fulfill(status=422, json={"detail": "No devices with a usable IP address to scan"})
+        else:
+            route.fulfill(json={"state": "idle", "total": 0, "completed": 0, "failed": 0})
+
+    page.route("**/api/v1/port-scan", handle)
+    page.goto(base_url)
+    button = page.get_by_role("button", name="Scan ports on all devices", exact=True)
+    button.click()
+    expect(page.locator("#port-scan-status")).to_contain_text("No devices with a usable IP address")
+    expect(button).to_be_enabled()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_radio_page_imports_explicit_radar_reports(page: Page, base_url: str):
+    from uuid import uuid4
+
+    page.goto(base_url)
+    page.get_by_role("link", name="Radio diagnostics", exact=True).click()
+    expect(page.get_by_role("heading", name="Radio diagnostics", exact=True)).to_be_visible()
+    log = "Dec 11 12:00:00 kernel: Radar detected on channel 100 event=" + uuid4().hex
+    for count in (1, 0):
+        page.get_by_label("System log", exact=True).fill(log)
+        page.get_by_role("button", name="Import radar reports", exact=True).click()
+        expect(page.locator("#import-status")).to_have_text(f"Imported {count} new radar reports.")
+    expect(page.locator(".message").filter(has_text=log)).to_have_count(1)
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_loss_sort_survives_pagination_refresh_and_timer(page: Page, base_url: str):
+    import re
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    addresses = [f"02:AA:BB:CC:DD:{i:02X}" for i in range(55)]
+    with get_session(_engine) as session:
+        for i, mac in enumerate(addresses):
+            session.add(
+                Device(
+                    mac_address=mac,
+                    device_type="network",
+                    ping_attempts=100,
+                    ping_replies=i,
+                    category="mobile" if i == 54 else "computer",
+                )
+            )
+        session.add(Device(mac_address="02:AA:BB:CC:DD:FE", device_type="network"))
+    page.clock.install()
+    page.goto(base_url)
+    page.get_by_role("link", name="Ping loss", exact=True).click()
+    expect(page.locator("#device-table-body tr").first.locator("code")).to_have_text(addresses[0])
+    page.get_by_role("link", name="Ping loss ▼", exact=True).click()
+    expect(page.locator("#device-table-body tr").first.locator("code")).to_have_text(addresses[-1])
+    expect(page.locator(".device-category").first).to_contain_text("Mobile Phone")
+    page.locator(".pagination").get_by_role("button", name="2", exact=True).click()
+    expect(page.locator("#device-table-body tr").first.locator("code")).to_have_text(addresses[4])
+    expect(page).to_have_url(re.compile(r"page=2.*sort=ping_loss.*order=asc"))
+    page.get_by_role("button", name="Refresh", exact=True).click()
+    expect(page.locator("#device-table-body tr").first.locator("code")).to_have_text(addresses[4])
+    with page.expect_request(lambda request: "devices-table?page=2&sort=ping_loss&order=asc" in request.url):
+        page.clock.fast_forward(30000)
+    expect(page.locator("#device-table-body tr").first.locator("code")).to_have_text(addresses[4])
+    expect(page.locator("#device-table-body tr").nth(5).locator("code")).to_have_text("02:AA:BB:CC:DD:FE")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_every_main_heading_toggles_sort_direction(page: Page, base_url: str):
+    from urllib.parse import parse_qs, urlparse
+
+    page.goto(base_url)
+    columns = [
+        "mac",
+        "type",
+        "category",
+        "name",
+        "vendor",
+        "signal",
+        "last_seen",
+        "first_seen",
+        "scans",
+        "ping_loss",
+        "ports",
+        "port_scan",
+    ]
+    for key in columns:
+        initial = "desc" if key in ("last_seen", "first_seen", "ping_loss") else "asc"
+        for direction in (initial, "asc" if initial == "desc" else "desc"):
+            link = page.locator(f'thead a[href^="/?sort={key}&"]')
+            link.click()
+            assert parse_qs(urlparse(page.url).query) == {"sort": [key], "order": [direction]}
+            assert (
+                page.locator('th[aria-sort="' + ("ascending" if direction == "asc" else "descending") + '"]').count()
+                == 1
+            )
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_progress_error_has_time_context_and_clears_on_recovery(page: Page, base_url: str):
+    import re
+
+    offline = True
+
+    def progress(route):
+        if offline:
+            route.abort("failed")
+        else:
+            route.fulfill(json={"state": "idle", "total": 0, "completed": 0, "failed": 0})
+
+    page.clock.install()
+    page.route("**/api/v1/port-scan", progress)
+    page.goto(base_url)
+    status = page.locator("#port-scan-status")
+    expect(status).to_contain_text("Read port-scan progress failed (GET /api/v1/port-scan)")
+    first = status.inner_text()
+    assert re.match(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} — ", first)
+    page.clock.fast_forward(5000)
+    expect(status).to_have_text(first)
+    offline = False
+    page.clock.fast_forward(2000)
+    expect(status).to_have_text("")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("failure", ["network", "http"])
+def test_table_refresh_error_has_context_and_recovers(page: Page, base_url: str, failure):
+    def fail(route):
+        if failure == "network":
+            route.abort("failed")
+        else:
+            route.fulfill(status=503, content_type="text/plain", body="Temporarily unavailable")
+
+    page.goto(base_url)
+    page.route("**/api/v1/devices-table*", fail)
+    page.get_by_role("button", name="Refresh", exact=True).click()
+    error = page.locator("#request-error")
+    expect(error).to_contain_text("Refresh device list failed (GET /api/v1/devices-table")
+    if failure == "http":
+        expect(error).to_contain_text("HTTP 503")
+    page.unroute("**/api/v1/devices-table*")
+    page.get_by_role("button", name="Refresh", exact=True).click()
+    expect(error).to_have_count(0)
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize(
+    "operation,button,status,method,path",
+    [
+        ("Save device notes", "Save", "notes-status", "PATCH", "notes"),
+        ("Upload device photo", "Upload", "photo-status", "POST", "photo"),
+    ],
+)
+def test_device_action_errors_are_descriptive_and_remain_visible(
+    page: Page, base_url: str, operation, button, status, method, path
+):
+    from uuid import uuid4
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    suffix = uuid4().hex[:6]
+    mac = "02:BB:CC:" + ":".join(suffix[i : i + 2] for i in range(0, 6, 2)).upper()
+    with get_session(_engine) as session:
+        session.add(Device(mac_address=mac, device_type="network"))
+    page.clock.install()
+    page.goto(base_url + "/devices/" + mac)
+
+    def fail(route):
+        assert route.request.method == method
+        assert route.request.headers.get("x-csrftoken")
+        route.fulfill(status=500, json={"detail": "Test request failed"})
+
+    page.route("**/api/v1/devices/*/" + path, fail)
+    if path == "photo":
+        page.locator("#photo-input").set_input_files({"name": "test.png", "mimeType": "image/png", "buffer": b"test"})
+    page.get_by_role("button", name=button, exact=True).click()
+    message = page.locator("#" + status)
+    expect(message).to_contain_text(operation + " failed (" + method + " /api/v1/devices/")
+    expect(message).to_contain_text("HTTP 500")
+    first = message.inner_text()
+    page.clock.fast_forward(6000)
+    expect(message).to_have_text(first)
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("body", ['{"detail":"Denied"}', "null", "not json"])
+def test_request_error_context_omits_query_secrets(page: Page, base_url: str, body):
+    page.goto(base_url)
+    page.route(
+        "**/api/v1/error-test*", lambda route: route.fulfill(status=400, content_type="application/json", body=body)
+    )
+    message = page.evaluate("""async () => {
+        try { await NetSentryRequests.fetchJson('Check API request', '/api/v1/error-test?token=secret-value'); }
+        catch (error) { return error.message; }
+    }""")
+    assert "GET /api/v1/error-test" in message
+    assert "HTTP 400" in message
+    assert "secret-value" not in message
+    assert "token=" not in message

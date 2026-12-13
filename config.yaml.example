@@ -23,8 +23,10 @@ scan:
   # Enable/disable individual scan types
   wifi_enabled: true        # Windows: netsh, Linux: nmcli/iw
   bluetooth_enabled: true   # Classic Bluetooth (Windows PowerShell backend)
+  windows_nearby_enabled: false # Windows WCN, Wi-Fi Direct and fresh classic Bluetooth discovery (12 seconds)
   ble_enabled: true         # BLE scanning on Linux (BlueZ) and Windows via bleak
   arp_enabled: true
+  network_ping_enabled: true # One ICMP echo per discovered IPv4 host per scan cycle
   mdns_enabled: true
   ssdp_enabled: true
   netbios_enabled: true
@@ -113,10 +115,10 @@ presence_watches: []
   #   notify_on_disappear: true
 
 # Requires scan.monitor_mode_enabled, the "monitor" extra (pip install "net-sentry[monitor]"), root or
-# CAP_NET_RAW, and an adapter already in monitor mode. Linux only.
+# CAP_NET_RAW on Linux, or Npcap raw 802.11 support on Windows. Prepare the adapter in monitor mode first.
 monitor_mode:
-  interface: "wlan0mon"
-  channel_hop: true         # Uses iw and needs CAP_NET_ADMIN (Linux)
+  interface: "wlan0mon"     # Windows: the USB adapter name, e.g. "Wi-Fi 2"
+  channel_hop: true         # Linux: iw + CAP_NET_ADMIN; Windows: Npcap WlanHelper + Administrator
   hop_interval_seconds: 0.5
   capture_duration_seconds: 30
 

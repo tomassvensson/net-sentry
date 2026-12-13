@@ -1,3 +1,4 @@
+{% set sort = sort|default('recent') %}{% set order = order|default('desc') %}{% set loss_sort_order = loss_sort_order|default('desc') %}
 {% for w in windows %}
 <tr>
     <td>{{ w.first_seen }}</td>
@@ -26,16 +27,21 @@
     <td>{% if w.min_signal_dbm is not none %}{{ w.min_signal_dbm }} dBm{% else %}-{% endif %}</td>
     <td>{% if w.max_signal_dbm is not none %}{{ w.max_signal_dbm }} dBm{% else %}-{% endif %}</td>
     <td>{{ w.scan_count }}</td>
+    {% if show_ping_stats %}
+    <td>{% if w.ping_attempts %}<span title="Replies / attempts recorded since {{ w.ping_statistics_started_at }} UTC">{{ w.ping_replies }}/{{ w.ping_attempts }}</span>{% else %}Not recorded{% endif %}</td>
+    <td>{% if w.ping_attempts %}<span title="Missing replies may also mean filtering or device sleep.">{{ '%.1f'|format(w.ping_loss_percent) }}%</span>{% else %}—{% endif %}</td>
+    {% endif %}
 </tr>
 {% endfor %}
 
 {% if pages > 1 %}
 <tr>
-    <td colspan="7">
+    <td colspan="{{ 9 if show_ping_stats else 7 }}">
         <div class="pagination">
             {% for p in range(1, pages + 1) %}
             <button class="btn {% if p == page %}active{% endif %}"
-                    hx-get="/api/v1/devices/{{ mac_address }}/windows-table?page={{ p }}"
+                    hx-get="/api/v1/devices/{{ mac_address }}/windows-table?page={{ p }}&amp;sort={{ sort }}&amp;order={{ order }}"
+                    hx-replace-url="/devices/{{ mac_address }}?page={{ p }}&amp;sort={{ sort }}&amp;order={{ order }}"
                     hx-target="#windows-table-body"
                     hx-swap="innerHTML">
                 {{ p }}

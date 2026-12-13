@@ -13,6 +13,15 @@ from sqlalchemy.pool import StaticPool
 from src.api import app, get_db, set_engine
 from src.database import get_session
 from src.models import Base, Device, VisibilityWindow
+from src.network_latency import PingResult
+
+
+@pytest.fixture(autouse=True)
+def reset_api_rate_limits():
+    """Independent API tests should not consume each other's request allowance."""
+    from src.api import limiter
+
+    limiter.reset()
 
 
 @pytest.fixture()
@@ -83,6 +92,47 @@ def seeded_client(db_engine):
         yield c
     app.dependency_overrides.clear()
     set_engine(None)
+
+
+class TestNearbyDiscovery:
+    def test_empty_nearby_page_explains_discovery(self, client):
+        response = client.get("/nearby")
+        assert response.status_code == 200
+        assert "No Windows nearby scan has completed" in response.text
+        assert "not proof of LAN access" in response.text
+
+    def test_nearby_pagination_escaping_and_diagnostics(self, client, db_engine):
+        from src.models import NearbyDevice, NearbyScan
+
+        now = datetime.now(UTC)
+        with get_session(db_engine) as session:
+            for i in range(51):
+                session.add(
+                    NearbyDevice(
+                        identity=f"{i:064x}",
+                        source="WCN",
+                        name="<script>device</script>",
+                        first_seen=now,
+                        last_seen=now,
+                        scan_count=1,
+                    )
+                )
+            session.add(
+                NearbyScan(
+                    started_at=now,
+                    completed_at=now,
+                    protocols_started=2,
+                    device_count=0,
+                    error="Bluetooth: discovery unavailable",
+                )
+            )
+        first = client.get("/nearby").text
+        assert "&lt;script&gt;device&lt;/script&gt;" in first
+        assert "Bluetooth: discovery unavailable" in first
+        assert "Page 1 of 2" in first
+        assert first.count("&lt;script&gt;device&lt;/script&gt;") == 50
+        assert client.get("/nearby?page=2").text.count("&lt;script&gt;device&lt;/script&gt;") == 1
+        assert "Page 2 of 2" in client.get("/nearby?page=999").text
 
 
 class TestHealthCheck:
@@ -266,3 +316,441 @@ class TestSerializeDevice:
         assert "created_at" in data
         assert "updated_at" in data
         assert data["ssid"] == "TestNet"
+
+
+class TestWebPortScan:
+    """Manual scans persist results and respect API boundaries."""
+
+    @pytest.fixture(autouse=True)
+    def isolated_job(self, monkeypatch):
+        from src.web_port_scan import WebPortScan
+
+        monkeypatch.setattr("src.api._web_port_scan", WebPortScan())
+
+    def _post(self, client, suffix=""):
+        client.get("/")
+        return client.post("/api/v1/port-scan" + suffix, headers={"X-CSRFToken": client.cookies["csrftoken"]})
+
+    def test_scan_results_and_ui(self, seeded_client, db_engine):
+        from src.port_scanner import OpenPort
+
+        with get_session(db_engine) as session:
+            session.query(Device).first().ip_address = "192.168.1.25"
+        with patch("src.web_port_scan.scan_host_ports", return_value=[OpenPort(22, "ssh")]) as scanner:
+            response = self._post(seeded_client, "?mac_address=AA:BB:CC:DD:EE:FF")
+        assert response.status_code == 202
+        assert scanner.call_args.args[0] == "192.168.1.25"
+        job = seeded_client.get("/api/v1/port-scan").json()
+        assert job == {"state": "completed", "total": 1, "completed": 1, "failed": 0, "deferred": 0}
+        device = seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF").json()
+        assert device["open_ports"] == [{"port": 22, "service": "ssh"}]
+        assert device["ports_scanned"] is True
+        for url in ("/", "/api/v1/devices-table", "/devices/AA:BB:CC:DD:EE:FF"):
+            html = seeded_client.get(url).text
+            assert "22/ssh" in html
+            assert 'data-port-scan="AA:BB:CC:DD:EE:FF"' in html
+
+    def test_bulk_skips_no_ip_and_rescans_cached(self, seeded_client, db_engine):
+        with get_session(db_engine) as session:
+            device = session.query(Device).first()
+            device.ip_address = "192.168.1.25"
+            device.open_ports = "22/ssh"
+            session.add(Device(mac_address="00:11:22:33:44:55", device_type="bluetooth"))
+        with patch("src.web_port_scan.scan_host_ports", return_value=[]) as scanner:
+            assert self._post(seeded_client).status_code == 202
+        assert scanner.call_count == 1
+        device = seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF").json()
+        assert device["open_ports"] == []
+        assert device["ports_scanned"] is True
+        assert "None found" in seeded_client.get("/").text
+
+    def test_invalid_targets_and_csrf(self, seeded_client):
+        assert seeded_client.post("/api/v1/port-scan").status_code == 403
+        assert self._post(seeded_client).status_code == 422
+        assert self._post(seeded_client, "?mac_address=missing").status_code == 404
+        assert "Not scanned" in seeded_client.get("/").text
+        assert "No usable IP address" in seeded_client.get("/devices/AA:BB:CC:DD:EE:FF").text
+
+    def test_busy_and_failed_scan_preserves_cache(self, seeded_client, db_engine):
+        from src.api import _web_port_scan
+
+        with get_session(db_engine) as session:
+            device = session.query(Device).first()
+            device.ip_address = "192.168.1.25"
+            device.open_ports = "80/http"
+        _web_port_scan.reserve(1)
+        assert self._post(seeded_client).status_code == 409
+        from src.config import PortScanConfig
+
+        with patch("src.web_port_scan.scan_host_ports", side_effect=RuntimeError("scan failure")):
+            _web_port_scan.run(db_engine, [("AA:BB:CC:DD:EE:FF", "192.168.1.25")], PortScanConfig())
+        assert _web_port_scan.status()["failed"] == 1
+        assert _web_port_scan.status()["state"] == "failed"
+        assert "80/http" in seeded_client.get("/").text
+
+    @pytest.mark.parametrize("address", [None, "host.example", "0.0.0.0", "224.0.0.1", "::1", "255.255.255.255"])
+    def test_unscannable_addresses(self, address):
+        from src.web_port_scan import can_scan
+
+        assert not can_scan(address)
+
+
+@pytest.mark.parametrize(
+    "rtt,bound,text", [(3.2, False, "3.2 ms"), (1, True, "&lt;1.0 ms"), (None, False, "No ping reply")]
+)
+def test_network_ping_in_table_detail_and_api(seeded_client, db_engine, rtt, bound, text):
+    with get_session(db_engine) as session:
+        device = session.query(Device).first()
+        device.device_type = "network"
+        device.ip_address = "192.168.1.25"
+        device.ping_rtt_ms = rtt
+        device.ping_rtt_upper_bound = bound
+        device.ping_checked_at = datetime.now(UTC)
+    for url in ("/", "/api/v1/devices-table", "/devices/AA:BB:CC:DD:EE:FF"):
+        assert text in seeded_client.get(url).text
+    data = seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF").json()
+    assert data["ping_rtt_ms"] == rtt
+    assert data["ping_rtt_upper_bound"] == bound
+    assert data["ping_checked_at"]
+
+
+@pytest.mark.parametrize("responds", [True, False])
+def test_stale_manual_scan_pings_before_scanning_or_deferring(seeded_client, db_engine, responds, monkeypatch):
+    from datetime import timedelta
+
+    from src.web_port_scan import WebPortScan
+
+    monkeypatch.setattr("src.api._web_port_scan", WebPortScan())
+    with get_session(db_engine) as session:
+        device = session.query(Device).first()
+        device.ip_address = "192.168.1.25"
+        device.open_ports = "22/ssh"
+        session.query(VisibilityWindow).first().last_seen = datetime.now(UTC) - timedelta(days=180)
+    seeded_client.get("/")
+    with (
+        patch("src.web_port_scan.ping_latency", return_value=PingResult(2 if responds else None)) as ping,
+        patch("src.web_port_scan.scan_host_ports", return_value=[]) as scanner,
+    ):
+        response = seeded_client.post(
+            "/api/v1/port-scan?mac_address=AA:BB:CC:DD:EE:FF",
+            headers={"X-CSRFToken": seeded_client.cookies["csrftoken"]},
+        )
+    assert response.status_code == 202
+    ping.assert_called_once_with("192.168.1.25")
+    assert scanner.call_count == int(responds)
+    device = seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF").json()
+    assert device["port_scan_pending"] is (not responds)
+    assert device["ping_attempts"] == 1
+    assert device["ping_replies"] == int(responds)
+    assert device["open_ports"] == ([] if responds else [{"port": 22, "service": "ssh"}])
+    job = seeded_client.get("/api/v1/port-scan").json()
+    assert job["deferred"] == int(not responds)
+    if not responds:
+        assert "Waiting for device" in seeded_client.get("/").text
+        assert "Scan pending" in seeded_client.get("/devices/AA:BB:CC:DD:EE:FF").text
+
+
+@pytest.mark.parametrize("fresh_detection", [True, False])
+def test_persisted_pending_scan_retries_after_restart(seeded_client, db_engine, fresh_detection):
+    from datetime import timedelta
+
+    from src.config import PortScanConfig
+    from src.port_scanner import OpenPort
+    from src.web_port_scan import WebPortScan
+
+    with get_session(db_engine) as session:
+        device = session.query(Device).first()
+        device.port_scan_requested_at = datetime.now(UTC) - timedelta(days=1)
+        device.ip_address = "192.168.1.99"  # Rediscovery may change the old IP.
+        device.open_ports = "22/ssh"
+        if not fresh_detection:
+            session.query(VisibilityWindow).first().last_seen = datetime.now(UTC) - timedelta(days=180)
+    restarted_worker = WebPortScan()
+    with (
+        patch("src.web_port_scan.ping_latency", return_value=PingResult(1, True)) as ping,
+        patch("src.web_port_scan.scan_host_ports", return_value=[OpenPort(80, "http")]) as scanner,
+    ):
+        restarted_worker.retry_pending(db_engine, PortScanConfig(enabled=False))
+    scanner.assert_called_once()
+    assert scanner.call_args.args[0] == "192.168.1.99"
+    assert ping.call_count == int(not fresh_detection)
+    with get_session(db_engine) as session:
+        device = session.query(Device).first()
+        assert device.port_scan_requested_at is None
+        assert device.open_ports == "80/http"
+
+
+def test_failed_pending_retry_preserves_request_and_cached_ports(seeded_client, db_engine):
+    from src.config import PortScanConfig
+    from src.web_port_scan import WebPortScan
+
+    with get_session(db_engine) as session:
+        device = session.query(Device).first()
+        device.port_scan_requested_at = datetime.now(UTC)
+        device.ip_address = "192.168.1.25"
+        device.open_ports = "22/ssh"
+    worker = WebPortScan()
+    with patch("src.web_port_scan.scan_host_ports", side_effect=RuntimeError("scan failure")):
+        worker.retry_pending(db_engine, PortScanConfig())
+    assert worker.status()["failed"] == 1
+    with get_session(db_engine) as session:
+        device = session.query(Device).first()
+        assert device.port_scan_requested_at is not None
+        assert device.open_ports == "22/ssh"
+
+
+@pytest.mark.parametrize(
+    "attempts,replies,loss,text",
+    [
+        (20, 18, 10.0, "18/20 pings"),
+        (4, 0, 100.0, "0/4 pings"),
+        (0, 0, None, "Not measured"),
+    ],
+)
+def test_ping_reply_statistics_in_ui_and_api(seeded_client, db_engine, attempts, replies, loss, text):
+    with get_session(db_engine) as session:
+        device = session.query(Device).first()
+        device.device_type = "network"
+        device.ip_address = "192.168.1.25"
+        device.ping_attempts = attempts
+        device.ping_replies = replies
+        device.ping_statistics_started_at = datetime.now(UTC) if attempts else None
+    for url in ("/", "/api/v1/devices-table", "/devices/AA:BB:CC:DD:EE:FF"):
+        html = seeded_client.get(url).text
+        assert text in html
+        if loss is not None:
+            assert f"{loss:.1f}%" in html
+    data = seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF").json()
+    assert data["ping_attempts"] == attempts
+    assert data["ping_replies"] == replies
+    assert data["ping_loss_percent"] == loss
+
+
+@pytest.mark.parametrize("attempts,replies,loss", [(10, 8, 20.0), (3, 0, 100.0), (0, 0, None)])
+def test_visibility_window_ping_loss_in_details_fragment_and_export(seeded_client, db_engine, attempts, replies, loss):
+    with get_session(db_engine) as session:
+        device = session.query(Device).first()
+        device.device_type = "network"
+        window = session.query(VisibilityWindow).first()
+        window.ping_attempts = attempts
+        window.ping_replies = replies
+        window.ping_statistics_started_at = datetime.now(UTC) if attempts else None
+    page = seeded_client.get("/devices/AA:BB:CC:DD:EE:FF").text
+    assert "<th>Ping replies</th>" in page
+    assert ">Ping loss" in page
+    fragment = seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF/windows-table").text
+    for html in (page, fragment):
+        if attempts:
+            assert f"{replies}/{attempts}" in html
+            assert f"{loss:.1f}%" in html
+        else:
+            assert "Not recorded" in html
+    window_data = seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF/windows").json()["windows"][0]
+    assert window_data["ping_attempts"] == attempts
+    assert window_data["ping_replies"] == replies
+    assert window_data["ping_loss_percent"] == loss
+    import csv
+    import io
+
+    exported = list(csv.DictReader(io.StringIO(seeded_client.get("/api/v1/export/windows.csv").text)))
+    assert exported[0]["ping_attempts"] == str(attempts)
+
+
+def test_radio_only_window_has_no_ping_loss_column(seeded_client):
+    page = seeded_client.get("/devices/AA:BB:CC:DD:EE:FF").text
+    assert "<th>Ping replies</th>" not in page
+    assert "Not recorded" not in seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF/windows-table").text
+
+
+def test_radio_page_and_log_import(seeded_client, db_engine):
+    page = seeded_client.get("/radio")
+    assert page.status_code == 200
+    assert "No monitor capture has completed yet" in page.text
+    assert "Automatic router log collection is not connected" in page.text
+    log = "Dec 11 12:00:00 kernel: Radar detected on channel 100 <script>alert(1)</script>"
+    assert seeded_client.post("/api/v1/radio/events/import", data={"log_text": log}).status_code == 403
+    headers = {"X-CSRFToken": seeded_client.cookies["csrftoken"]}
+    for count in (1, 0):
+        response = seeded_client.post(
+            "/api/v1/radio/events/import", data={"log_text": log, "source": "ASUS"}, headers=headers
+        )
+        assert response.status_code == 200
+        assert response.json()["imported"] == count
+    html = seeded_client.get("/radio").text
+    assert "Radar detected on channel 100" in html
+    assert "&lt;script&gt;" in html
+    assert "<script>alert(1)</script>" not in html
+    assert (
+        seeded_client.post("/api/v1/radio/events/import", data={"log_text": "a" * 200001}, headers=headers).status_code
+        == 422
+    )
+
+
+@pytest.mark.parametrize("order", ["asc", "desc"])
+def test_ping_loss_sort_is_global_and_unknown_values_are_last(seeded_client, db_engine, order):
+    import re
+
+    addresses = [f"00:11:22:00:00:{i:02X}" for i in range(55)]
+    with get_session(db_engine) as session:
+        for i, mac in enumerate(addresses):
+            session.add(Device(mac_address=mac, device_type="network", ping_attempts=100, ping_replies=i))
+    expected = addresses if order == "desc" else list(reversed(addresses))
+    for prefix in ("/?", "/api/v1/devices-table?"):
+        first = seeded_client.get(f"{prefix}sort=ping_loss&order={order}&page=1").text
+        second = seeded_client.get(f"{prefix}sort=ping_loss&order={order}&page=2").text
+        assert re.findall(r"<code>([^<]+)</code>", first) == expected[:50]
+        assert re.findall(r"<code>([^<]+)</code>", second) == expected[50:] + ["AA:BB:CC:DD:EE:FF"]
+        assert f"sort=ping_loss&amp;order={order}" in first
+    assert seeded_client.get("/?sort=invalid").status_code == 422
+
+
+def test_categories_have_visible_labels_and_decorative_icons(seeded_client, db_engine):
+    with get_session(db_engine) as session:
+        session.query(Device).first().category = "mobile"
+    html = seeded_client.get("/").text
+    assert ">Category</a>" in html
+    assert "Mobile Phone" in html
+    assert '<span aria-hidden="true">📱</span>' in html
+    assert 'class="ping-loss"' in html
+    assert ">Ping loss" in html
+
+
+def test_client_metadata_is_exposed_without_claiming_phone_identity(seeded_client, db_engine):
+    import json
+
+    with get_session(db_engine) as session:
+        device = session.query(Device).first()
+        device.device_type = "wifi_client"
+        device.wifi_metadata = json.dumps(
+            {
+                "frame_types": ["Probe request"],
+                "probed_ssids": ["Requested network"],
+                "manufacturer": "Advertised maker",
+                "bssids": ["00:11:22:33:44:55"],
+            }
+        )
+        session.add(Device(mac_address="00:11:22:33:44:55", device_type="wifi_ap", ssid="Observed network"))
+    html = seeded_client.get("/devices/AA:BB:CC:DD:EE:FF").text
+    assert "Locally administered / possibly randomized" in html
+    assert "Not reliable for this address" in html
+    assert "Requested network" in html
+    assert "Observed network" in html
+    assert "Advertised maker" in html
+    data = seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF").json()
+    assert data["mac_address_type"] == "locally_administered"
+    assert data["wifi_metadata"]["frame_types"] == ["Probe request"]
+
+
+def test_window_loss_has_its_own_sortable_column(seeded_client, db_engine):
+    from datetime import timedelta
+
+    with get_session(db_engine) as session:
+        session.query(Device).first().device_type = "network"
+        window = session.query(VisibilityWindow).first()
+        window.ping_attempts = 10
+        window.ping_replies = 9
+        window.first_seen = datetime.now(UTC) - timedelta(days=2)
+        window.last_seen = window.first_seen
+        session.add(
+            VisibilityWindow(
+                mac_address=window.mac_address,
+                first_seen=datetime.now(UTC),
+                last_seen=datetime.now(UTC),
+                ping_attempts=10,
+                ping_replies=1,
+            )
+        )
+    descending = seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF/windows-table?sort=ping_loss&order=desc").text
+    ascending = seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF/windows-table?sort=ping_loss&order=asc").text
+    assert descending.index("90.0%") < descending.index("10.0%")
+    assert ascending.index("10.0%") < ascending.index("90.0%")
+
+
+@pytest.mark.parametrize(
+    "column,asc,desc",
+    [
+        ("mac", [0, 1, 2], [2, 1, 0]),
+        ("type", [1, 2, 0], [0, 2, 1]),
+        ("category", [1, 0, 2], [0, 1, 2]),
+        ("name", [1, 0, 2], [0, 1, 2]),
+        ("vendor", [1, 0, 2], [0, 1, 2]),
+        ("signal", [2, 1, 0], [2, 0, 1]),
+        ("last_seen", [0, 1, 2], [1, 0, 2]),
+        ("first_seen", [1, 0, 2], [0, 1, 2]),
+        ("scans", [0, 1, 2], [1, 0, 2]),
+        ("ports", [1, 0, 2], [0, 1, 2]),
+        ("port_scan", [1, 0, 2], [2, 0, 1]),
+    ],
+)
+def test_main_table_column_sorting(client, db_engine, column, asc, desc):
+    import re
+    from datetime import timedelta
+
+    now = datetime.now(UTC)
+    addresses = [f"00:11:22:33:44:{i:02X}" for i in range(1, 4)]
+    with get_session(db_engine) as session:
+        session.add_all(
+            [
+                Device(
+                    mac_address=addresses[0],
+                    device_type="wifi_ap",
+                    device_name="Zebra",
+                    vendor="Z company",
+                    category="router",
+                    ping_attempts=10,
+                    ping_replies=2,
+                    open_ports="22/ssh,80/http",
+                    ip_address="192.168.1.1",
+                ),
+                Device(
+                    mac_address=addresses[1],
+                    device_type="bluetooth",
+                    device_name="alpha",
+                    vendor="a company",
+                    category="computer",
+                    open_ports="",
+                ),
+                Device(
+                    mac_address=addresses[2],
+                    device_type="network",
+                    category="unknown",
+                    ping_rtt_ms=1.5,
+                    ping_checked_at=now,
+                    ip_address="192.168.1.3",
+                    port_scan_requested_at=now,
+                ),
+            ]
+        )
+        session.add_all(
+            [
+                VisibilityWindow(
+                    mac_address=addresses[0],
+                    first_seen=now - timedelta(days=1),
+                    last_seen=now - timedelta(minutes=30),
+                    signal_strength_dbm=-40,
+                    scan_count=20,
+                ),
+                VisibilityWindow(
+                    mac_address=addresses[1],
+                    first_seen=now - timedelta(days=2),
+                    last_seen=now - timedelta(minutes=2),
+                    signal_strength_dbm=-90,
+                    scan_count=15,
+                ),
+            ]
+        )
+    for order, expected in (("asc", asc), ("desc", desc)):
+        for prefix in ("/?", "/api/v1/devices-table?"):
+            html = client.get(f"{prefix}sort={column}&order={order}").text
+            assert re.findall(r"<code>([^<]+)</code>", html) == [addresses[i] for i in expected]
+    page = client.get(f"/?sort={column}&order=asc").text
+    assert f"sort={column}&amp;order=desc" in page
+    assert 'aria-sort="ascending"' in page
+
+
+def test_all_main_table_headers_offer_sort_links(client):
+    import re
+
+    html = client.get("/").text
+    headers = re.search(r"<thead>(.*?)</thead>", html, re.S)[1]
+    assert len(re.findall(r'class="sort-link"', headers)) == 12
