@@ -17,6 +17,8 @@
     const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const WEEKS_KEY = 'net-sentry-calendar-weeks';
     let offset = 0; // in pages of `weeks` weeks, 0 = ending with the current week
+    // Start an async task without awaiting it; unexpected failures are logged, never unhandled.
+    const run = promise => promise.catch(error => console.error(error));
 
     try {
         const saved = localStorage.getItem(WEEKS_KEY);
@@ -32,10 +34,15 @@
         const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
         return addDays(d, -((d.getDay() + 6) % 7));
     }
+    const dateFormats = {};  // created once: Intl formatters are expensive
     function fmtDate(date, withYear) {
-        return date.toLocaleDateString(undefined, withYear
-            ? {day: 'numeric', month: 'short', year: 'numeric'}
-            : {day: 'numeric', month: 'short'});
+        const key = withYear ? 'year' : 'day';
+        if (!dateFormats[key]) {
+            dateFormats[key] = new Intl.DateTimeFormat(undefined, withYear
+                ? {day: 'numeric', month: 'short', year: 'numeric'}
+                : {day: 'numeric', month: 'short'});
+        }
+        return dateFormats[key].format(date);
     }
     function fmtTime(date) {
         return window.NetSentryTime ? window.NetSentryTime.format(date, 'weekday') : date.toISOString();
@@ -148,10 +155,10 @@
     weeksSelect.addEventListener('change', () => {
         try { localStorage.setItem(WEEKS_KEY, weeksSelect.value); } catch (_) { /* ignore */ }
         offset = 0;
-        load();
+        run(load());
     });
-    root.querySelector('.pc-prev').addEventListener('click', () => { offset += 1; load(); });
-    root.querySelector('.pc-next').addEventListener('click', () => { if (offset > 0) { offset -= 1; load(); } });
-    root.querySelector('.pc-today').addEventListener('click', () => { offset = 0; load(); });
-    load();
+    root.querySelector('.pc-prev').addEventListener('click', () => { offset += 1; run(load()); });
+    root.querySelector('.pc-next').addEventListener('click', () => { if (offset > 0) { offset -= 1; run(load()); } });
+    root.querySelector('.pc-today').addEventListener('click', () => { offset = 0; run(load()); });
+    run(load());
 })();

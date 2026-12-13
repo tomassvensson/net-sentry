@@ -1354,11 +1354,11 @@ def _device_column_order(latest: Any, sort: str, order: str) -> tuple[Any, ...]:
     }
     value = values[sort]
     direction = value.asc() if order == "asc" else value.desc()
+    ordering = [value.is_not(None).desc(), direction, Device.id.asc()]
     if sort == "signal":
         # Milliseconds and dBm are different measurements, so keep their units grouped.
-        units = case((Device.device_type == "network", 0), else_=1)
-        return (value.is_not(None).desc(), units.asc(), direction, Device.id.asc())
-    return (value.is_not(None).desc(), direction, Device.id.asc())
+        ordering.insert(1, case((Device.device_type == "network", 0), else_=1).asc())
+    return tuple(ordering)
 
 
 @app.get("/", response_class=HTMLResponse)

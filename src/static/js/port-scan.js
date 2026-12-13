@@ -4,6 +4,8 @@
     let initiated = false;
     let progressError = null;
     const status = () => document.getElementById('port-scan-status');
+    // Start an async task without awaiting it; unexpected failures are logged, never unhandled.
+    const run = promise => promise.catch(error => console.error(error));
     function show(message) {
         if (status() && status().textContent !== message) status().textContent = message;
     }
@@ -70,6 +72,6 @@
         show(previousResult);
         sessionStorage.removeItem('port-scan-result');
     }
-    poll();
-    setInterval(poll, 2000);
+    run(poll());
+    setInterval(() => run(poll()), 2000);
 })();

@@ -12,6 +12,8 @@
     const rendered = new Map(); // device MAC or 'collector' -> {element, ids}
     let dismissAll = null;
     let overflow = 0; // unread notifications beyond FETCH_LIMIT
+    // Start an async task without awaiting it; unexpected failures are logged, never unhandled.
+    const run = promise => promise.catch(error => console.error(error));
 
     function csrf() {
         const part = document.cookie.split('; ').find(item => item.startsWith('csrftoken='));
@@ -48,7 +50,7 @@
         const head = el('div', 'ns-head');
         const close = el('button', 'ns-close', '\u00d7');
         close.type = 'button';
-        close.title = items.length > 1 ? 'Dismiss all ' + items.length : 'Dismiss';
+        close.title = items.length > 1 ? 'Dismiss these ' + items.length + ' notifications' : 'Dismiss notification';
         close.setAttribute('aria-label', close.title);
         close.addEventListener('click', () => dismiss(key));
         const title = el('div', 'ns-title');
@@ -76,7 +78,7 @@
         if (!entry) return;
         entry.element.remove();
         rendered.delete(batchId);
-        markRead(entry.ids.join(','));
+        run(markRead(entry.ids.join(',')));
         updateDismissAll();
     }
     function updateDismissAll() {
@@ -87,7 +89,7 @@
             dismissAll.addEventListener('click', () => {
                 rendered.forEach(entry => entry.element.remove());
                 rendered.clear();
-                markRead('all');
+                run(markRead('all'));
                 updateDismissAll();
             });
             container.prepend(dismissAll);
@@ -126,10 +128,10 @@
     }
     function start() {
         document.body.append(container);
-        poll();
-        setInterval(() => { if (!document.hidden) poll(); }, POLL_MS);
-        window.addEventListener('net-sentry:notifications-refresh', () => setTimeout(poll, 300));
-        document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+        run(poll());
+        setInterval(() => { if (!document.hidden) run(poll()); }, POLL_MS);
+        window.addEventListener('net-sentry:notifications-refresh', () => setTimeout(() => run(poll()), 300));
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) run(poll()); });
     }
     if (document.body) start(); else document.addEventListener('DOMContentLoaded', start);
 })();

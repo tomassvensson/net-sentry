@@ -4,15 +4,31 @@
  * New content (table refreshes, pagination) is handled automatically. */
 (() => {
     const pad = n => String(n).padStart(2, '0');
-    const zone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { return ''; } })();
+    // Intl formatters are expensive to create, so they are made once, and only when first needed
+    // (pages without timestamps never pay for them).
+    let weekdayNames = null;
+    let zoneName = null;
+    function weekday(date) {
+        if (!weekdayNames) {
+            // Seven names in the browser's language, indexed like Date.getDay() (2023-01-01 was a Sunday).
+            const formatter = new Intl.DateTimeFormat(undefined, {weekday: 'short'});
+            weekdayNames = Array.from({length: 7}, (_, day) => formatter.format(new Date(2023, 0, 1 + day)));
+        }
+        return weekdayNames[date.getDay()];
+    }
+    function zone() {
+        if (zoneName === null) {
+            try { zoneName = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { zoneName = ''; }
+        }
+        return zoneName;
+    }
     function format(date, style = 'datetime') {
         const day = date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
         const minute = pad(date.getHours()) + ':' + pad(date.getMinutes());
-        const weekday = date.toLocaleDateString(undefined, {weekday: 'short'});
         switch (style) {
             case 'short': return pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' + minute;
             case 'minute': return day + ' ' + minute;
-            case 'weekday': return weekday + ' ' + day + ' ' + minute;
+            case 'weekday': return weekday(date) + ' ' + day + ' ' + minute;
             default: return day + ' ' + minute + ':' + pad(date.getSeconds());
         }
     }
@@ -28,14 +44,31 @@
             const date = new Date(element.dateTime);
             if (Number.isNaN(date.getTime())) return;
             element.textContent = format(date, element.dataset.style);
-            element.title = format(date, 'weekday') + (zone ? ' (' + zone + ')' : '');
+            element.dataset.localTitle = '';  // tooltip is built on first hover/focus (see below)
         });
         root.querySelectorAll('[data-local-title]').forEach(element => {
-            if (!element.dataset.titleTemplate) element.dataset.titleTemplate = element.title;
-            element.title = localiseText(element.dataset.titleTemplate);
+            if (element.dataset.titleTemplate === undefined) element.dataset.titleTemplate = element.title;
+            delete element.dataset.titleDone;
         });
     }
-    window.NetSentryTime = {format, localiseText, zone};
+    function buildTitle(element) {
+        // Weekday names need Intl, which is slow to start: only pay for it when a tooltip is wanted.
+        if (element.dataset.titleDone) return;
+        element.dataset.titleDone = '1';
+        if (element.matches('time.local-time')) {
+            const date = new Date(element.dateTime);
+            if (!Number.isNaN(date.getTime())) element.title = format(date, 'weekday') + (zone() ? ' (' + zone() + ')' : '');
+        } else if (element.dataset.titleTemplate !== undefined) {
+            element.title = localiseText(element.dataset.titleTemplate);
+        }
+    }
+    for (const type of ['mouseover', 'focusin', 'touchstart']) {
+        document.addEventListener(type, event => {
+            const element = event.target.closest && event.target.closest('[data-local-title]');
+            if (element) buildTitle(element);
+        }, {passive: true});
+    }
+    window.NetSentryTime = {format, localiseText, zone};  // zone() returns the IANA time zone name
     function start() {
         localise(document);
         new MutationObserver(mutations => mutations.forEach(m => m.addedNodes.forEach(node => {
