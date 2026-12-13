@@ -101,6 +101,7 @@ _REPORTED_TIME = re.compile(
     r"^(?:<\d{1,3}>)?((?:\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)?|"
     r"[A-Za-z]{3}\s+\d{1,2}\s+\d\d:\d\d:\d\d))"
 )
+_REPORTED_CHANNEL = re.compile(r"\bchannel ?(?:[:=] ?)?(\d{1,3})\b", re.I)
 
 
 def import_radar_events(session: Session, log_text: str, source: str) -> int:
@@ -116,7 +117,7 @@ def import_radar_events(session: Session, log_text: str, source: str) -> int:
             continue
         known.add(fingerprint)
         timestamp = _REPORTED_TIME.match(line)
-        channel = re.search(r"\bchannel\s*[:=]?\s*(\d{1,3})\b", line, re.I)
+        channel = _REPORTED_CHANNEL.search(" ".join(line.split()))
         number = int(channel[1]) if channel else None
         try:
             with session.begin_nested():
