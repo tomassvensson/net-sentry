@@ -113,8 +113,16 @@ jobs:
       - name: Install Playwright browsers
         run: playwright install --with-deps chromium
       - name: Run E2E tests
+        env:
+          # Browser JavaScript line coverage for SonarCloud (see tests/e2e/conftest.py).
+          NET_SENTRY_JS_COVERAGE: coverage-js/lcov.info
         run: |
           pytest tests/e2e/ -m e2e -v --timeout=60
+      - name: Upload JavaScript coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: js-coverage
+          path: coverage-js/lcov.info
 
   lighthouse:
     runs-on: ubuntu-latest
@@ -143,7 +151,7 @@ jobs:
           LHCI_BUILD_CONTEXT__CURRENT_BRANCH: ${{ github.ref_name }}
 
   sonarcloud:
-    needs: test
+    needs: [test, e2e]
     runs-on: ubuntu-latest
     # OIDC identifies the bound repository; fork pull requests cannot request a token.
     if: >-
@@ -162,6 +170,11 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: coverage-report
+      - name: Download JavaScript coverage
+        uses: actions/download-artifact@v8
+        with:
+          name: js-coverage
+          path: coverage-js
       - name: Authenticate to SonarCloud with GitHub OIDC
         id: sonar-auth
         uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
