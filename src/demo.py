@@ -524,6 +524,7 @@ _ALLOWED_DEMO_CHANGES = (
     ("POST", re.compile(r"/api/v1/devices/[^/]+/watch/test")),
 )
 # Devices whose presence the live simulation toggles: (device index, minutes present, minutes away, offset).
+# Index 2 is "Demo Unknown 003" and index 5 is "Demo Tv 006" (names shown in the UI; keep the README in step).
 SIMULATED_DEVICES = ((2, 6, 6, 0), (5, 4, 8, 3))
 SIMULATION_STEP_SECONDS = 20
 
