@@ -48,7 +48,9 @@ class Device(Base):
     # Populated by the optional port scanner; None means not yet scanned.
     open_ports: Mapped[str | None] = mapped_column(Text, nullable=True)
     port_scan_requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    # Set when open_ports holds the result of a scan of all 65,535 TCP ports.
+    # When the configured short port list (quick scan) and all 65,535 TCP ports (full scan) were last
+    # scanned. open_ports holds the result of whichever is newer.
+    quick_port_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     full_port_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Subnet/VLAN label from ping_sweep config, e.g. "office", "IoT".
     network_segment: Mapped[str | None] = mapped_column(String(100), nullable=True)

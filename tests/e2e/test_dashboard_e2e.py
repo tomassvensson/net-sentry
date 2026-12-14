@@ -803,3 +803,26 @@ def test_status_can_be_changed_from_the_device_table(page: Page, base_url: str) 
     expect(icon).to_have_attribute("aria-label", "Status: Cluster 2. Change status")
     page.reload()
     expect(page.locator(f"button.trust-icon[data-status-mac='{mac}']")).to_have_attribute("data-status", "cluster_2")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_device_page_shows_when_ports_were_last_scanned(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    mac = "02:E2:E0:00:00:09"
+    _seed_presence(mac, "Scanned printer")
+    with get_session(_engine) as session:
+        device = session.query(Device).filter_by(mac_address=mac).one()
+        device.open_ports = "631/ipp"
+        device.quick_port_scan_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=2, seconds=5)
+    page.goto(f"{base_url}/devices/{mac}")
+    times = page.locator(".port-scan-times")
+    expect(times.locator(".meta-item").first).to_contain_text(
+        re.compile(r"Last quick scan\s*\d{4}-\d{2}-\d{2} \d{2}:\d{2} \(2m\)")
+    )
+    expect(times.locator(".meta-item").nth(1)).to_have_text(re.compile(r"Last full scan\s*-$"))

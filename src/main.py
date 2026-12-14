@@ -1004,7 +1004,10 @@ def _run_port_scan_phase(
         if port_device is None:
             continue
         port_device.open_ports = encode_open_ports(scan_result.open_ports) if scan_result.open_ports else ""
-        port_device.full_port_scan_at = datetime.now(UTC) if config.port_scan.ports == _FULL_TCP_PORTS else None
+        if config.port_scan.ports == _FULL_TCP_PORTS:
+            port_device.full_port_scan_at = datetime.now(UTC)
+        else:
+            port_device.quick_port_scan_at = datetime.now(UTC)
         port_summary.scanned_hosts += 1
         port_summary.total_open_ports += len(scan_result.open_ports)
 

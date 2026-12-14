@@ -166,7 +166,10 @@ class WebPortScan:
                 if device is None:
                     raise ValueError("Device address changed during scan")
                 device.open_ports = encode_open_ports(ports) if ports else ""
-                device.full_port_scan_at = datetime.now(UTC) if full else None
+                if full:
+                    device.full_port_scan_at = datetime.now(UTC)
+                else:
+                    device.quick_port_scan_at = datetime.now(UTC)
                 device.port_scan_requested_at = None
         except Exception:
             # Keep cached results on errors, and expose failure counts without private identifiers.

@@ -1999,6 +1999,8 @@ def _serialize_device(device: Device) -> dict[str, Any]:
         "open_ports": [{"port": p.port, "service": p.service} for p in decode_open_ports(device.open_ports)],
         "ports_scanned": device.open_ports is not None,
         "port_scan_pending": device.port_scan_requested_at is not None,
+        "quick_port_scan_at": device.quick_port_scan_at.isoformat() if device.quick_port_scan_at else None,
+        "full_port_scan_at": device.full_port_scan_at.isoformat() if device.full_port_scan_at else None,
         "category": device.category,
         "is_whitelisted": device.is_whitelisted,
         "trust_status": get_trust_status(device.trust_status).key,

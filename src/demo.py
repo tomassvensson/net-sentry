@@ -144,6 +144,13 @@ def generate_dataset(seed: int = 42, count: int = 96, anchor: datetime = FIXED_A
                 "wifi_metadata": json.dumps(metadata) if kind == "wifi_client" else None,
                 "open_ports": ports if ip else None,
                 "port_scan_requested_at": _stamp(anchor - timedelta(minutes=5)) if ip and i % 9 == 0 else None,
+                # Quick scans for every scanned device; full scans for some, older or newer than the quick scan.
+                "quick_port_scan_at": _stamp(anchor - timedelta(minutes=2 + i * 37 % 2900))
+                if ip and ports is not None
+                else None,
+                "full_port_scan_at": _stamp(anchor - timedelta(minutes=1 if i % 8 == 1 else 1440 * (1 + i % 9)))
+                if ip and ports is not None and i % 4 == 1
+                else None,
                 "ping_attempts": attempts,
                 "ping_replies": replies,
                 "ping_statistics_started_at": _stamp(first) if attempts else None,
