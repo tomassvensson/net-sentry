@@ -78,6 +78,24 @@ FRITZBOX_PASSWORD=... ASUS_PASSWORD=... python -m src.routers --config config.ya
 prints each router's clients (online first), or what went wrong, and exits with 1 if any router failed. `-v`
 shows debug logging. Names marked "(ignored)" are placeholders that will not be used as device names.
 
+## Raw dump (what does my router report?)
+
+```sh
+FRITZBOX_PASSWORD=... python -m src.routers --config config.yaml --dump
+```
+
+saves, per configured router, a file `router-dump-<router>-<time>.json` with the router's raw answers to a fixed
+list of **read-only** queries (status, DSL line, internet connection, traffic counters, Wi-Fi and host lists, mesh
+topology; ASUS: client lists, AiMesh nodes, WAN, load, firmware). Queries the model does not support are listed
+as failed, which is useful too. It never asks for Wi-Fi passwords, configuration exports, phone books, call lists
+or user accounts. On ASUS it logs in once for the whole dump.
+
+Personal data is masked: MAC addresses keep their manufacturer half and get a running number
+(`DC:E5:5B:00:00:07`), names, SSIDs, serial numbers and user names become `name-01` etc. (the same value always
+gets the same placeholder), public IP addresses become `public-ip-1`; private addresses are kept. The FRITZ!Box
+event log is left out unless you add `--include-log` (it is free text and may contain names). Look through the
+file before sharing it. `--unmasked` keeps everything, for local use only; `--out DIR` chooses the directory.
+
 ## Adding another router type (contributors)
 
 1. Create `src/routers/<type>.py` with `fetch_clients(router: RouterConfig) -> list[RouterClient]`. Use

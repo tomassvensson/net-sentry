@@ -95,20 +95,28 @@ def _auth_handlers(router: RouterConfig, base: str) -> list[urllib.request.BaseH
     return [urllib.request.HTTPDigestAuthHandler(manager)]
 
 
-def _soap(router: RouterConfig, base: str, action: str, arguments: dict[str, str] | None = None) -> dict[str, str]:
-    """Call a Hosts:1 action; returns the response arguments by element name."""
+def _soap(
+    router: RouterConfig,
+    base: str,
+    action: str,
+    arguments: dict[str, str] | None = None,
+    *,
+    service: str = SERVICE,
+    control_url: str = CONTROL_URL,
+) -> dict[str, str]:
+    """Call a TR-064 action (default: of the Hosts:1 service); returns the response arguments by element name."""
     args = "".join(f"<{name}>{escape(value)}</{name}>" for name, value in (arguments or {}).items())
     body = (
         '<?xml version="1.0" encoding="utf-8"?>'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
         's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
-        f'<s:Body><u:{action} xmlns:u="{SERVICE}">{args}</u:{action}></s:Body></s:Envelope>'
+        f'<s:Body><u:{action} xmlns:u="{service}">{args}</u:{action}></s:Body></s:Envelope>'
     ).encode()
     response = http_request(
         router,
-        base + CONTROL_URL,
+        base + control_url,
         data=body,
-        headers={"Content-Type": 'text/xml; charset="utf-8"', "SOAPAction": f'"{SERVICE}#{action}"'},
+        headers={"Content-Type": 'text/xml; charset="utf-8"', "SOAPAction": f'"{service}#{action}"'},
         handlers=_auth_handlers(router, base),
         auth_hint=AUTH_HINT,
         allow_error_status=(500,),
