@@ -383,6 +383,7 @@ def _run_single_scan(
         wifi_results, bt_results = _store_scan_results(
             session, scan_data, whitelist, alert_mgr, gap, config, ha_lookup, rescan_ports
         )
+        _apply_identification(session, config, scan_data, ha_lookup)
         _categorize_all_devices(session, whitelist)
         _alert_new_tracked_devices(wifi_results + bt_results, whitelist, alert_mgr)
         presence_monitor.check(session, gap, datetime.now(UTC))
@@ -643,6 +644,43 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
         data.netbios_names = _resolve_netbios(data.arp_devices)
 
     return data
+
+
+def _apply_identification(
+    session: DbSession,
+    config: AppConfig,
+    data: "_ScanData",
+    ha_lookup: dict[str, HaDevice],
+) -> None:
+    """Gather identification evidence for this cycle's network devices and update their name, OS and model."""
+    from src import identity
+    from src.device_signatures import dns_evidence, port_evidence, ttl_evidence
+    from src.identification import Target, get_identifier
+
+    network = {dev.mac_address: dev for dev in data.arp_devices + data.ping_sweep_devices if dev.ip_address}
+    if not network:
+        return
+    try:
+        collected = get_identifier(config).collect([Target(mac, dev.ip_address) for mac, dev in network.items()])
+    except Exception:
+        logger.exception("Device identification failed; keeping earlier evidence.")
+        collected = {}
+    devices = session.query(Device).filter(Device.mac_address.in_(list(network))).all()
+    now = datetime.now(UTC)
+    for device in devices:
+        dev = network[device.mac_address]
+        items: list[identity.Evidence | None] = list(collected.get(device.mac_address, []))
+        ha = enrich_from_ha(dev.mac_address, dev.ip_address, ha_lookup)
+        if ha and ha.friendly_name:
+            items.append(identity.Evidence("ha", name=ha.friendly_name, detail=f"area: {ha.area}" if ha.area else None))
+        items.append(dns_evidence("netbios", data.netbios_names.get(dev.ip_address), dev.ip_address))
+        # This computer's own resolver, unless the router's DNS answered (now or in an earlier cycle).
+        has_dns = any(item and item.source == "dns" for item in items) or "dns" in identity.load(device.identity)
+        if dev.hostname and not has_dns:
+            items.append(dns_evidence("dns", dev.hostname, dev.ip_address))
+        items.append(port_evidence(device.open_ports))
+        items.append(ttl_evidence(device.ping_ttl))
+        identity.apply(device, [item for item in items if item is not None], now)
 
 
 def _merge_network_devices_by_mac(
@@ -1510,7 +1548,8 @@ def _categorize_all_devices(session: DbSession, whitelist: WhitelistManager) -> 
         session: Database session.
         whitelist: Whitelist manager for custom categories.
     """
-    devices = session.query(Device).filter(Device.category.is_(None)).all()
+    # Unknown devices are looked at again: identification may have found a name or model since.
+    devices = session.query(Device).filter(Device.category.is_(None) | (Device.category == "unknown")).all()
     for device in devices:
         entry = whitelist.get_entry(device.mac_address)
         if entry and entry.category:
