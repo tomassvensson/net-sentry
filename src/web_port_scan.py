@@ -9,8 +9,10 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.engine import Engine
 
+from src import identity
 from src.config import PortScanConfig
 from src.database import get_session
+from src.device_signatures import port_evidence
 from src.models import Device, VisibilityWindow
 from src.network_latency import ping_latency, record_ping
 from src.port_scanner import OpenPort, encode_open_ports, scan_host_ports
@@ -172,6 +174,7 @@ class WebPortScan:
                     device.quick_port_scan_at = datetime.now(UTC)
                 device.port_scan_requested_at = None
                 device.keep_activity_time()
+                _apply_port_evidence(device)
         except Exception:
             # Keep cached results on errors, and expose failure counts without private identifiers.
             failed = True
@@ -183,3 +186,9 @@ class WebPortScan:
 
 
 web_port_scan = WebPortScan()
+
+
+def _apply_port_evidence(device: Device) -> None:
+    """Use the new scan result for identification right away instead of in the next collector cycle."""
+    evidence = port_evidence(device.open_ports)
+    identity.apply(device, [evidence] if evidence else [], clear=() if evidence else ("ports",))

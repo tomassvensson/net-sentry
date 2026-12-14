@@ -86,3 +86,13 @@ def test_load_tolerates_bad_json_and_describe_orders_by_trust():
     assert rows[0]["label"] == "Router client list"
     assert rows[1]["seen"] == "2026-12-01T10:00:00+00:00"
     assert describe(None) == []
+
+
+def test_apply_can_clear_a_source():
+    device = _device()
+    apply(device, [Evidence("ports", category="tv", detail="open 8009"), Evidence("ttl", os="Windows")], T1)
+    apply(device, [], T2, clear=("ports",))
+    assert set(json.loads(device.identity)) == {"ttl"}
+    apply(device, [], T2, clear=("ttl",))
+    assert device.identity is None
+    assert device.os_guess is None

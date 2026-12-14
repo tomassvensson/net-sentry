@@ -122,3 +122,10 @@ def test_dns_names_skip_placeholders(fqdn, expected_name, expected_detail):
         assert evidence is None
     else:
         assert (evidence.source, evidence.name, evidence.detail) == ("dns", expected_name, expected_detail)
+
+
+def test_android_tv_remote_ports_identify_google_tv():
+    evidence = port_evidence("6466/6466,6467/6467,8008/8008,8009/8009,8443/https-alt")
+    assert (evidence.os, evidence.category) == ("Android TV / Google TV", "tv")
+    assert evidence.vendor == "Google"  # from the Google Cast rule
+    assert evidence.detail.startswith("open 6466 (Android TV remote), 6467 (Android TV remote pairing), 8009")

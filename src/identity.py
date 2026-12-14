@@ -125,14 +125,19 @@ def combine(sources: dict[str, dict[str, Any]]) -> Identity:
     )
 
 
-def apply(device: Device, evidence: list[Evidence], now: datetime | None = None) -> Identity:
+def apply(
+    device: Device, evidence: list[Evidence], now: datetime | None = None, clear: tuple[str, ...] = ()
+) -> Identity:
     """Store new evidence on the device and update its name, OS, model, vendor and category.
 
     - The name replaces the current one (evidence names are better than the MAC-derived fallbacks).
     - The vendor is only filled in when the MAC lookup found none (randomized MACs).
     - The category is only set while it is unknown, so whitelist categories are never overwritten.
+
+    ``clear`` drops stored evidence of those sources first (e.g. "ports" after a scan matched no rule).
     """
-    sources = merge(load(device.identity), evidence, now or datetime.now(UTC))
+    stored = {key: value for key, value in load(device.identity).items() if key not in clear}
+    sources = merge(stored, evidence, now or datetime.now(UTC))
     result = combine(sources)
     serialized = json.dumps(sources, sort_keys=True, ensure_ascii=False) if sources else None
     if serialized != device.identity:

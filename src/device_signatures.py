@@ -28,12 +28,14 @@ if TYPE_CHECKING:
     from src.dns_probe import MdnsIdentity
 
 # Ports that the quick scan should include so these rules can match (added to the default port list).
-IDENTIFYING_PORTS = (62078, 7000, 8008, 8009, 5555, 9100, 631, 548, 554, 5000, 1400, 3689)
+IDENTIFYING_PORTS = (62078, 6466, 7000, 8008, 8009, 5555, 9100, 631, 548, 554, 5000, 1400, 3689)
 
 # port -> (description, os, model, vendor, category). Strongest signatures first; the first match decides
 # OS/model/vendor/category, all matches are listed in the detail text.
 PORT_SIGNATURES: dict[int, tuple[str, str | None, str | None, str | None, str | None]] = {
     62078: ("iPhone/iPad sync", "iOS/iPadOS", None, "Apple", CATEGORY_MOBILE),
+    6466: ("Android TV remote", "Android TV / Google TV", None, None, CATEGORY_TV),
+    6467: ("Android TV remote pairing", "Android TV / Google TV", None, None, CATEGORY_TV),
     8009: ("Google Cast", None, "Chromecast / Google TV / Cast speaker", "Google", CATEGORY_TV),
     8008: ("Google Cast (HTTP)", None, None, None, CATEGORY_TV),
     5555: ("Android debugging (ADB)", "Android", None, None, CATEGORY_TV),

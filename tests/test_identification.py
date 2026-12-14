@@ -187,3 +187,30 @@ def test_ttl_32_while_asleep_keeps_the_os_seen_while_awake(db_session):
         _apply_identification(db_session, AppConfig(), data, {})
     assert device.os_guess.startswith("Linux/Android/Apple")
     assert json.loads(device.identity)["ttl"]["detail"] == "ping reply TTL 64"
+
+
+def test_port_evidence_is_cleared_when_ports_no_longer_match(db_session):
+    from src.main import _apply_identification, _ScanData
+
+    device = Device(mac_address=PHONE.mac, device_type="network", ip_address=PHONE.ip, open_ports="62078/62078")
+    db_session.add(device)
+    db_session.flush()
+    data = _ScanData()
+    data.arp_devices = [NetworkDevice(PHONE.ip, PHONE.mac)]
+    with patch("src.identification.get_identifier", side_effect=RuntimeError("off")):
+        _apply_identification(db_session, AppConfig(), data, {})
+        assert "ports" in json.loads(device.identity)
+        device.open_ports = "22/ssh"
+        _apply_identification(db_session, AppConfig(), data, {})
+    assert device.identity is None
+
+
+def test_web_port_scan_result_is_used_for_identification_at_once():
+    from src.web_port_scan import _apply_port_evidence
+
+    device = Device(mac_address=PHONE.mac, device_type="network", category="unknown", open_ports="8009/8009")
+    _apply_port_evidence(device)
+    assert device.category == "tv"
+    device.open_ports = ""
+    _apply_port_evidence(device)
+    assert device.identity is None

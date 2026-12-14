@@ -41,7 +41,7 @@ one short UDP query each, in parallel. Routers are read at most every 10 minutes
   work.
 - **Port signatures** only apply when port scanning is enabled (`port_scan.enabled`). The default port list
   includes the identifying ports; if your `config.yaml` sets `port_scan.ports`, add
-  `62078, 7000, 8008, 8009, 5555, 9100, 631, 548, 554, 5000, 1400, 3689`.
+  `62078, 6466, 7000, 8008, 8009, 5555, 9100, 631, 548, 554, 5000, 1400, 3689`.
 - **Firewall:** allow outgoing UDP 53, 5353, 5355 and 3702 and the replies, and incoming UDP 67 for the listener.
 
 ## Ping TTL

@@ -684,7 +684,8 @@ def _apply_identification(
         if ttl is not None and ttl.os is None and identity.load(device.identity).get("ttl", {}).get("os"):
             ttl = None  # a sleeping device's TTL 32 must not erase the OS family seen while it was awake
         items.append(ttl)
-        identity.apply(device, [item for item in items if item is not None], now)
+        stale = ("ports",) if ports is None and device.open_ports is not None else ()
+        identity.apply(device, [item for item in items if item is not None], now, clear=stale)
 
 
 def _merge_network_devices_by_mac(
