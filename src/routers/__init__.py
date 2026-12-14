@@ -72,13 +72,34 @@ def is_placeholder_name(name: str | None, client: RouterClient | None = None) ->
     return bool(client is not None and client.ip and text == client.ip.replace(".", "-"))
 
 
-def router_evidence(client: RouterClient) -> Evidence:
-    """What the router's client list says about one device (source ``"router"``)."""
+def router_evidence(client: RouterClient, ambiguous: bool = False) -> Evidence:
+    """What the router's client list says about one device (source ``"router"``).
+
+    ``ambiguous``: the router shows this name for other devices too (see :func:`router_evidence_by_mac`), so it
+    is mentioned in the detail but not used as the device name.
+    """
     parts = [client.connection] if client.connection else []
     parts.append("online" if client.online else "offline")
-    return Evidence(
-        source="router",
-        name=None if is_placeholder_name(client.name, client) else (client.name or "").strip(),
-        vendor=client.vendor or None,
-        detail=f"{client.router}: {', '.join(parts)}",
-    )
+    name = None if is_placeholder_name(client.name, client) else (client.name or "").strip() or None
+    detail = f"{client.router}: {', '.join(parts)}"
+    if name and ambiguous:
+        detail += f"; name '{name}' not used: the router shows it for devices of different makers"
+        name = None
+    return Evidence(source="router", name=name, vendor=client.vendor or None, detail=detail)
+
+
+def router_evidence_by_mac(clients: list[RouterClient]) -> dict[str, Evidence]:
+    """Evidence for a whole client list.
+
+    Routers sometimes show one name for several devices (ASUS keeps names it learned for an address or an
+    earlier device). A name shared by clients whose known manufacturers differ is not trusted; a name shared by
+    devices of one maker (two Apple devices called "iPhone") is kept.
+    """
+    makers: dict[str, set[str]] = {}
+    for client in clients:
+        if client.name and not is_placeholder_name(client.name, client) and client.vendor:
+            makers.setdefault(client.name.strip().lower(), set()).add(client.vendor.strip().lower())
+    return {
+        client.mac: router_evidence(client, len(makers.get((client.name or "").strip().lower(), ())) > 1)
+        for client in clients
+    }

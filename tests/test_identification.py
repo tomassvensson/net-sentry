@@ -214,3 +214,23 @@ def test_web_port_scan_result_is_used_for_identification_at_once():
     device.open_ports = ""
     _apply_port_evidence(device)
     assert device.identity is None
+
+
+def test_router_names_shared_by_different_makers_are_not_used():
+    from src.routers import RouterClient, router_evidence_by_mac
+
+    def client(mac, name, vendor):
+        return RouterClient(mac, None, name, True, "Wi-Fi 5 GHz", vendor, "ZenWiFi")
+
+    clients = [
+        client("58:B5:68:44:86:39", "cu2-273W3FBR", "SECURITAS DIRECT ESPAÑA, SAU"),
+        client("AE:C6:9F:53:64:AF", "cu2-273W3FBR", None),
+        client("36:15:10:29:7E:D7", "cu2-273W3FBR", "Apple, Inc."),
+        client("6E:24:3B:0F:89:71", "iPhone", "Apple, Inc."),
+        client("C6:AF:72:C7:16:C1", "iPhone", "Apple, Inc."),
+    ]
+    evidence = router_evidence_by_mac(clients)
+    assert evidence["AE:C6:9F:53:64:AF"].name is None
+    assert "name 'cu2-273W3FBR' not used" in evidence["AE:C6:9F:53:64:AF"].detail
+    assert evidence["58:B5:68:44:86:39"].vendor == "SECURITAS DIRECT ESPAÑA, SAU"
+    assert evidence["6E:24:3B:0F:89:71"].name == "iPhone"  # same maker: kept

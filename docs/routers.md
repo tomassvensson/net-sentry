@@ -61,6 +61,10 @@ logs in, reads the list and logs out, which can end a web interface session open
 session can make a query fail). The collector therefore reads each router at most every 10 minutes, whatever
 the scan interval; still expect to log in again in the browser occasionally. Too many failed logins lock the login for a few minutes.
 
+ASUS routers sometimes show one name for several devices (names they learned for an address or an earlier
+device). A name the list shows for devices of different makers is therefore not used as a device name; it is
+only mentioned in the details. A name shared by devices of one maker (two Apple devices called "iPhone") is used.
+
 Connection types come from the router's radio number: "LAN", "Wi-Fi 2.4 GHz", "Wi-Fi 5 GHz",
 "Wi-Fi 5 GHz-2/6 GHz" (second 5 GHz radio on tri-band models such as the XT8, 6 GHz on Wi-Fi 6E/7 models) and
 "Guest Wi-Fi".

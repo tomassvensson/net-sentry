@@ -200,7 +200,7 @@ class Identifier:
 
 def _poll_router(router: RouterConfig) -> dict[str, Evidence]:
     """Evidence by MAC from one router's client list; {} (and a log line) when the router cannot be read."""
-    from src.routers import RouterError, fetch_router_clients, router_evidence
+    from src.routers import RouterError, fetch_router_clients, router_evidence_by_mac
 
     try:
         clients = fetch_router_clients(router)
@@ -211,7 +211,7 @@ def _poll_router(router: RouterConfig) -> dict[str, Evidence]:
         logger.exception("%s: unexpected error reading the client list", router.label)
         return {}
     logger.info("%s: %d client(s) in the router's list.", router.label, len(clients))
-    return {client.mac: router_evidence(client) for client in clients}
+    return router_evidence_by_mac(clients)
 
 
 def _router_dns(ip: str, servers: list[str], timeout: float) -> Evidence | None:
