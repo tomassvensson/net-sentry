@@ -678,8 +678,12 @@ def _apply_identification(
         has_dns = any(item and item.source == "dns" for item in items) or "dns" in identity.load(device.identity)
         if dev.hostname and not has_dns:
             items.append(dns_evidence("dns", dev.hostname, dev.ip_address))
-        items.append(port_evidence(device.open_ports))
-        items.append(ttl_evidence(device.ping_ttl))
+        ports = port_evidence(device.open_ports)
+        items.append(ports)
+        ttl = ttl_evidence(device.ping_ttl)
+        if ttl is not None and ttl.os is None and identity.load(device.identity).get("ttl", {}).get("os"):
+            ttl = None  # a sleeping device's TTL 32 must not erase the OS family seen while it was awake
+        items.append(ttl)
         identity.apply(device, [item for item in items if item is not None], now)
 
 

@@ -170,3 +170,20 @@ def test_collector_survives_identifier_failure(db_session):
     with patch("src.identification.get_identifier", side_effect=RuntimeError("boom")):
         _apply_identification(db_session, AppConfig(), data, {})
     assert db_session.query(Device).one().os_guess == "Windows (TTL 128 family)"
+
+
+def test_ttl_32_while_asleep_keeps_the_os_seen_while_awake(db_session):
+    from src.main import _apply_identification, _ScanData
+
+    device = Device(mac_address=PHONE.mac, device_type="network", ip_address=PHONE.ip, ping_ttl=64)
+    db_session.add(device)
+    db_session.flush()
+    data = _ScanData()
+    data.arp_devices = [NetworkDevice(PHONE.ip, PHONE.mac)]
+    with patch("src.identification.get_identifier", side_effect=RuntimeError("off")):
+        _apply_identification(db_session, AppConfig(), data, {})
+        assert device.os_guess.startswith("Linux/Android/Apple")
+        device.ping_ttl = 32
+        _apply_identification(db_session, AppConfig(), data, {})
+    assert device.os_guess.startswith("Linux/Android/Apple")
+    assert json.loads(device.identity)["ttl"]["detail"] == "ping reply TTL 64"

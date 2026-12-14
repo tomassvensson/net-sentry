@@ -38,13 +38,28 @@ def test_default_quick_scan_includes_identifying_ports():
 
 
 @pytest.mark.parametrize(
-    "ttl,family",
-    [(64, "Linux/Android/Apple"), (63, "Linux/Android/Apple"), (128, "Windows"), (127, "Windows"), (255, "Network")],
+    "ttl,family,detail",
+    [
+        (64, "Linux/Android/Apple", "ping reply TTL 64"),
+        (63, "Linux/Android/Apple", "ping reply TTL 63, 1 router hop away"),
+        (128, "Windows", "ping reply TTL 128"),
+        (125, "Windows", "ping reply TTL 125, 3 router hops away"),
+        (255, "Network", "ping reply TTL 255"),
+    ],
 )
-def test_ttl_families(ttl, family):
+def test_ttl_families_and_router_hops(ttl, family, detail):
     evidence = ttl_evidence(ttl)
     assert evidence.os.startswith(family)
-    assert evidence.detail == f"ping reply TTL {ttl}"
+    assert evidence.detail == detail
+
+
+def test_ttl_32_is_not_counted_as_64_minus_32_hops():
+    evidence = ttl_evidence(32)
+    assert evidence.os is None
+    assert "sleeping device's Wi-Fi chip" in evidence.detail
+    low = ttl_evidence(20)
+    assert low.os is None
+    assert "unusual" in low.detail
 
 
 @pytest.mark.parametrize("ttl", [None, 0, 256])

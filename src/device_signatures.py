@@ -65,17 +65,38 @@ def port_evidence(open_ports: str | None) -> Evidence | None:
     return Evidence("ports", os=first(1), model=first(2), vendor=first(3), category=first(4), detail=detail)
 
 
+# Starting TTLs in use: replies arrive with the start value minus one per router on the way. Mesh nodes,
+# access points and switches do not count (they bridge, not route), so on a home network hops are usually 0.
+_TTL_FAMILIES = (
+    (64, "Linux/Android/Apple (TTL 64 family)"),
+    (128, "Windows (TTL 128 family)"),
+    (255, "Network equipment (TTL 255 family)"),
+)
+TTL_LOW_POWER = 32
+
+
 def ttl_evidence(ttl: int | None) -> Evidence | None:
-    """OS family from a ping reply's TTL. Hosts start at 64, 128 or 255 and each router hop subtracts one."""
+    """OS family from a ping reply's TTL, and how many routers lie in between.
+
+    A reply with TTL 32 is not counted as "64 minus 32 hops" (impossible on a LAN): 32 is the start value of
+    some embedded network stacks and very old Windows, and is also seen from devices whose Wi-Fi chip answers
+    pings while the device sleeps. It gives no OS (see ``keep_os`` in the collector).
+    """
     if ttl is None or not 0 < ttl <= 255:
         return None
-    if ttl <= 64:
-        family = "Linux/Android/Apple (TTL 64 family)"
-    elif ttl <= 128:
-        family = "Windows (TTL 128 family)"
-    else:
-        family = "Network equipment (TTL 255 family)"
-    return Evidence("ttl", os=family, detail=f"ping reply TTL {ttl}")
+    if ttl == TTL_LOW_POWER:
+        return Evidence(
+            "ttl",
+            detail="ping reply TTL 32: a sleeping device's Wi-Fi chip answering, an embedded system or old Windows",
+        )
+    start, family = next((start, family) for start, family in _TTL_FAMILIES if ttl <= start)
+    hops = start - ttl
+    if ttl < TTL_LOW_POWER:
+        return Evidence("ttl", detail=f"ping reply TTL {ttl}: unusual start value or many routers away")
+    detail = f"ping reply TTL {ttl}"
+    if hops:
+        detail += f", {hops} router hop{'s' if hops > 1 else ''} away"
+    return Evidence("ttl", os=family, detail=detail)
 
 
 # Apple model identifier prefix -> (friendly family, os, category). Longest prefixes first where they overlap.

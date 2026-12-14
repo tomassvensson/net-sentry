@@ -16,7 +16,7 @@ Net Sentry therefore asks several other sources and combines what they say. Each
 | LLMNR | Windows names, also with NetBIOS off | UDP 5355 | `identification.llmnr` |
 | Reverse DNS | names the router registered for its DHCP clients (e.g. `pixel-7.fritz.box`) | UDP 53 to the router | `identification.router_dns` |
 | Open TCP ports | device kind, e.g. 62078 → iPhone/iPad, 8009 → Google Cast, 9100 → printer | port scanning enabled | `port_scan` |
-| Ping TTL | OS family: 64 Linux/Android/Apple, 128 Windows, 255 network gear | ping enabled | `scan.network_ping_enabled` |
+| Ping TTL | OS family: 64 Linux/Android/Apple, 128 Windows, 255 network gear; router hops | ping enabled | `scan.network_ping_enabled` |
 
 **How the results are combined.** For each detail the most trusted source that reported it wins, in the order of
 the table: names a person typed (Home Assistant, router) beat names devices report about themselves. Evidence is
@@ -43,6 +43,18 @@ one short UDP query each, in parallel. Routers are read at most every 10 minutes
   includes the identifying ports; if your `config.yaml` sets `port_scan.ports`, add
   `62078, 7000, 8008, 8009, 5555, 9100, 631, 548, 554, 5000, 1400, 3689`.
 - **Firewall:** allow outgoing UDP 53, 5353, 5355 and 3702 and the replies, and incoming UDP 67 for the listener.
+
+## Ping TTL
+
+Replies arrive with the sender's start value (64, 128 or 255) minus one per **router** on the way. Mesh nodes,
+access points, repeaters and switches do not count, so on a home network the hop count is normally 0 and a
+device behind a mesh node looks the same as one next to the main router; the hop count only shows routing
+boundaries (a second router in router mode, a guest network, a VLAN). Where a device sits in the mesh is only
+known to the router.
+
+A TTL of **32** is not "64 minus 32 hops": it is the start value of some embedded network stacks and very old
+Windows, and it is also seen from devices that are asleep while their Wi-Fi chip answers pings (typically with
+slow, irregular replies). It sets no OS, and it does not replace an OS family seen while the device was awake.
 
 ## Limits
 
