@@ -13,9 +13,9 @@ from src.network_latency import PingResult, measure_network_latency, ping_latenc
 @pytest.mark.parametrize(
     "output,expected",
     [
-        ("Reply from 192.168.1.1: bytes=32 time<1ms TTL=64", (1.0, True)),
-        ("Antwort von 192.168.1.1: Bytes=32 Zeit=12ms TTL=64", (12.0, False)),
-        ("64 bytes from 192.168.1.1: icmp_seq=1 ttl=64 time=0.234 ms", (0.234, False)),
+        ("Reply from 192.168.1.1: bytes=32 time<1ms TTL=128", (1.0, True, True, 128)),
+        ("Antwort von 192.168.1.1: Bytes=32 Zeit=12ms TTL=64", (12.0, False, True, 64)),
+        ("64 bytes from 192.168.1.1: icmp_seq=1 ttl=63 time=0.234 ms", (0.234, False, True, 63)),
         ("64 bytes: time=1,25 ms", (1.25, False)),
         ("Destination host unreachable.", (None, False)),
     ],

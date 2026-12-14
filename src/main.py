@@ -1135,6 +1135,8 @@ def _upsert_network_device(
         device.ping_rtt_ms = None
         device.ping_rtt_upper_bound = None
         device.ping_checked_at = None
+    if arp_dev.ping_ttl is not None:
+        device.ping_ttl = arp_dev.ping_ttl
     if arp_dev.ping_checked_at is not None:
         record_ping(
             session,

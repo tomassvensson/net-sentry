@@ -42,6 +42,7 @@ class NetworkDevice:
     ping_checked_at: datetime | None = None
     ping_attempts: int = 0
     ping_replies: int = 0
+    ping_ttl: int | None = None
 
     def __post_init__(self) -> None:
         """Post-initialization: look up vendor and check for randomization."""
