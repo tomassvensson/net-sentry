@@ -71,7 +71,14 @@ class PortScanConfig:
     """
 
     enabled: bool = False
-    ports: list[int] = field(default_factory=lambda: [21, 22, 23, 25, 53, 80, 443, 445, 3389, 8080, 8443])
+    # The second line holds ports that identify device kinds (iPhone sync, Google Cast, AirPlay, printers, …);
+    # see src/device_signatures.py.
+    ports: list[int] = field(
+        default_factory=lambda: (
+            [21, 22, 23, 25, 53, 80, 443, 445, 3389, 8080, 8443]
+            + [62078, 7000, 8008, 8009, 5555, 9100, 631, 548, 554, 5000, 1400, 3689]
+        )
+    )
     timeout_seconds: float = 0.5
     max_workers: int = 20  # Concurrent port probes per host.
     host_workers: int = 4  # Concurrent hosts scanned during the port phase.

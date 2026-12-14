@@ -175,7 +175,10 @@ api:
 port_scan:
   enabled: false
   # Ports to check on each discovered network device.
-  ports: [21, 22, 23, 25, 53, 80, 443, 445, 3389, 8080, 8443]
+  # The second group identifies device kinds (iPhone sync, Google Cast, AirPlay, printers, ...), see
+  # docs/device-identification.md.
+  ports: [21, 22, 23, 25, 53, 80, 443, 445, 3389, 8080, 8443,
+          62078, 7000, 8008, 8009, 5555, 9100, 631, 548, 554, 5000, 1400, 3689]
   # Per-port connect timeout (seconds). Keep low to avoid slowing down scans.
   timeout_seconds: 0.5
   # Max concurrent port probes per host.
