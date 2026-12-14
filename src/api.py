@@ -64,8 +64,9 @@ from src.auth import (
 )
 from src.categorizer import CATEGORY_LABELS, get_category_icon, get_category_label
 from src.database import get_session, init_database, purge_old_windows
-from src.device_status import TRUST_STATUSES, get_trust_status
+from src.device_status import TRUST_STATUSES, TrustStatusKey, get_trust_status
 from src.export_utils import sanitize_csv_value
+from src.identity import describe as identity_rows
 from src.models import (
     Device,
     NearbyDevice,
@@ -118,6 +119,7 @@ templates.env.filters["can_scan"] = can_scan
 templates.env.filters["category_label"] = get_category_label
 templates.env.filters["category_icon"] = get_category_icon
 templates.env.filters["trust_status"] = get_trust_status
+templates.env.filters["identity_rows"] = identity_rows
 
 
 def _static_text(relative_path: str) -> Markup:
@@ -191,7 +193,6 @@ DashboardSort = Literal[
     "port_scan",
     "status",
 ]
-TrustStatusKey = Literal["not_set", "known", "guest", "unknown", "suspicious"]
 _MAX_PRESENCE_RANGE = timedelta(days=371)
 
 # Rate limiter (key by client IP)
@@ -602,6 +603,7 @@ def start_port_scan(
     for device in devices:
         if device.ip_address and can_scan(device.ip_address):
             device.port_scan_requested_at = requested_at
+            device.keep_activity_time()
     try:
         session.commit()  # Background workers use their own sessions.
     except Exception:
@@ -870,6 +872,7 @@ def update_device_notes(
         device.label = label or None
     if notes is not None:
         device.notes = notes or None
+    device.keep_activity_time()
     session.commit()
     return {"mac_address": mac_address, "label": device.label, "notes": device.notes}
 
@@ -888,9 +891,17 @@ def update_device_status(
     if device is None:
         raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
     device.trust_status = status
+    device.keep_activity_time()
     session.commit()
     info = get_trust_status(status)
-    return {"mac_address": mac_address, "trust_status": info.key, "label": info.label, "icon": info.icon}
+    return {
+        "mac_address": mac_address,
+        "trust_status": info.key,
+        "label": info.label,
+        "icon": info.icon,
+        "description": info.description,
+        "tone": info.tone,
+    }
 
 
 def _serialize_watch(watch: PresenceWatch | None) -> dict[str, Any] | None:
@@ -1203,6 +1214,7 @@ async def upload_device_photo(
 
     relative_url = f"/media/photos/{safe_filename}"
     device.photo_path = relative_url
+    device.keep_activity_time()
     session.commit()
     return {"photo_url": relative_url}
 
@@ -1479,12 +1491,17 @@ def device_detail_page(
     total_windows = windows_query.count()
     windows = windows_query.offset((page - 1) * page_size).limit(page_size).all()
     pages = (total_windows + page_size - 1) // page_size
+    from src.device_match import find_similar_devices, last_seen_by_mac
+
+    similar = find_similar_devices(session, device)
 
     return templates.TemplateResponse(
         request=request,
         name="device_detail.html",
         context={
             "device": device,
+            "similar_devices": similar,
+            "similar_last_seen": last_seen_by_mac(session, [s.mac_address for s in similar]),
             "wifi": _wifi_context(device, session),
             "watch": session.query(PresenceWatch).filter_by(mac_address=device.mac_address).first(),
             "channel_labels": CHANNEL_LABELS,
@@ -1993,6 +2010,8 @@ def _serialize_device(device: Device) -> dict[str, Any]:
         "open_ports": [{"port": p.port, "service": p.service} for p in decode_open_ports(device.open_ports)],
         "ports_scanned": device.open_ports is not None,
         "port_scan_pending": device.port_scan_requested_at is not None,
+        "quick_port_scan_at": device.quick_port_scan_at.isoformat() if device.quick_port_scan_at else None,
+        "full_port_scan_at": device.full_port_scan_at.isoformat() if device.full_port_scan_at else None,
         "category": device.category,
         "is_whitelisted": device.is_whitelisted,
         "trust_status": get_trust_status(device.trust_status).key,

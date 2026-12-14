@@ -2,7 +2,7 @@
 {% for item in devices %}
 <tr>
     {% set trust = item.device.trust_status|trust_status %}
-    <td class="device-status"><a class="trust-icon trust-{{ trust.key }}" href="/devices/{{ item.device.mac_address }}#status" title="{{ trust.label }}: {{ trust.description }}. Change on the device page." aria-label="Status: {{ trust.label }}">{{ trust.icon }}</a>{% if watched_macs and item.device.mac_address in watched_macs %}<span class="watch-bell" title="Presence notifications are on" aria-label="Notifications on">🔔</span>{% endif %}</td>
+    <td class="device-status"><button type="button" class="trust-icon trust-{{ trust.key }} trust-tone-{{ trust.tone }}" data-status-mac="{{ item.device.mac_address }}" data-status-name="{{ item.device.device_name or item.device.ssid or item.device.hostname or item.device.mac_address }}" data-status="{{ trust.key }}" aria-haspopup="menu" aria-expanded="false" title="{{ trust.label }}: {{ trust.description }}. Click to change." aria-label="Status: {{ trust.label }}. Change status">{{ trust.icon }}</button>{% if watched_macs and item.device.mac_address in watched_macs %}<span class="watch-bell" title="Presence notifications are on" aria-label="Notifications on">🔔</span>{% endif %}</td>
     <td><a href="/devices/{{ item.device.mac_address }}" style="color:inherit;text-decoration:underline dotted;"><code>{{ item.device.mac_address }}</code></a></td>
     <td>
         {% if 'wifi' in item.device.device_type %}
@@ -20,7 +20,7 @@
     {% set category = item.device.category or 'unknown' %}
     <td class="device-category" title="Configured or inferred category">{% if 'category_icon' is filter and 'category_label' is filter %}<span aria-hidden="true">{{ category|category_icon }}</span> {{ category|category_label }}{% else %}{{ category.replace('_', ' ').title() }}{% endif %}</td>
     <td class="device-name">{{ item.device.device_name or item.device.ssid or item.device.hostname or '-' }}</td>
-    <td class="device-vendor">{{ item.device.vendor or '-' }}</td>
+    <td class="device-vendor">{% if item.device.vendor %}{{ item.device.vendor }}{% elif item.device.os_guess %}<span class="os-guess" title="No manufacturer known (private MAC address); operating system guessed. Details on the device page.">{{ item.device.os_guess }}</span>{% else %}-{% endif %}</td>
     <td class="device-signal">
         {% if item.device.device_type == 'network' %}
             {% with device = item.device %}{% include "ping_reading.html" %}{% endwith %}

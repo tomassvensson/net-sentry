@@ -71,7 +71,14 @@ class PortScanConfig:
     """
 
     enabled: bool = False
-    ports: list[int] = field(default_factory=lambda: [21, 22, 23, 25, 53, 80, 443, 445, 3389, 8080, 8443])
+    # The second line holds ports that identify device kinds (iPhone sync, Google Cast, AirPlay, printers, …);
+    # see src/device_signatures.py.
+    ports: list[int] = field(
+        default_factory=lambda: (
+            [21, 22, 23, 25, 53, 80, 443, 445, 3389, 8080, 8443]
+            + [62078, 6466, 7000, 8008, 8009, 5555, 9100, 631, 548, 554, 5000, 1400, 3689]
+        )
+    )
     timeout_seconds: float = 0.5
     max_workers: int = 20  # Concurrent port probes per host.
     host_workers: int = 4  # Concurrent hosts scanned during the port phase.
@@ -176,6 +183,57 @@ class PresenceWatchEntry:
     stable_minutes: int = 180
     notify_on_appear: bool = True
     notify_on_disappear: bool = True
+
+
+ROUTER_TYPES = ("fritzbox", "asuswrt")
+
+
+@dataclass
+class RouterConfig:
+    """One router whose client list names devices (see src/routers/).
+
+    ``type``: "fritzbox" (AVM FRITZ!Box via TR-064) or "asuswrt" (ASUS routers and ZenWiFi/AiMesh).
+    The password can come from the environment instead of the file: set ``password_env`` to a variable name.
+    """
+
+    type: str
+    url: str
+    username: str = ""
+    password: str = ""
+    password_env: str = ""
+    verify_tls: bool = False  # Home routers use self-signed certificates.
+    timeout_seconds: float = 10.0
+    name: str = ""  # Shown in logs and on device pages; defaults to the type.
+
+    @property
+    def label(self) -> str:
+        """Name for logs and the UI."""
+        return self.name or {"fritzbox": "FRITZ!Box", "asuswrt": "ASUS router"}.get(self.type, self.type)
+
+    def resolved_password(self) -> str:
+        """The password, read from ``password_env`` when set."""
+        if self.password_env:
+            return os.environ.get(self.password_env, "")
+        return self.password
+
+
+@dataclass
+class IdentificationConfig:
+    """Extra ways to identify devices, mainly those with private (randomized) MAC addresses."""
+
+    # Listen for DHCP requests (UDP port 67) to learn hostnames and the OS. Needs root or
+    # CAP_NET_BIND_SERVICE, and cannot run on a machine that is itself the DHCP server.
+    dhcp_listen: bool = True
+    # Reverse DNS (PTR) queries sent straight to these servers; empty = the default gateway(s), since home
+    # routers register DHCP hostnames in their own DNS.
+    router_dns: bool = True
+    dns_servers: list[str] = field(default_factory=list)
+    mdns_unicast: bool = True  # Ask each device directly (UDP 5353) for its .local name and model.
+    llmnr: bool = True  # Windows name resolution (UDP 5355).
+    wsd: bool = True  # WS-Discovery (UDP 3702): Windows PCs, printers, ONVIF cameras.
+    timeout_seconds: float = 1.0
+    reprobe_minutes: int = 30  # Ask the same device again at most this often.
+    max_workers: int = 32
 
 
 @dataclass
@@ -291,6 +349,8 @@ class AppConfig:
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     port_scan: PortScanConfig = field(default_factory=PortScanConfig)
     home_assistant: HomeAssistantConfig = field(default_factory=HomeAssistantConfig)
+    routers: list[RouterConfig] = field(default_factory=list)
+    identification: IdentificationConfig = field(default_factory=IdentificationConfig)
     json_logging: bool = False
     tracing: TracingConfig = field(default_factory=TracingConfig)
     presence_watches: list[PresenceWatchEntry] = field(default_factory=list)
@@ -335,6 +395,22 @@ def load_config(config_path: str | None = None) -> AppConfig:
     validate_config(config)
 
     return config
+
+
+def _parse_routers(raw_routers: list) -> list[RouterConfig]:
+    """Router entries; unknown keys are rejected so typos do not silently disable a router."""
+    if not isinstance(raw_routers, list):
+        raise ValueError("routers must be a list")
+    routers = []
+    allowed = set(RouterConfig.__dataclass_fields__)
+    for index, entry in enumerate(raw_routers):
+        if not isinstance(entry, dict):
+            raise ValueError(f"routers[{index}] must be a mapping")
+        unknown = set(entry) - allowed
+        if unknown:
+            raise ValueError(f"routers[{index}] has unknown keys: {', '.join(sorted(unknown))}")
+        routers.append(RouterConfig(**entry))
+    return routers
 
 
 def _parse_alert_rules(raw_rules: list) -> list[AlertRule]:
@@ -477,6 +553,16 @@ def _parse_raw_config(raw: dict) -> AppConfig:
 
     if "whitelist" in raw:
         config.whitelist = _parse_whitelist_entries(raw["whitelist"])
+
+    if "routers" in raw:
+        config.routers = _parse_routers(raw["routers"] or [])
+
+    if "identification" in raw:
+        idf = raw["identification"] or {}
+        default_id = config.identification
+        config.identification = IdentificationConfig(
+            **{name: idf.get(name, getattr(default_id, name)) for name in IdentificationConfig.__dataclass_fields__}
+        )
 
     if "mdns" in raw:
         md = raw["mdns"]
@@ -766,6 +852,27 @@ def validate_config(config: AppConfig) -> None:
                     raise ValueError(
                         f"Invalid forwarded proxy peer {peer!r}; use an IP address or CIDR network"
                     ) from exc
+
+    for index, router in enumerate(config.routers):
+        if router.type not in ROUTER_TYPES:
+            raise ValueError(f"routers[{index}].type must be one of {', '.join(ROUTER_TYPES)}")
+        parsed = urlparse(router.url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError(f"routers[{index}].url must be an http:// or https:// URL")
+        if not 1 <= router.timeout_seconds <= 120:
+            raise ValueError(f"routers[{index}].timeout_seconds must be between 1 and 120")
+    ident = config.identification
+    if not 0.1 <= ident.timeout_seconds <= 10:
+        raise ValueError("identification.timeout_seconds must be between 0.1 and 10")
+    if not 1 <= ident.max_workers <= 256:
+        raise ValueError("identification.max_workers must be between 1 and 256")
+    if not 0 <= ident.reprobe_minutes <= 7 * 24 * 60:
+        raise ValueError("identification.reprobe_minutes must be between 0 and 10080")
+    for server in ident.dns_servers:
+        try:
+            ipaddress.ip_address(server)
+        except ValueError as exc:
+            raise ValueError(f"identification.dns_servers: {server!r} is not an IP address") from exc
 
     if config.ping_sweep.max_workers < 1 or config.ping_sweep.max_workers > 256:
         raise ValueError("ping_sweep.max_workers must be between 1 and 256")

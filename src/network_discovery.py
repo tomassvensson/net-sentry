@@ -42,6 +42,7 @@ class NetworkDevice:
     ping_checked_at: datetime | None = None
     ping_attempts: int = 0
     ping_replies: int = 0
+    ping_ttl: int | None = None
 
     def __post_init__(self) -> None:
         """Post-initialization: look up vendor and check for randomization."""
@@ -520,3 +521,48 @@ def _parse_windows_routing_table() -> list[str]:
     discovered = sorted(subnets)
     logger.info("Routing table: discovered %d subnet(s): %s", len(discovered), discovered)
     return discovered
+
+
+def discover_default_gateways() -> list[str]:
+    """IPv4 default gateways from the routing table (Linux ``ip -4 route show default``, Windows ``route print``).
+
+    The gateway is normally the home router, which also answers DNS for the hostnames its DHCP clients sent.
+    """
+    windows = platform.system().lower() == "windows"
+    command = ["route", "print", "-4", "0.0.0.0"] if windows else ["ip", "-4", "route", "show", "default"]
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            encoding=console_encoding(),
+            errors="replace",
+            timeout=10,
+            check=False,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        logger.debug("Could not read default gateways: %s", exc)
+        return []
+    return parse_default_gateways(result.stdout, windows)
+
+
+def parse_default_gateways(output: str, windows: bool) -> list[str]:
+    """Gateway addresses from ``ip route show default`` or ``route print 0.0.0.0`` output, in order."""
+    gateways: list[str] = []
+    for line in output.splitlines():
+        parts = line.split()
+        if windows:
+            # "          0.0.0.0          0.0.0.0     192.168.178.1   192.168.178.20     25"
+            candidate = parts[2] if len(parts) >= 5 and parts[0] == "0.0.0.0" and parts[1] == "0.0.0.0" else None
+        else:
+            # "default via 192.168.178.1 dev eth0 proto dhcp metric 100"
+            candidate = parts[parts.index("via") + 1] if "via" in parts[:-1] and parts[0] == "default" else None
+        if candidate is None:
+            continue
+        try:
+            address = ipaddress.ip_address(candidate)
+        except ValueError:
+            continue
+        if address.version == 4 and str(address) not in gateways:
+            gateways.append(str(address))
+    return gateways

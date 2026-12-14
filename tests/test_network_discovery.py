@@ -8,6 +8,7 @@ from src.network_discovery import (
     _parse_linux_routing_table,
     _parse_windows_routing_table,
     discover_subnets_from_routing_table,
+    parse_default_gateways,
 )
 
 
@@ -196,3 +197,22 @@ class TestDiscoverSubnetsFromRoutingTable:
             result = discover_subnets_from_routing_table()
         mock_lin.assert_called_once()
         assert result == ["10.0.0.0/8"]
+
+
+@pytest.mark.parametrize(
+    "output,windows,expected",
+    [
+        ("default via 192.168.178.1 dev eth0 proto dhcp metric 100\n", False, ["192.168.178.1"]),
+        ("default via 10.0.0.1 dev wlan0\ndefault via 10.0.0.1 dev eth0\n", False, ["10.0.0.1"]),
+        ("default dev ppp0 scope link\n", False, []),
+        (
+            "Active Routes:\nNetwork Destination  Netmask  Gateway  Interface  Metric\n"
+            "          0.0.0.0          0.0.0.0     192.168.50.1   192.168.50.20     25\n",
+            True,
+            ["192.168.50.1"],
+        ),
+        ("          0.0.0.0          0.0.0.0     On-link   192.168.50.20     25\n", True, []),
+    ],
+)
+def test_parse_default_gateways(output, windows, expected):
+    assert parse_default_gateways(output, windows) == expected

@@ -1,6 +1,7 @@
 /* Show server timestamps (stored as UTC) in the browser's time zone, 24-hour clock.
  *  - <time class="local-time" datetime="ISO" data-style="datetime|minute|short">  -> text replaced
  *  - elements with data-local-title: "{t:ISO}" markers in the title are replaced
+ *  - <time class="compact-age" datetime="ISO">  -> text replaced by the age, e.g. "2m", "5h", "3d" (kept current)
  * New content (table refreshes, pagination) is handled automatically. */
 (() => {
     const pad = n => String(n).padStart(2, '0');
@@ -38,8 +39,23 @@
             return Number.isNaN(date.getTime()) ? iso : format(date, 'weekday');
         });
     }
+    const AGE_UNITS = [[525600, 'y'], [43200, 'M'], [1440, 'd'], [60, 'h']];
+    function compactAge(timestamp, now = Date.now()) {
+        const minutes = Math.max(0, (now - timestamp) / 60000);
+        const unit = AGE_UNITS.find(([size]) => minutes >= size) || [1, 'm'];
+        return Math.floor(minutes / unit[0]) + unit[1];
+    }
+    function updateAges(root = document) {
+        if (!root.querySelectorAll) return;
+        const now = Date.now();
+        root.querySelectorAll('time.compact-age').forEach(element => {
+            const timestamp = Date.parse(element.dateTime);
+            if (Number.isFinite(timestamp)) element.textContent = compactAge(timestamp, now);
+        });
+    }
     function localise(root) {
         if (!root.querySelectorAll) return;
+        updateAges(root);
         root.querySelectorAll('time.local-time').forEach(element => {
             const date = new Date(element.dateTime);
             if (Number.isNaN(date.getTime())) return;
@@ -68,9 +84,10 @@
             if (element) buildTitle(element);
         }, {passive: true});
     }
-    window.NetSentryTime = {format, localiseText, zone};  // zone() returns the IANA time zone name
+    window.NetSentryTime = {format, localiseText, zone, compactAge, updateAges};  // zone() returns the IANA time zone name
     function start() {
         localise(document);
+        setInterval(() => updateAges(document), 30000);
         new MutationObserver(mutations => mutations.forEach(m => m.addedNodes.forEach(node => {
             if (node.nodeType !== 1) return;
             if (node.matches && (node.matches('time.local-time') || node.matches('[data-local-title]'))) localise(node.parentNode || node);

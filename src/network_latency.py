@@ -23,6 +23,7 @@ class PingResult:
     rtt_ms: float | None
     upper_bound: bool = False
     attempted: bool = True
+    ttl: int | None = None  # TTL of the reply: hints at the OS family (see src/device_signatures.py)
 
 
 def ping_latency(address: str, timeout: float = 1.0) -> PingResult:
@@ -52,7 +53,8 @@ def ping_latency(address: str, timeout: float = 1.0) -> PingResult:
             # Works with English time=, German Zeit=, and sub-millisecond time<1ms replies.
             match = re.search(r"([=<])\s*(\d+(?:[.,]\d+)?)\s*ms", result.stdout, re.IGNORECASE)
             if match:
-                return PingResult(float(match[2].replace(",", ".")), match[1] == "<")
+                ttl = re.search(r"\bttl[=:]\s*(\d{1,3})\b", result.stdout, re.IGNORECASE)
+                return PingResult(float(match[2].replace(",", ".")), match[1] == "<", ttl=int(ttl[1]) if ttl else None)
         return PingResult(None, attempted=result.returncode in (0, 1))
     except (ValueError, OSError, subprocess.TimeoutExpired):
         pass
@@ -132,6 +134,7 @@ def measure_network_latency(devices: list[NetworkDevice]) -> None:
         if device.ip_address in results:
             result = results[device.ip_address]
             device.ping_rtt_ms, device.ping_rtt_upper_bound = result.rtt_ms, result.upper_bound
+            device.ping_ttl = result.ttl
             device.ping_checked_at = checked_at if result.attempted else None
             device.ping_attempts = int(result.attempted)
             device.ping_replies = int(result.attempted and result.rtt_ms is not None)

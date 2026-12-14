@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 
 from src.api import app, get_db, set_engine
 from src.database import get_session
-from src.device_status import TRUST_STATUS_KEYS, get_trust_status
+from src.device_status import TRUST_STATUS_KEYS, TRUST_STATUSES, get_trust_status
 from src.models import Base, CollectorRun, Device, VisibilityWindow
 from src.presence_calendar import (
     ABSENT,
@@ -140,7 +140,8 @@ def _patch_status(client, mac: str, status: str):
 
 def test_new_devices_default_to_not_set(client):
     assert client.get(f"/api/v1/devices/{MAC}").json()["trust_status"] == "not_set"
-    assert "trust-not_set" in client.get("/").text
+    assert f'data-status-mac="{MAC}"' in client.get("/").text
+    assert 'data-status="not_set"' in client.get("/api/v1/devices-table").text
 
 
 @pytest.mark.parametrize("status", TRUST_STATUS_KEYS)
@@ -150,9 +151,42 @@ def test_status_can_be_set_and_is_shown(client, status):
     assert response.json()["trust_status"] == status
     assert client.get(f"/api/v1/devices/{MAC}").json()["trust_status"] == status
     info = get_trust_status(status)
-    assert f"trust-{status}" in client.get("/").text
+    assert response.json()["tone"] == info.tone
+    assert response.json()["description"] == info.description
+    assert f'data-status="{status}"' in client.get("/api/v1/devices-table").text
     assert f'id="status-{status}" value="{status}" checked' in client.get(f"/devices/{MAC}").text
     assert info.icon in client.get("/api/v1/devices-table").text
+
+
+def test_status_choices_cover_requested_groups():
+    labels = [status.label for status in TRUST_STATUSES]
+    assert len(labels) == len(set(labels)) == 20
+    assert {"Business", "Cluster 1", "Cluster 2", "Office"} <= set(labels)
+    assert {status.tone for status in TRUST_STATUSES} <= {"unset", "good", "work", "group", "info", "neutral", "bad"}
+    assert all(len(status.key) <= 20 for status in TRUST_STATUSES)  # devices.trust_status is VARCHAR(20)
+
+
+def test_dashboard_offers_every_status_in_the_quick_picker(client):
+    page = client.get("/").text
+    assert 'id="status-menu"' in page
+    for status in TRUST_STATUSES:
+        assert f'data-status-option="{status.key}"' in page
+    assert "/static/js/status-picker.js" in page
+
+
+def test_operator_edits_do_not_move_a_device_up_the_default_order(client, engine):
+    earlier = datetime(2026, 1, 1, 12, 0)
+    with get_session(engine) as session:
+        session.query(Device).filter_by(mac_address=MAC).update({"updated_at": earlier})
+    assert _patch_status(client, MAC, "cluster_1").status_code == 200
+    csrf = client.cookies.get("csrftoken")
+    response = client.patch(
+        f"/api/v1/devices/{MAC}/notes", data={"label": "Desk", "notes": "n"}, headers={"X-CSRFToken": csrf}
+    )
+    assert response.status_code == 200
+    body = client.get(f"/api/v1/devices/{MAC}").json()
+    assert (body["trust_status"], body["label"]) == ("cluster_1", "Desk")
+    assert body["updated_at"] == earlier.isoformat()
 
 
 def test_status_rejects_unknown_values_and_devices(client):

@@ -297,7 +297,36 @@ def test_full_port_scan_scans_all_ports_and_marks_device(client, engine):
         device = session.query(Device).filter_by(mac_address=MAC).one()
         assert device.open_ports == "32400/32400"
         assert device.full_port_scan_at is not None
-    assert "full scan of all 65,535 TCP ports" in client.get(f"/devices/{MAC}").text
+        assert device.quick_port_scan_at is None
+    page = client.get(f"/devices/{MAC}").text
+    assert "full scan of all 65,535 TCP ports" in page
+    assert "Last full scan</span><span><time" in page
+    assert "Last quick scan</span><span>-</span>" in page
+
+
+def test_quick_port_scan_records_its_time_and_keeps_the_full_scan_time(client, engine):
+    full_at = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
+    with get_session(engine) as session:
+        session.query(Device).filter_by(mac_address=MAC).one().full_port_scan_at = full_at
+    page = client.get(f"/devices/{MAC}").text
+    assert "Last quick scan</span><span>-</span>" in page
+    with (
+        patch("src.web_port_scan.WebPortScan._reachable", return_value=True),
+        patch("src.web_port_scan.scan_host_ports", return_value=[OpenPort(22, "ssh")]),
+    ):
+        assert client.post(f"/api/v1/port-scan?mac_address={MAC}").status_code == 202
+    assert client.get("/api/v1/port-scan").json()["state"] != "running"
+    with get_session(engine) as session:
+        device = session.query(Device).filter_by(mac_address=MAC).one()
+        assert device.open_ports == "22/ssh"
+        assert device.quick_port_scan_at is not None
+        assert device.full_port_scan_at.replace(tzinfo=UTC) == full_at
+    body = client.get(f"/api/v1/devices/{MAC}").json()
+    assert body["quick_port_scan_at"] and body["full_port_scan_at"].startswith("2026-01-02T03:04")
+    page = client.get(f"/devices/{MAC}").text
+    assert 'Last quick scan</span><span><time class="local-time"' in page
+    assert '<time class="compact-age" datetime="2026-01-02T03:04:00+00:00"' in page
+    assert "Showing the result of the quick scan" in page
 
 
 def test_full_port_scan_needs_one_device(client):

@@ -726,7 +726,7 @@ def test_device_page_status_notifications_and_local_times(page: Page, base_url: 
     page.get_by_role("button", name="Turn off").click()
     expect(page.get_by_role("button", name="Turn on notifications")).to_be_visible()
     page.goto(base_url)
-    expect(page.locator(f"a.trust-icon[href='/devices/{mac}#status']")).to_have_class(re.compile("trust-suspicious"))
+    expect(page.locator(f"button.trust-icon[data-status-mac='{mac}']")).to_have_class(re.compile("trust-suspicious"))
 
 
 @pytest.mark.e2e
@@ -772,3 +772,220 @@ def test_full_port_scan_shows_progress_and_result(page: Page, base_url: str) -> 
     expect(page.locator("#port-scan-status")).to_contain_text(
         "Full port scan finished: all 65,535 TCP ports checked, 2 open.", timeout=15000
     )
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_status_can_be_changed_from_the_device_table(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:00:08"
+    _seed_presence(mac, "Picker laptop")
+    page.goto(base_url)
+    icon = page.locator(f"button.trust-icon[data-status-mac='{mac}']")
+    menu = page.locator("#status-menu")
+    icon.click()
+    expect(menu).to_be_visible()
+    expect(page.locator("#status-menu-title")).to_have_text("Status of Picker laptop")
+    expect(menu.get_by_role("menuitemradio", name="Not set")).to_have_attribute("aria-checked", "true")
+    expect(menu.get_by_role("menuitemradio")).to_have_count(20)
+    page.keyboard.press("Escape")  # closing leaves the status unchanged
+    expect(menu).to_be_hidden()
+    expect(icon).to_be_focused()
+    icon.click()
+    page.locator("h1").first.click()  # clicking elsewhere also closes
+    expect(menu).to_be_hidden()
+    icon.click()
+    menu.locator("#status-menu-close").click()
+    expect(menu).to_be_hidden()
+    icon.click()
+    menu.get_by_role("menuitemradio", name="Cluster 2").click()
+    expect(menu).to_be_hidden()
+    expect(icon).to_have_class(re.compile(r"\btrust-cluster_2\b.*\btrust-tone-group\b"))
+    expect(icon).to_have_attribute("aria-label", "Status: Cluster 2. Change status")
+    page.reload()
+    expect(page.locator(f"button.trust-icon[data-status-mac='{mac}']")).to_have_attribute("data-status", "cluster_2")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_device_page_shows_when_ports_were_last_scanned(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    mac = "02:E2:E0:00:00:09"
+    _seed_presence(mac, "Scanned printer")
+    with get_session(_engine) as session:
+        device = session.query(Device).filter_by(mac_address=mac).one()
+        device.open_ports = "631/ipp"
+        device.quick_port_scan_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=2, seconds=5)
+    page.goto(f"{base_url}/devices/{mac}")
+    times = page.locator(".port-scan-times")
+    expect(times.locator(".meta-item").first).to_contain_text(
+        re.compile(r"Last quick scan\s*\d{4}-\d{2}-\d{2} \d{2}:\d{2} \(2m\)")
+    )
+    expect(times.locator(".meta-item").nth(1)).to_have_text(re.compile(r"Last full scan\s*-$"))
+
+
+_seen_order = iter(range(1, 1000))
+
+
+def _seen_now(mac: str, name: str) -> None:
+    """A device the collector just updated: the default sort (most recently updated first) puts it on top."""
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    # Later than anything seeded so far, and later than earlier calls (timestamps have one-second resolution).
+    when = datetime.now(UTC).replace(tzinfo=None, microsecond=0) + timedelta(hours=1, seconds=next(_seen_order))
+    with get_session(_engine) as session:
+        session.add(
+            Device(mac_address=mac, device_type="network", device_name=name, ip_address="192.0.2.78", updated_at=when)
+        )
+
+
+def _names(page: Page) -> list[str]:
+    return page.locator("#device-table-body td.device-name").all_inner_texts()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_back_from_a_device_page_restores_the_rows_as_left(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:00:0A"
+    _seed_presence(mac, "Back button tablet")
+    page.goto(base_url)
+    page.mouse.wheel(0, 200)
+    before = _names(page)
+    row = page.locator("#device-table-body tr").filter(has_text="Back button tablet")
+    row.locator(f"a[href='/devices/{mac}']").click()
+    page.wait_for_url(f"**/devices/{mac}")
+    page.locator("label[for='status-business']").click()
+    expect(page.locator("#status-message")).to_have_text("Saved: Business.")
+    _seen_now("02:E2:E0:00:00:0B", "Arrived while away")  # would be first in a fresh table
+    page.go_back()
+    expect(page.locator(f"button.trust-icon[data-status-mac='{mac}']")).to_have_attribute("data-status", "business")
+    assert _names(page) == before
+    assert "Arrived while away" not in _names(page)
+    page.get_by_role("button", name="Refresh", exact=True).click()  # an explicit refresh shows the current order
+    expect(page.locator("#device-table-body td.device-name").first).to_have_text("Arrived while away")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_automatic_refresh_waits_while_the_table_is_in_use(page: Page, base_url: str) -> None:
+    page.clock.install()
+    page.goto(base_url)
+    first = page.locator("#device-table-body td.device-name").first
+    paused = page.locator("#refresh-paused")
+    page.locator("#device-table-body tr").first.hover()
+    _seen_now("02:E2:E0:00:00:0C", "Held back device")
+    page.clock.fast_forward(31_000)
+    expect(paused).to_be_visible()
+    page.mouse.move(5, 5)  # leaving the table shows the queued update
+    expect(first).to_have_text("Held back device")
+    expect(paused).to_be_hidden()
+    # Pointer resting on the table, but no activity for a minute: refreshes resume.
+    page.locator("#device-table-body tr").nth(2).hover()
+    _seen_now("02:E2:E0:00:00:0D", "Idle refresh device")
+    page.clock.fast_forward(31_000)
+    expect(paused).to_be_visible()
+    page.clock.fast_forward(35_000)
+    expect(first).to_have_text("Idle refresh device")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_device_page_shows_identification_sources(page: Page, base_url: str) -> None:
+    import json as _json
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    mac = "02:E2:E0:00:00:0E"
+    evidence = {
+        "router": {"name": "Kitchen tablet", "detail": "FRITZ!Box: Wi-Fi, online", "seen": "2026-12-01T10:00:00+00:00"},
+        "ttl": {
+            "os": "Linux/Android/Apple (TTL 64 family)",
+            "detail": "ping reply TTL 64",
+            "seen": "2026-12-01T10:00:00+00:00",
+        },
+    }
+    with get_session(_engine) as session:
+        session.add(
+            Device(
+                mac_address=mac,
+                device_type="network",
+                device_name="Kitchen tablet",
+                os_guess="Linux/Android/Apple (TTL 64 family)",
+                identity=_json.dumps(evidence),
+            )
+        )
+    page.goto(f"{base_url}/devices/{mac}")
+    rows = page.locator("#identification tbody tr")
+    expect(rows).to_have_count(2)
+    expect(rows.first).to_contain_text("Router client list")
+    expect(rows.first).to_contain_text("Kitchen tablet")
+    expect(rows.nth(1)).to_contain_text("ping reply TTL 64")
+    expect(page.get_by_text("Operating system (guess)")).to_be_visible()
+    page.goto(base_url)
+    row = page.locator("#device-table-body tr").filter(has_text="Kitchen tablet")
+    expect(row.locator("td.device-vendor .os-guess")).to_have_text("Linux/Android/Apple (TTL 64 family)")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_back_to_dashboard_button_keeps_the_sort(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:00:0F"
+    _seed_presence(mac, "Sorted back button device")
+    page.goto(base_url)
+    page.locator("th a.sort-link", has_text="Category").click()
+    page.wait_for_url("**/?sort=category&order=asc")
+    before = _names(page)
+    page.locator("#device-table-body a[href^='/devices/']").first.click()
+    page.wait_for_url("**/devices/**")
+    back = page.get_by_role("link", name="Back to dashboard")
+    expect(back).to_have_attribute("href", "/?sort=category&order=asc")
+    back.click()
+    page.wait_for_url("**/?sort=category&order=asc")
+    assert _names(page) == before
+    # Arriving at the device page from elsewhere: the button opens the sorted dashboard (fresh rows).
+    page.goto(f"{base_url}/devices/{mac}/timeline")
+    page.get_by_role("link", name="Back to device").click()
+    page.get_by_role("link", name="Back to dashboard").click()
+    page.wait_for_url("**/?sort=category&order=asc")
+    expect(page.locator("th[aria-sort='ascending']")).to_contain_text("Category")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_device_page_suggests_the_same_device_under_an_older_mac(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, VisibilityWindow
+
+    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    old, new = "AE:E2:E0:00:00:10", "AE:E2:E0:00:00:11"
+    with get_session(_engine) as session:
+        for mac, name, start in ((old, "Old private address", -5), (new, "New private address", -2)):
+            session.add(
+                Device(mac_address=mac, device_type="network", device_name=name, ping_ttl=17, open_ports="49999/x")
+            )
+            session.add(
+                VisibilityWindow(
+                    mac_address=mac,
+                    first_seen=now + timedelta(hours=start),
+                    last_seen=now + timedelta(hours=start + 2),
+                )
+            )
+    page.goto(f"{base_url}/devices/{new}")
+    card = page.locator("#similar")
+    expect(card).to_contain_text("Possibly the same device")
+    expect(card.get_by_role("link", name="Old private address")).to_have_attribute("href", f"/devices/{old}")
+    expect(card).to_contain_text("same ping TTL (17)")
+    expect(card).to_contain_text("stopped being seen 60 min before")

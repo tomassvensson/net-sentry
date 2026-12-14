@@ -14,7 +14,7 @@ python -m src.demo --output .cache/demo --serve
 
 Open **http://localhost:8001/**. This starts only the web server, with an isolated SQLite database and configuration. It does not start any collectors. A visible banner identifies synthetic data; mutation requests, including manual port scans, are blocked. The exceptions are the device status (known, guest, suspicious, …), presence notification settings and dismissing notifications, which only change the throwaway demo database.
 
-While serving, the demo simulates a running collector and two devices that keep coming and going (the third device, present 6 min / away 6 min, and the sixth, present 4 min / away 8 min), so presence notifications can be tried: turn them on for one of these devices with thresholds of 2–3 minutes. The other devices stop being seen when the demo starts. Pass `--no-simulation` for a static snapshot. The production database and collector on port 8000 are untouched. Stop the demo with Ctrl+C.
+While serving, the demo simulates a running collector and two devices that keep coming and going (**Demo Unknown 003**, present 6 min / away 6 min, and **Demo Tv 006**, present 4 min / away 8 min), so presence notifications can be tried: turn them on for one of these devices with thresholds of 2–3 minutes. The other devices stop being seen when the demo starts. Pass `--no-simulation` for a static snapshot. The production database and collector on port 8000 are untouched. Stop the demo with Ctrl+C.
 
 The output directory must be new; the command refuses to overwrite existing files. Use another directory for another run:
 
