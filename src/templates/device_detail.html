@@ -101,11 +101,6 @@
         .status-option label:hover { border-color: var(--text-dim); }
         .status-option input:focus-visible + label { outline: 3px solid #ffd54f; outline-offset: 2px; }
         .status-option input:checked + label { font-weight: 700; color: #fff; }
-        .status-option.trust-not_set input:checked + label { background: #616161; border-color: #9e9e9e; }
-        .status-option.trust-known input:checked + label { background: #2e7d32; border-color: #4caf50; }
-        .status-option.trust-guest input:checked + label { background: #1565c0; border-color: #2196f3; }
-        .status-option.trust-unknown input:checked + label { background: #546e7a; border-color: #90a4ae; }
-        .status-option.trust-suspicious input:checked + label { background: #c62828; border-color: #f44336; }
         .watch-form { display: flex; flex-direction: column; gap: 0.6rem; font-size: 0.9rem; }
         .watch-row { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; }
         .watch-channels { border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.8rem 0.6rem; display: flex; flex-direction: column; gap: 0.35rem; }
@@ -114,6 +109,13 @@
         .channel-unavailable { color: var(--text-dim); }
         .channel-hint { font-size: 0.8rem; }
         .watch-form input[type=number] { width: 5.5rem; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 0.25rem 0.4rem; }
+        .status-option.trust-tone-unset input:checked + label { background: #616161; border-color: #9e9e9e; }
+        .status-option.trust-tone-good input:checked + label { background: #2e7d32; border-color: #4caf50; }
+        .status-option.trust-tone-work input:checked + label { background: #00695c; border-color: #009688; }
+        .status-option.trust-tone-group input:checked + label { background: #6a1b9a; border-color: #ab47bc; }
+        .status-option.trust-tone-info input:checked + label { background: #1565c0; border-color: #2196f3; }
+        .status-option.trust-tone-neutral input:checked + label { background: #546e7a; border-color: #90a4ae; }
+        .status-option.trust-tone-bad input:checked + label { background: #c62828; border-color: #f44336; }
         .status-hint { font-size: 0.8rem; color: var(--text-dim); margin-top: 0.6rem; }
         /* Readable text (WCAG AA 4.5:1) in both themes. */
         .btn.active, .pagination .btn.active { background: #c62845; border-color: #c62845; color: #fff; }
@@ -142,7 +144,7 @@
         <fieldset class="status-options" id="status-options" aria-describedby="status-hint">
             <legend class="meta-label" style="position:absolute;left:-9999px;">Device status</legend>
             {% for option in TRUST_STATUSES %}
-            <div class="status-option trust-{{ option.key }}">
+            <div class="status-option trust-{{ option.key }} trust-tone-{{ option.tone }}">
                 <input type="radio" name="trust_status" id="status-{{ option.key }}" value="{{ option.key }}" {% if option.key == trust.key %}checked{% endif %}>
                 <label for="status-{{ option.key }}" title="{{ option.description }}"><span aria-hidden="true">{{ option.icon }}</span>{{ option.label }}</label>
             </div>

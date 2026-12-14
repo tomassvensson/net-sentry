@@ -64,7 +64,7 @@ from src.auth import (
 )
 from src.categorizer import CATEGORY_LABELS, get_category_icon, get_category_label
 from src.database import get_session, init_database, purge_old_windows
-from src.device_status import TRUST_STATUSES, get_trust_status
+from src.device_status import TRUST_STATUSES, TrustStatusKey, get_trust_status
 from src.export_utils import sanitize_csv_value
 from src.models import (
     Device,
@@ -191,7 +191,6 @@ DashboardSort = Literal[
     "port_scan",
     "status",
 ]
-TrustStatusKey = Literal["not_set", "known", "guest", "unknown", "suspicious"]
 _MAX_PRESENCE_RANGE = timedelta(days=371)
 
 # Rate limiter (key by client IP)
@@ -890,7 +889,14 @@ def update_device_status(
     device.trust_status = status
     session.commit()
     info = get_trust_status(status)
-    return {"mac_address": mac_address, "trust_status": info.key, "label": info.label, "icon": info.icon}
+    return {
+        "mac_address": mac_address,
+        "trust_status": info.key,
+        "label": info.label,
+        "icon": info.icon,
+        "description": info.description,
+        "tone": info.tone,
+    }
 
 
 def _serialize_watch(watch: PresenceWatch | None) -> dict[str, Any] | None:

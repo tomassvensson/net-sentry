@@ -84,11 +84,26 @@
         }
         .btn:hover { opacity: 0.85; }
         .trust-icon { color: var(--text); display: inline-flex; align-items: center; justify-content: center; width: 1.25rem; height: 1.1rem; border-radius: 4px; font-size: 0.75rem; line-height: 1; text-decoration: none; border: 1px solid transparent; vertical-align: middle; }
-        .trust-not_set { color: var(--text-dim); border-color: var(--border); border-style: dashed; }
-        .trust-known { background: rgba(76, 175, 80, 0.18); border-color: #4caf50; }
-        .trust-guest { background: rgba(33, 150, 243, 0.18); border-color: #2196f3; }
-        .trust-unknown { background: rgba(158, 158, 158, 0.18); border-color: #9e9e9e; }
-        .trust-suspicious { background: rgba(244, 67, 54, 0.25); border-color: #f44336; }
+        button.trust-icon { font-family: inherit; padding: 0; cursor: pointer; }
+        button.trust-icon:focus-visible { outline: 2px solid #ffd54f; outline-offset: 1px; }
+        .trust-tone-unset { color: var(--text-dim); border-color: var(--border); border-style: dashed; }
+        .trust-tone-good { background: rgba(76, 175, 80, 0.18); border-color: #4caf50; }
+        .trust-tone-work { background: rgba(0, 150, 136, 0.18); border-color: #009688; }
+        .trust-tone-group { background: rgba(156, 39, 176, 0.18); border-color: #ab47bc; }
+        .trust-tone-info { background: rgba(33, 150, 243, 0.18); border-color: #2196f3; }
+        .trust-tone-neutral { background: rgba(158, 158, 158, 0.18); border-color: #9e9e9e; }
+        .trust-tone-bad { background: rgba(244, 67, 54, 0.25); border-color: #f44336; }
+        .status-menu { position: absolute; z-index: 50; background: var(--surface, var(--bg)); color: var(--text); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); padding: 0.35rem; min-width: 15rem; }
+        .status-menu-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; padding: 0.1rem 0.3rem 0.35rem; font-size: 0.75rem; color: var(--text-dim); }
+        .status-menu-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22rem; }
+        .status-menu-close { background: none; border: none; color: var(--text-dim); font-size: 1rem; line-height: 1; cursor: pointer; padding: 0.1rem 0.3rem; }
+        .status-menu-items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.15rem; }
+        .status-menu-item { display: flex; align-items: center; gap: 0.45rem; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 4px; color: var(--text); font: inherit; font-size: 0.8rem; padding: 0.25rem 0.4rem; cursor: pointer; white-space: nowrap; }
+        .status-menu-item:hover, .status-menu-item:focus-visible { border-color: var(--text-dim); outline: none; }
+        .status-menu-item[aria-checked="true"] { font-weight: 700; border-color: var(--border); }
+        .status-menu-item .trust-icon { flex: none; }
+        .status-menu-message { font-size: 0.75rem; color: var(--accent); padding: 0.3rem 0.3rem 0; }
+        @media (max-width: 480px) { .status-menu-items { grid-template-columns: 1fr; } }
         td.device-status { text-align: center; width: 1%; white-space: nowrap; }
         .watch-bell { font-size: 0.7rem; margin-left: 0.15rem; vertical-align: middle; }
         td .btn { padding: 0.1rem 0.35rem; font-size: 0.75rem; white-space: nowrap; }
@@ -196,7 +211,7 @@
             <thead>
                 <tr>
                     {% for key, label, description, initial_order in [
-                        ('status', 'Status', 'Sort by your device assessment (set on the device page)', 'desc'),
+                        ('status', 'Status', 'Sort by your device status (click an icon to change it)', 'desc'),
                         ('mac', 'MAC Address', 'Sort by MAC address', 'asc'),
                         ('type', 'Type', 'Sort by device type', 'asc'),
                         ('category', 'Category', 'Sort by category label', 'asc'),
@@ -223,6 +238,15 @@
         </div>
     </div>
     </main>
+    <div class="status-menu" id="status-menu" role="dialog" aria-label="Change device status" hidden>
+        <div class="status-menu-head"><span id="status-menu-title">Status</span><button type="button" class="status-menu-close" id="status-menu-close" title="Close without changing (Esc)" aria-label="Close">✕</button></div>
+        <div class="status-menu-items" role="menu" aria-labelledby="status-menu-title">
+            {% for option in TRUST_STATUSES %}
+            <button type="button" class="status-menu-item" role="menuitemradio" aria-checked="false" data-status-option="{{ option.key }}" title="{{ option.description }}"><span class="trust-icon trust-{{ option.key }} trust-tone-{{ option.tone }}" aria-hidden="true">{{ option.icon }}</span><span>{{ option.label }}</span></button>
+            {% endfor %}
+        </div>
+        <p class="status-menu-message" id="status-menu-message" role="status" aria-live="polite" hidden></p>
+    </div>
 
     <script nonce="{{ request.state.csp_nonce }}">
         function getCookie(name) {
@@ -246,5 +270,6 @@
     </script>
 <script src="/static/js/port-scan.js" defer></script>
 <script src="/static/js/dashboard.js" defer></script>
+<script src="/static/js/status-picker.js" defer></script>
 </body>
 </html>

@@ -726,7 +726,7 @@ def test_device_page_status_notifications_and_local_times(page: Page, base_url: 
     page.get_by_role("button", name="Turn off").click()
     expect(page.get_by_role("button", name="Turn on notifications")).to_be_visible()
     page.goto(base_url)
-    expect(page.locator(f"a.trust-icon[href='/devices/{mac}#status']")).to_have_class(re.compile("trust-suspicious"))
+    expect(page.locator(f"button.trust-icon[data-status-mac='{mac}']")).to_have_class(re.compile("trust-suspicious"))
 
 
 @pytest.mark.e2e
@@ -772,3 +772,34 @@ def test_full_port_scan_shows_progress_and_result(page: Page, base_url: str) -> 
     expect(page.locator("#port-scan-status")).to_contain_text(
         "Full port scan finished: all 65,535 TCP ports checked, 2 open.", timeout=15000
     )
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_status_can_be_changed_from_the_device_table(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:00:08"
+    _seed_presence(mac, "Picker laptop")
+    page.goto(base_url)
+    icon = page.locator(f"button.trust-icon[data-status-mac='{mac}']")
+    menu = page.locator("#status-menu")
+    icon.click()
+    expect(menu).to_be_visible()
+    expect(page.locator("#status-menu-title")).to_have_text("Status of Picker laptop")
+    expect(menu.get_by_role("menuitemradio", name="Not set")).to_have_attribute("aria-checked", "true")
+    expect(menu.get_by_role("menuitemradio")).to_have_count(20)
+    page.keyboard.press("Escape")  # closing leaves the status unchanged
+    expect(menu).to_be_hidden()
+    expect(icon).to_be_focused()
+    icon.click()
+    page.locator("h1").first.click()  # clicking elsewhere also closes
+    expect(menu).to_be_hidden()
+    icon.click()
+    menu.locator("#status-menu-close").click()
+    expect(menu).to_be_hidden()
+    icon.click()
+    menu.get_by_role("menuitemradio", name="Cluster 2").click()
+    expect(menu).to_be_hidden()
+    expect(icon).to_have_class(re.compile(r"\btrust-cluster_2\b.*\btrust-tone-group\b"))
+    expect(icon).to_have_attribute("aria-label", "Status: Cluster 2. Change status")
+    page.reload()
+    expect(page.locator(f"button.trust-icon[data-status-mac='{mac}']")).to_have_attribute("data-status", "cluster_2")

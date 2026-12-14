@@ -57,6 +57,19 @@ TRUST_CYCLE = (
     "not_set",
     "known",
     "suspicious",
+    "business",
+    "office",
+    "cluster_1",
+    "cluster_2",
+    "family",
+    "server",
+    "smart_home",
+    "media",
+    "network",
+    "mobile",
+    "neighbour",
+    "retired",
+    "blocked",
 )
 CALENDAR_WEEKS = 10
 SCAN_INTERVAL_SECONDS = 300
