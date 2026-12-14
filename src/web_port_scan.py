@@ -171,6 +171,7 @@ class WebPortScan:
                 else:
                     device.quick_port_scan_at = datetime.now(UTC)
                 device.port_scan_requested_at = None
+                device.keep_activity_time()
         except Exception:
             # Keep cached results on errors, and expose failure counts without private identifiers.
             failed = True

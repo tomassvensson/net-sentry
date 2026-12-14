@@ -4,6 +4,7 @@ from datetime import datetime
 
 from sqlalchemy import DateTime, Float, Index, Integer, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm.attributes import flag_modified
 
 
 class Base(DeclarativeBase):
@@ -72,6 +73,14 @@ class Device(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+    def keep_activity_time(self) -> None:
+        """Keep ``updated_at`` for this flush: operator edits and manual port scans are not device activity.
+
+        ``updated_at`` drives the dashboard's default "most recent first" order, so without this, setting a
+        status or a note would move the device to the top of the table.
+        """
+        flag_modified(self, "updated_at")  # the column is then written as is, so onupdate does not apply
 
     @property
     def ping_loss_percent(self) -> float | None:

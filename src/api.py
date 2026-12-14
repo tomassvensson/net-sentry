@@ -601,6 +601,7 @@ def start_port_scan(
     for device in devices:
         if device.ip_address and can_scan(device.ip_address):
             device.port_scan_requested_at = requested_at
+            device.keep_activity_time()
     try:
         session.commit()  # Background workers use their own sessions.
     except Exception:
@@ -869,6 +870,7 @@ def update_device_notes(
         device.label = label or None
     if notes is not None:
         device.notes = notes or None
+    device.keep_activity_time()
     session.commit()
     return {"mac_address": mac_address, "label": device.label, "notes": device.notes}
 
@@ -887,6 +889,7 @@ def update_device_status(
     if device is None:
         raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
     device.trust_status = status
+    device.keep_activity_time()
     session.commit()
     info = get_trust_status(status)
     return {
@@ -1209,6 +1212,7 @@ async def upload_device_photo(
 
     relative_url = f"/media/photos/{safe_filename}"
     device.photo_path = relative_url
+    device.keep_activity_time()
     session.commit()
     return {"photo_url": relative_url}
 

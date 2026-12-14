@@ -174,6 +174,21 @@ def test_dashboard_offers_every_status_in_the_quick_picker(client):
     assert "/static/js/status-picker.js" in page
 
 
+def test_operator_edits_do_not_move_a_device_up_the_default_order(client, engine):
+    earlier = datetime(2026, 1, 1, 12, 0)
+    with get_session(engine) as session:
+        session.query(Device).filter_by(mac_address=MAC).update({"updated_at": earlier})
+    assert _patch_status(client, MAC, "cluster_1").status_code == 200
+    csrf = client.cookies.get("csrftoken")
+    response = client.patch(
+        f"/api/v1/devices/{MAC}/notes", data={"label": "Desk", "notes": "n"}, headers={"X-CSRFToken": csrf}
+    )
+    assert response.status_code == 200
+    body = client.get(f"/api/v1/devices/{MAC}").json()
+    assert (body["trust_status"], body["label"]) == ("cluster_1", "Desk")
+    assert body["updated_at"] == earlier.isoformat()
+
+
 def test_status_rejects_unknown_values_and_devices(client):
     assert _patch_status(client, MAC, "evil").status_code == 422
     assert _patch_status(client, "00:00:00:00:00:00", "known").status_code == 404
