@@ -21,6 +21,7 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from src.identity import Evidence, combine, merge
 from src.models import (
     Base,
     CollectorRun,
@@ -43,6 +44,52 @@ VENDORS = (
     "Example Devices Ltd",
     None,
 )
+# Identification evidence for a few network devices (index -> evidence), as the collector would gather it.
+# Names and models are invented; vendors are marked simulated like the others.
+DEMO_IDENTITIES: dict[int, tuple[Evidence, ...]] = {
+    11: (
+        Evidence("router", name="Demo Mira's iPhone", detail="Demo router: Wi-Fi, online"),
+        Evidence(
+            "mdns",
+            name="Demo Mira’s iPhone",
+            os="iOS",
+            model="iPhone (iPhone15,2)",
+            vendor="Apple (simulated)",
+            category="mobile",
+            detail="Miras-iPhone.local; services: Apple Continuity",
+        ),
+        Evidence("ports", os="iOS/iPadOS", category="mobile", detail="open 62078 (iPhone/iPad sync)"),
+        Evidence("ttl", os="Linux/Android/Apple (TTL 64 family)", detail="ping reply TTL 64"),
+    ),
+    12: (
+        Evidence(
+            "dhcp",
+            name="Demo Pixel-8",
+            os="Android 14",
+            category="mobile",
+            detail="host name 'Demo Pixel-8'; DHCP vendor class 'android-dhcp-14' (Android)",
+        ),
+        Evidence("dns", name="demo-pixel-8", detail="demo-pixel-8.example"),
+        Evidence("ttl", os="Linux/Android/Apple (TTL 64 family)", detail="ping reply TTL 64"),
+    ),
+    20: (
+        Evidence("wsd", name="Demo DESKTOP-K7Q2LM", os="Windows", category="computer", detail="WS-Discovery: computer"),
+        Evidence("netbios", name="Demo DESKTOP-K7Q2LM"),
+        Evidence("llmnr", name="Demo DESKTOP-K7Q2LM"),
+        Evidence("ttl", os="Windows (TTL 128 family)", detail="ping reply TTL 128"),
+    ),
+    21: (
+        Evidence(
+            "wsd",
+            name="Demo office printer",
+            vendor="Brother (simulated)",
+            model="HL-L2350DW",
+            category="printer",
+            detail="WS-Discovery: printer, scanner",
+        ),
+        Evidence("ports", category="printer", detail="open 9100 (raw printing (JetDirect)), 631 (IPP printing)"),
+    ),
+}
 TYPES = ("network", "wifi_ap", "wifi_client", "bluetooth", "network", "network", "network")
 CATEGORIES = ("computer", "access_point", "unknown", "wearable", "printer", "tv", "router")
 TRUST_CYCLE = (
@@ -164,6 +211,20 @@ def generate_dataset(seed: int = 42, count: int = 96, anchor: datetime = FIXED_A
                 "updated_at": _stamp(recent),
             }
         )
+        if i in DEMO_IDENTITIES and kind == "network":
+            sources = merge({}, list(DEMO_IDENTITIES[i]), recent)
+            found = combine(sources)
+            data["devices"][-1].update(
+                {
+                    "identity": json.dumps(sources, sort_keys=True, ensure_ascii=False),
+                    "device_name": found.name,
+                    "os_guess": found.os,
+                    "model": found.model,
+                    "vendor": found.vendor,  # private MAC: no manufacturer from the address
+                    "category": found.category or CATEGORIES[i % 7],
+                    "ping_ttl": 128 if found.os and found.os.startswith("Windows") else 64,
+                }
+            )
         for start, end in [(first, first + timedelta(minutes=3)), (recent - timedelta(minutes=20), recent)]:
             window_attempts = min(attempts // 2, rng.randrange(1, 25))
             window_replies = min(replies // 2, rng.randrange(window_attempts + 1))

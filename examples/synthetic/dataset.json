@@ -304,9 +304,9 @@
     {
       "mac_address": "02:23:40:41:F3:54",
       "device_type": "network",
-      "device_name": null,
-      "vendor": "Espressif (simulated)",
-      "category": "printer",
+      "device_name": "Demo Mira's iPhone",
+      "vendor": "Apple (simulated)",
+      "category": "mobile",
       "ip_address": "192.0.2.12",
       "hostname": "demo-node-012.example",
       "ssid": null,
@@ -326,14 +326,18 @@
       "trust_status": "business",
       "notes": "Entirely synthetic development record.",
       "created_at": "2024-04-19T11:59:22+00:00",
-      "updated_at": "2025-01-15T11:59:22+00:00"
+      "updated_at": "2025-01-15T11:59:22+00:00",
+      "identity": "{\"mdns\": {\"category\": \"mobile\", \"detail\": \"Miras-iPhone.local; services: Apple Continuity\", \"model\": \"iPhone (iPhone15,2)\", \"name\": \"Demo Mira’s iPhone\", \"os\": \"iOS\", \"seen\": \"2025-01-15T11:59:22+00:00\", \"vendor\": \"Apple (simulated)\"}, \"ports\": {\"category\": \"mobile\", \"detail\": \"open 62078 (iPhone/iPad sync)\", \"os\": \"iOS/iPadOS\", \"seen\": \"2025-01-15T11:59:22+00:00\"}, \"router\": {\"detail\": \"Demo router: Wi-Fi, online\", \"name\": \"Demo Mira's iPhone\", \"seen\": \"2025-01-15T11:59:22+00:00\"}, \"ttl\": {\"detail\": \"ping reply TTL 64\", \"os\": \"Linux/Android/Apple (TTL 64 family)\", \"seen\": \"2025-01-15T11:59:22+00:00\"}}",
+      "os_guess": "iOS",
+      "model": "iPhone (iPhone15,2)",
+      "ping_ttl": 64
     },
     {
       "mac_address": "02:E0:E7:3D:7E:73",
       "device_type": "network",
-      "device_name": "Demo Tv 013",
-      "vendor": "Example Devices Ltd",
-      "category": "tv",
+      "device_name": "Demo Pixel-8",
+      "vendor": null,
+      "category": "mobile",
       "ip_address": "192.0.2.13",
       "hostname": "demo-node-013.example",
       "ssid": null,
@@ -353,7 +357,11 @@
       "trust_status": "office",
       "notes": "Entirely synthetic development record.",
       "created_at": "2024-07-25T11:59:47+00:00",
-      "updated_at": "2025-01-15T11:59:47+00:00"
+      "updated_at": "2025-01-15T11:59:47+00:00",
+      "identity": "{\"dhcp\": {\"category\": \"mobile\", \"detail\": \"host name 'Demo Pixel-8'; DHCP vendor class 'android-dhcp-14' (Android)\", \"name\": \"Demo Pixel-8\", \"os\": \"Android 14\", \"seen\": \"2025-01-15T11:59:47+00:00\"}, \"dns\": {\"detail\": \"demo-pixel-8.example\", \"name\": \"demo-pixel-8\", \"seen\": \"2025-01-15T11:59:47+00:00\"}, \"ttl\": {\"detail\": \"ping reply TTL 64\", \"os\": \"Linux/Android/Apple (TTL 64 family)\", \"seen\": \"2025-01-15T11:59:47+00:00\"}}",
+      "os_guess": "Android 14",
+      "model": null,
+      "ping_ttl": 64
     },
     {
       "mac_address": "02:1E:75:22:10:A9",
@@ -547,9 +555,9 @@
     {
       "mac_address": "02:04:EA:33:25:6D",
       "device_type": "network",
-      "device_name": "Demo Router 021",
+      "device_name": "Demo DESKTOP-K7Q2LM",
       "vendor": null,
-      "category": "router",
+      "category": "computer",
       "ip_address": "192.0.2.21",
       "hostname": "demo-node-021.example",
       "ssid": null,
@@ -569,14 +577,18 @@
       "trust_status": "mobile",
       "notes": "Entirely synthetic development record.",
       "created_at": "2024-09-01T11:58:51+00:00",
-      "updated_at": "2025-01-15T11:58:51+00:00"
+      "updated_at": "2025-01-15T11:58:51+00:00",
+      "identity": "{\"llmnr\": {\"name\": \"Demo DESKTOP-K7Q2LM\", \"seen\": \"2025-01-15T11:58:51+00:00\"}, \"netbios\": {\"name\": \"Demo DESKTOP-K7Q2LM\", \"seen\": \"2025-01-15T11:58:51+00:00\"}, \"ttl\": {\"detail\": \"ping reply TTL 128\", \"os\": \"Windows (TTL 128 family)\", \"seen\": \"2025-01-15T11:58:51+00:00\"}, \"wsd\": {\"category\": \"computer\", \"detail\": \"WS-Discovery: computer\", \"name\": \"Demo DESKTOP-K7Q2LM\", \"os\": \"Windows\", \"seen\": \"2025-01-15T11:58:51+00:00\"}}",
+      "os_guess": "Windows",
+      "model": null,
+      "ping_ttl": 128
     },
     {
       "mac_address": "02:9A:04:99:35:44",
       "device_type": "network",
-      "device_name": "Demo Computer 022",
-      "vendor": "Apple (simulated)",
-      "category": "computer",
+      "device_name": "Demo office printer",
+      "vendor": "Brother (simulated)",
+      "category": "printer",
       "ip_address": "192.0.2.22",
       "hostname": "demo-node-022.example",
       "ssid": null,
@@ -596,7 +608,11 @@
       "trust_status": "neighbour",
       "notes": "Entirely synthetic development record.",
       "created_at": "2024-11-16T11:59:22+00:00",
-      "updated_at": "2025-01-15T11:59:22+00:00"
+      "updated_at": "2025-01-15T11:59:22+00:00",
+      "identity": "{\"ports\": {\"category\": \"printer\", \"detail\": \"open 9100 (raw printing (JetDirect)), 631 (IPP printing)\", \"seen\": \"2025-01-15T11:59:22+00:00\"}, \"wsd\": {\"category\": \"printer\", \"detail\": \"WS-Discovery: printer, scanner\", \"model\": \"HL-L2350DW\", \"name\": \"Demo office printer\", \"seen\": \"2025-01-15T11:59:22+00:00\", \"vendor\": \"Brother (simulated)\"}}",
+      "os_guess": null,
+      "model": "HL-L2350DW",
+      "ping_ttl": 64
     },
     {
       "mac_address": "02:87:FA:80:1A:2F",

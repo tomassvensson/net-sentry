@@ -894,3 +894,43 @@ def test_automatic_refresh_waits_while_the_table_is_in_use(page: Page, base_url:
     expect(paused).to_be_visible()
     page.clock.fast_forward(35_000)
     expect(first).to_have_text("Idle refresh device")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_device_page_shows_identification_sources(page: Page, base_url: str) -> None:
+    import json as _json
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    mac = "02:E2:E0:00:00:0E"
+    evidence = {
+        "router": {"name": "Kitchen tablet", "detail": "FRITZ!Box: Wi-Fi, online", "seen": "2026-12-01T10:00:00+00:00"},
+        "ttl": {
+            "os": "Linux/Android/Apple (TTL 64 family)",
+            "detail": "ping reply TTL 64",
+            "seen": "2026-12-01T10:00:00+00:00",
+        },
+    }
+    with get_session(_engine) as session:
+        session.add(
+            Device(
+                mac_address=mac,
+                device_type="network",
+                device_name="Kitchen tablet",
+                os_guess="Linux/Android/Apple (TTL 64 family)",
+                identity=_json.dumps(evidence),
+            )
+        )
+    page.goto(f"{base_url}/devices/{mac}")
+    rows = page.locator("#identification tbody tr")
+    expect(rows).to_have_count(2)
+    expect(rows.first).to_contain_text("Router client list")
+    expect(rows.first).to_contain_text("Kitchen tablet")
+    expect(rows.nth(1)).to_contain_text("ping reply TTL 64")
+    expect(page.get_by_text("Operating system (guess)")).to_be_visible()
+    page.goto(base_url)
+    row = page.locator("#device-table-body tr").filter(has_text="Kitchen tablet")
+    expect(row.locator("td.device-vendor .os-guess")).to_have_text("Linux/Android/Apple (TTL 64 family)")

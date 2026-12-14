@@ -20,7 +20,7 @@
     {% set category = item.device.category or 'unknown' %}
     <td class="device-category" title="Configured or inferred category">{% if 'category_icon' is filter and 'category_label' is filter %}<span aria-hidden="true">{{ category|category_icon }}</span> {{ category|category_label }}{% else %}{{ category.replace('_', ' ').title() }}{% endif %}</td>
     <td class="device-name">{{ item.device.device_name or item.device.ssid or item.device.hostname or '-' }}</td>
-    <td class="device-vendor">{{ item.device.vendor or '-' }}</td>
+    <td class="device-vendor">{% if item.device.vendor %}{{ item.device.vendor }}{% elif item.device.os_guess %}<span class="os-guess" title="No manufacturer known (private MAC address); operating system guessed. Details on the device page.">{{ item.device.os_guess }}</span>{% else %}-{% endif %}</td>
     <td class="device-signal">
         {% if item.device.device_type == 'network' %}
             {% with device = item.device %}{% include "ping_reading.html" %}{% endwith %}

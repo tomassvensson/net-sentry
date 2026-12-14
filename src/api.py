@@ -66,6 +66,7 @@ from src.categorizer import CATEGORY_LABELS, get_category_icon, get_category_lab
 from src.database import get_session, init_database, purge_old_windows
 from src.device_status import TRUST_STATUSES, TrustStatusKey, get_trust_status
 from src.export_utils import sanitize_csv_value
+from src.identity import describe as identity_rows
 from src.models import (
     Device,
     NearbyDevice,
@@ -118,6 +119,7 @@ templates.env.filters["can_scan"] = can_scan
 templates.env.filters["category_label"] = get_category_label
 templates.env.filters["category_icon"] = get_category_icon
 templates.env.filters["trust_status"] = get_trust_status
+templates.env.filters["identity_rows"] = identity_rows
 
 
 def _static_text(relative_path: str) -> Markup:
