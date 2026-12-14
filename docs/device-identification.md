@@ -78,3 +78,5 @@ are never suggested. These are suggestions only: nothing is merged.
 Rules are plain tables: port and Apple-model rules in `src/device_signatures.py`, DHCP fingerprints in
 `src/dhcp_listener.py` (`DHCP_SIGNATURES`), router types in `src/routers/` (see [routers](routers.md)). The trust
 order is in `src/identity.py`.
+
+Open plans and findings from the first field test: [next steps](plans/device-identification-next-steps.md).
