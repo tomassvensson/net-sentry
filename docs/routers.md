@@ -1,0 +1,87 @@
+# Router client lists
+
+Phones, tablets and laptops use private (randomized) Wi-Fi MAC addresses, so the manufacturer prefix tells
+nothing about them. Your router knows them anyway: it shows the hostname each device sent and any name you gave
+it in the router's interface. Net Sentry can read that client list and use it to name devices (evidence source
+"Router client list"; names you typed in the router win over names devices report).
+
+Supported:
+
+| `type`     | Routers                                                              | Interface                    |
+|------------|----------------------------------------------------------------------|------------------------------|
+| `fritzbox` | AVM FRITZ!Box (7690 and other models with TR-064) | TR-064 (SOAP, digest auth)   |
+| `asuswrt`  | ASUS routers on Asuswrt / Asuswrt-Merlin, incl. ZenWiFi AX (XT8) and AiMesh | Web API (`login.cgi`, `appGet.cgi`) |
+
+## Configuration
+
+```yaml
+routers:
+  - type: fritzbox
+    url: http://fritz.box:49000      # or https://fritz.box:49443
+    username: net-sentry
+    password_env: FRITZBOX_PASSWORD  # read the password from this environment variable
+  - type: asuswrt
+    name: ZenWiFi                    # optional label for logs and device pages
+    url: https://192.168.50.1:8443   # the address of the web interface
+    username: admin
+    password_env: ASUS_PASSWORD
+    verify_tls: false                # default; routers use self-signed certificates
+    timeout_seconds: 10
+```
+
+`password: ...` works too, but keep passwords out of the config file where you can (`password_env`).
+Passwords and session tokens are never logged.
+
+## AVM FRITZ!Box
+
+1. **Home Network > Network > Network Settings**: tick **Allow access for applications** (TR-064) and apply.
+2. **System > FRITZ!Box Users**: add a user for Net Sentry (recommended) with the permission
+   **FRITZ!Box settings**. Other permissions are not needed.
+3. URL: `http://fritz.box:49000` (or the box's IP address with port 49000), or the TLS port
+   `https://fritz.box:49443`. These are the TR-064 ports, not the web interface.
+
+The host list includes devices that were seen recently but are offline now. Names are the ones shown under
+**Home Network > Network**; rename a device there and Net Sentry picks the name up. Names the box generates for
+devices without a hostname (`PC-192-168-178-20`) are ignored. The FRITZ!Box host list does not say which Wi-Fi band
+a device uses, only "Wi-Fi", "LAN", "Powerline" or "Guest Wi-Fi".
+
+Errors: *login failed (HTTP 401)* means wrong user/password, application access switched off, or a user without
+the "FRITZ!Box settings" permission. *UPnP error 606* means the user lacks the permission.
+
+## ASUS (Asuswrt, ZenWiFi, AiMesh)
+
+1. Use the administrator account of the web interface (ASUS routers have only one).
+2. URL: the address you use for the web interface, e.g. `http://192.168.50.1` or `https://192.168.50.1:8443`
+   (**Administration > System > Local Access Config**). On an AiMesh system use the main router; its client list
+   includes devices connected to the nodes.
+3. Names set under **Network Map > Clients** (the client's name field) are preferred over hostnames.
+
+**Only one administrator session at a time.** ASUS firmware allows a single logged-in administrator. Each query
+logs in, reads the list and logs out, which can end a web interface session open in your browser (and the browser
+session can make a query fail). The collector therefore reads each router at most every 10 minutes, whatever
+the scan interval; still expect to log in again in the browser occasionally. Too many failed logins lock the login for a few minutes.
+
+Connection types come from the router's radio number: "LAN", "Wi-Fi 2.4 GHz", "Wi-Fi 5 GHz",
+"Wi-Fi 5 GHz-2/6 GHz" (second 5 GHz radio on tri-band models such as the XT8, 6 GHz on Wi-Fi 6E/7 models) and
+"Guest Wi-Fi".
+
+## Test the setup
+
+```sh
+FRITZBOX_PASSWORD=... ASUS_PASSWORD=... python -m src.routers --config config.yaml
+```
+
+prints each router's clients (online first), or what went wrong, and exits with 1 if any router failed. `-v`
+shows debug logging. Names marked "(ignored)" are placeholders that will not be used as device names.
+
+## Adding another router type (contributors)
+
+1. Create `src/routers/<type>.py` with `fetch_clients(router: RouterConfig) -> list[RouterClient]`. Use
+   `src.routers.base.http_request` for HTTP: it checks the URL scheme, applies `timeout_seconds` and `verify_tls`,
+   limits the response size and turns network and HTTP errors into `RouterError`. Pass `auth_hint` with what the
+   user must enable or check on the router. Normalize MACs with `src.oui_lookup.normalize_mac`, prefer
+   user-assigned names over hostnames, and log out if the router has sessions.
+2. Register it in `FETCHERS` in `src/routers/__init__.py`, add the type to `ROUTER_TYPES` and the default label in
+   `RouterConfig.label` (`src/config.py`).
+3. Add tests with recorded sample responses to `tests/test_routers.py` (no real network; patch
+   `src.routers.base.build_opener`) and a section to this page.
