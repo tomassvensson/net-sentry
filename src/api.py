@@ -1491,12 +1491,17 @@ def device_detail_page(
     total_windows = windows_query.count()
     windows = windows_query.offset((page - 1) * page_size).limit(page_size).all()
     pages = (total_windows + page_size - 1) // page_size
+    from src.device_match import find_similar_devices, last_seen_by_mac
+
+    similar = find_similar_devices(session, device)
 
     return templates.TemplateResponse(
         request=request,
         name="device_detail.html",
         context={
             "device": device,
+            "similar_devices": similar,
+            "similar_last_seen": last_seen_by_mac(session, [s.mac_address for s in similar]),
             "wifi": _wifi_context(device, session),
             "watch": session.query(PresenceWatch).filter_by(mac_address=device.mac_address).first(),
             "channel_labels": CHANNEL_LABELS,

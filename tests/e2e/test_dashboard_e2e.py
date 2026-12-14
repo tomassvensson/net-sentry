@@ -958,3 +958,34 @@ def test_back_to_dashboard_button_keeps_the_sort(page: Page, base_url: str) -> N
     page.get_by_role("link", name="Back to dashboard").click()
     page.wait_for_url("**/?sort=category&order=asc")
     expect(page.locator("th[aria-sort='ascending']")).to_contain_text("Category")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_device_page_suggests_the_same_device_under_an_older_mac(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, VisibilityWindow
+
+    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    old, new = "AE:E2:E0:00:00:10", "AE:E2:E0:00:00:11"
+    with get_session(_engine) as session:
+        for mac, name, start in ((old, "Old private address", -5), (new, "New private address", -2)):
+            session.add(
+                Device(mac_address=mac, device_type="network", device_name=name, ping_ttl=17, open_ports="49999/x")
+            )
+            session.add(
+                VisibilityWindow(
+                    mac_address=mac,
+                    first_seen=now + timedelta(hours=start),
+                    last_seen=now + timedelta(hours=start + 2),
+                )
+            )
+    page.goto(f"{base_url}/devices/{new}")
+    card = page.locator("#similar")
+    expect(card).to_contain_text("Possibly the same device")
+    expect(card.get_by_role("link", name="Old private address")).to_have_attribute("href", f"/devices/{old}")
+    expect(card).to_contain_text("same ping TTL (17)")
+    expect(card).to_contain_text("stopped being seen 60 min before")

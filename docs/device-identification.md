@@ -56,6 +56,14 @@ A TTL of **32** is not "64 minus 32 hops": it is the start value of some embedde
 Windows, and it is also seen from devices that are asleep while their Wi-Fi chip answers pings (typically with
 slow, irregular replies). It sets no OS, and it does not replace an OS family seen while the device was awake.
 
+## Possibly the same device
+
+A device that switches to a new private MAC address appears as a new device. Its page then lists earlier records
+that may be the same device (**Possibly the same device**). Shared traits count more the rarer they are on your
+network (open ports, DHCP fingerprint, model, names, ping TTL, IP address, OS, vendor); a switch where one record
+stopped being seen shortly before the other appeared adds to the score; records that were online at the same time
+are never suggested. These are suggestions only: nothing is merged.
+
 ## Limits
 
 - Recent iOS and Android versions often send no hostname with a private MAC address; the DHCP option list still
