@@ -1,0 +1,43 @@
+/* "Back to dashboard" buttons return to the device table as it was left: same sort, page and rows.
+ * The dashboard stores its URL and rows when it is left (see dashboard.js). Coming straight from it, the
+ * button goes back in history, which restores the rows exactly; otherwise it opens the stored URL. */
+(() => {
+    const SELECTOR = 'a.back-btn[href="/"], a.back-btn[data-dashboard-link]';
+    function savedUrl() {
+        try {
+            const saved = JSON.parse(sessionStorage.getItem('ns-device-table') || 'null');
+            const url = saved && typeof saved.url === 'string' ? saved.url : null;
+            // Only local dashboard URLs ("/" with a query), never another origin or path.
+            return url && /^\/(\?[^#]*)?$/.test(url) ? url : null;
+        } catch (_) {
+            return null;
+        }
+    }
+    function cameFromDashboard() {
+        try {
+            const referrer = new URL(document.referrer);
+            return referrer.origin === location.origin && referrer.pathname === '/' && history.length > 1;
+        } catch (_) {
+            return false;
+        }
+    }
+    function start() {
+        const url = savedUrl();
+        if (!url) return;
+        // The real link target too, so "open in new tab" and the status bar show the sorted dashboard.
+        document.querySelectorAll(SELECTOR).forEach(link => {
+            link.setAttribute('href', url);
+            link.dataset.dashboardLink = '';
+        });
+    }
+    document.addEventListener('click', event => {
+        const link = event.target.closest && event.target.closest(SELECTOR);
+        if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        if (cameFromDashboard()) {
+            event.preventDefault();
+            history.back();
+        }
+    });
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+    else start();
+})();

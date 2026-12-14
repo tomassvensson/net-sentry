@@ -934,3 +934,27 @@ def test_device_page_shows_identification_sources(page: Page, base_url: str) -> 
     page.goto(base_url)
     row = page.locator("#device-table-body tr").filter(has_text="Kitchen tablet")
     expect(row.locator("td.device-vendor .os-guess")).to_have_text("Linux/Android/Apple (TTL 64 family)")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_back_to_dashboard_button_keeps_the_sort(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:00:0F"
+    _seed_presence(mac, "Sorted back button device")
+    page.goto(base_url)
+    page.locator("th a.sort-link", has_text="Category").click()
+    page.wait_for_url("**/?sort=category&order=asc")
+    before = _names(page)
+    page.locator("#device-table-body a[href^='/devices/']").first.click()
+    page.wait_for_url("**/devices/**")
+    back = page.get_by_role("link", name="Back to dashboard")
+    expect(back).to_have_attribute("href", "/?sort=category&order=asc")
+    back.click()
+    page.wait_for_url("**/?sort=category&order=asc")
+    assert _names(page) == before
+    # Arriving at the device page from elsewhere: the button opens the sorted dashboard (fresh rows).
+    page.goto(f"{base_url}/devices/{mac}/timeline")
+    page.get_by_role("link", name="Back to device").click()
+    page.get_by_role("link", name="Back to dashboard").click()
+    page.wait_for_url("**/?sort=category&order=asc")
+    expect(page.locator("th[aria-sort='ascending']")).to_contain_text("Category")
