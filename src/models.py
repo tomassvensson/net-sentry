@@ -69,6 +69,12 @@ class Device(Base):
     # Fingerprint confidence score (0.0–1.0) from the fingerprinting subsystem.
     # None means fingerprinting has not been run on this device.
     fingerprint_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Identification evidence per source (JSON, see src/identity.py) and what it adds up to.
+    identity: Mapped[str | None] = mapped_column(Text, nullable=True)
+    os_guess: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # TTL of the last ping reply: about 64 for Linux/Android/Apple, 128 for Windows, 255 for network gear.
+    ping_ttl: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
