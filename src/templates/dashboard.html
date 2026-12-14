@@ -104,6 +104,7 @@
         .status-menu-item .trust-icon { flex: none; }
         .status-menu-message { font-size: 0.75rem; color: var(--accent); padding: 0.3rem 0.3rem 0; }
         @media (max-width: 480px) { .status-menu-items { grid-template-columns: 1fr; } }
+        .refresh-paused { font-size: 0.75rem; color: var(--text-dim); }
         td.device-status { text-align: center; width: 1%; white-space: nowrap; }
         .watch-bell { font-size: 0.7rem; margin-left: 0.15rem; vertical-align: middle; }
         td .btn { padding: 0.1rem 0.35rem; font-size: 0.75rem; white-space: nowrap; }
@@ -192,6 +193,7 @@
             <a class="btn" href="/nearby" style="text-decoration:none;">Nearby devices</a>
             <button class="btn" data-port-scan="">Scan ports on all devices</button>
             <span class="refresh-indicator">Refreshing...</span>
+            <span id="refresh-paused" class="refresh-paused" role="status" title="The table updates once the pointer leaves it, or after a minute without activity" hidden>Updates paused while you use the table</span>
             <button class="btn" id="device-refresh" type="button">
                 Refresh
             </button>
@@ -236,6 +238,21 @@
             </tbody>
         </table>
         </div>
+        <script nonce="{{ request.state.csp_nonce }}">
+            // Back from a device page: show the rows exactly as they were left (see dashboard.js), not re-sorted.
+            (() => {
+                try {
+                    if (performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return;
+                    const saved = JSON.parse(sessionStorage.getItem('ns-device-table') || 'null');
+                    if (!saved || saved.url !== location.pathname + location.search || Date.now() - saved.at > 3600000) return;
+                    const body = document.getElementById('device-table-body');
+                    body.innerHTML = saved.html;
+                    body.dataset.refreshUrl = saved.refreshUrl;
+                    body.dataset.restored = '1';
+                    window.scrollTo(0, saved.scrollY);
+                } catch (_) { /* storage unavailable: show the fresh table */ }
+            })();
+        </script>
     </div>
     </main>
     <div class="status-menu" id="status-menu" role="dialog" aria-label="Change device status" hidden>

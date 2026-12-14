@@ -826,3 +826,71 @@ def test_device_page_shows_when_ports_were_last_scanned(page: Page, base_url: st
         re.compile(r"Last quick scan\s*\d{4}-\d{2}-\d{2} \d{2}:\d{2} \(2m\)")
     )
     expect(times.locator(".meta-item").nth(1)).to_have_text(re.compile(r"Last full scan\s*-$"))
+
+
+_seen_order = iter(range(1, 1000))
+
+
+def _seen_now(mac: str, name: str) -> None:
+    """A device the collector just updated: the default sort (most recently updated first) puts it on top."""
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    # Later than anything seeded so far, and later than earlier calls (timestamps have one-second resolution).
+    when = datetime.now(UTC).replace(tzinfo=None, microsecond=0) + timedelta(hours=1, seconds=next(_seen_order))
+    with get_session(_engine) as session:
+        session.add(
+            Device(mac_address=mac, device_type="network", device_name=name, ip_address="192.0.2.78", updated_at=when)
+        )
+
+
+def _names(page: Page) -> list[str]:
+    return page.locator("#device-table-body td.device-name").all_inner_texts()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_back_from_a_device_page_restores_the_rows_as_left(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:00:0A"
+    _seed_presence(mac, "Back button tablet")
+    page.goto(base_url)
+    page.mouse.wheel(0, 200)
+    before = _names(page)
+    row = page.locator("#device-table-body tr").filter(has_text="Back button tablet")
+    row.locator(f"a[href='/devices/{mac}']").click()
+    page.wait_for_url(f"**/devices/{mac}")
+    page.locator("label[for='status-business']").click()
+    expect(page.locator("#status-message")).to_have_text("Saved: Business.")
+    _seen_now("02:E2:E0:00:00:0B", "Arrived while away")  # would be first in a fresh table
+    page.go_back()
+    expect(page.locator(f"button.trust-icon[data-status-mac='{mac}']")).to_have_attribute("data-status", "business")
+    assert _names(page) == before
+    assert "Arrived while away" not in _names(page)
+    page.get_by_role("button", name="Refresh", exact=True).click()  # an explicit refresh shows the current order
+    expect(page.locator("#device-table-body td.device-name").first).to_have_text("Arrived while away")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_automatic_refresh_waits_while_the_table_is_in_use(page: Page, base_url: str) -> None:
+    page.clock.install()
+    page.goto(base_url)
+    first = page.locator("#device-table-body td.device-name").first
+    paused = page.locator("#refresh-paused")
+    page.locator("#device-table-body tr").first.hover()
+    _seen_now("02:E2:E0:00:00:0C", "Held back device")
+    page.clock.fast_forward(31_000)
+    expect(paused).to_be_visible()
+    page.mouse.move(5, 5)  # leaving the table shows the queued update
+    expect(first).to_have_text("Held back device")
+    expect(paused).to_be_hidden()
+    # Pointer resting on the table, but no activity for a minute: refreshes resume.
+    page.locator("#device-table-body tr").nth(2).hover()
+    _seen_now("02:E2:E0:00:00:0D", "Idle refresh device")
+    page.clock.fast_forward(31_000)
+    expect(paused).to_be_visible()
+    page.clock.fast_forward(35_000)
+    expect(first).to_have_text("Idle refresh device")
