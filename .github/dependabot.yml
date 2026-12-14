@@ -8,7 +8,7 @@ updates:
       interval: "weekly"
       day: "monday"
       time: "08:00"
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 3
     labels:
       - "dependencies"
       - "python"
@@ -16,10 +16,28 @@ updates:
       # Ignore major version bumps for SQLAlchemy as they require migration
       - dependency-name: "sqlalchemy"
         update-types: ["version-update:semver-major"]
+    # uv shares one schedule for runtime and development dependencies.
+    cooldown:
+      default-days: 28
+      # scapy and pg8000 are also shipped as runtime extras.
+      include:
+        - "build"
+        - "pytest*"
+        - "ruff"
+        - "mypy"
+        - "types-*"
+        - "httpx2"
+        - "bandit"
+        - "pip-audit"
+        - "pre-commit"
+        - "testcontainers*"
+        - "docker"
+        - "playwright"
     groups:
-      # Group all dev/test dependencies together
       dev-dependencies:
+        # Keep these patterns in sync with cooldown.include.
         patterns:
+          - "build"
           - "pytest*"
           - "ruff"
           - "mypy"
@@ -29,19 +47,24 @@ updates:
           - "pip-audit"
           - "pre-commit"
           - "testcontainers*"
-          - "pg8000"
           - "docker"
           - "playwright"
-          - "pytest-playwright"
+        update-types: ["minor", "patch"]
+      runtime-dependencies:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   # GitHub Actions
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "monthly"
       time: "08:00"
-    open-pull-requests-limit: 10
+    open-pull-requests-limit: 2
     labels:
       - "dependencies"
       - "github-actions"
+    groups:
+      actions-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
