@@ -909,7 +909,7 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.166.0"
+version = "0.168.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -920,9 +920,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f5/63/f2aeefc037d4057c2c8d81fe7f1062c62e62a33b3e04339a2b5f5e036e65/fastapi-0.166.0.tar.gz", hash = "sha256:187beb3fa5a749e0644fe90fd4b4cd9f0569e67dc04901b04da9a941a19c2db7", size = 562581, upload-time = "2026-12-09T00:21:14.793Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/55/bd/f8baf322449c82a5482d7a14255fead0ce1f8466e7c609f905270c8a3f2c/fastapi-0.168.0.tar.gz", hash = "sha256:7f7f382445916c61eea70106ba4929099f661c17caf63f4e1d05e8013ec4e78d", size = 565019, upload-time = "2026-12-11T22:46:17.484Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/df/48/610571d52434f658a11439e19273e8231c3de266533137153d998c017670/fastapi-0.166.0-py3-none-any.whl", hash = "sha256:1fe7c83e328de6931066ac4c46eb442a5591ea4aa7232373d61cc61e606b0011", size = 161541, upload-time = "2026-12-09T00:21:13.262Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/0a/9fed16b3e438813648fab616ec85298f2b2293c6dc2fd489a3d31c7186b4/fastapi-0.168.0-py3-none-any.whl", hash = "sha256:9f16e57ab409c564c4e344bc40630150a37777f68166e83cac170ec23617bc98", size = 162023, upload-time = "2026-12-11T22:46:15.92Z" },
 ]
 
 [[package]]
@@ -1847,7 +1847,7 @@ requires-dist = [
     { name = "bleak", specifier = ">=0.22.3" },
     { name = "build", marker = "extra == 'dev'", specifier = ">=1.2" },
     { name = "docker", marker = "extra == 'dev'", specifier = ">=7.0.0" },
-    { name = "fastapi", specifier = ">=0.115.0" },
+    { name = "fastapi", specifier = ">=0.168.0" },
     { name = "httpx2", marker = "extra == 'dev'", specifier = ">=2.18.1" },
     { name = "jinja2", specifier = ">=3.1.0" },
     { name = "mac-vendor-lookup", specifier = ">=0.1.12" },
@@ -1865,7 +1865,7 @@ requires-dist = [
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.7" },
     { name = "prometheus-client", specifier = ">=0.21.0" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
-    { name = "pysnmp", specifier = ">=6.2" },
+    { name = "pysnmp", specifier = ">=7.1.36" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.3" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.1,<8.0" },
@@ -2566,14 +2566,14 @@ wheels = [
 
 [[package]]
 name = "pysnmp"
-version = "7.1.35"
+version = "7.1.36"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyasn1" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b4/6b/67853a484a42210033d7521fb8580c69373efac61d4f7f37cdbfd7f1556c/pysnmp-7.1.35.tar.gz", hash = "sha256:e45beab8c1951ca60863d55cafc7ecb40efbfdbbf196b30d4ac483d20fac490e", size = 271090, upload-time = "2026-12-05T07:23:27.783Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e4/98/07ca81a86cf5b517bfbe904cbc8a8c650eac0dcc8b81aae3df7b51ab3ea1/pysnmp-7.1.36.tar.gz", hash = "sha256:bedc8eda5b92ab46e179d19333d86417e8d8b64992a00462fcc88426dd213965", size = 271277, upload-time = "2026-12-11T19:08:28.459Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/69/b6/3b25fcd438a66607bb2899d48a6a9aa958c599cf5a08b7e4a5ae2ce4a2f3/pysnmp-7.1.35-py3-none-any.whl", hash = "sha256:b84aa607e213d8d8ee063bad76c4083939072135a67b3d60c50b3be31b92af30", size = 357919, upload-time = "2026-12-05T07:23:26.512Z" },
+    { url = "https://files.pythonhosted.org/packages/61/6d/f3829a54e86ea7283597677f084eadf916b629903d6d8af58431636454a0/pysnmp-7.1.36-py3-none-any.whl", hash = "sha256:bcb673cc05393af9aa0ddab2db44c725e56c724db40b7d61b137b08b7934aee8", size = 358092, upload-time = "2026-12-11T19:08:27.111Z" },
 ]
 
 [[package]]
