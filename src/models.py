@@ -50,7 +50,7 @@ class Device(Base):
     open_ports: Mapped[str | None] = mapped_column(Text, nullable=True)
     port_scan_requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # When the configured short port list (quick scan) and all 65,535 TCP ports (full scan) were last
-    # scanned. open_ports holds the result of whichever is newer.
+    # scanned. open_ports holds the newer result; an automatic rescan keeps ports it did not probe.
     quick_port_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     full_port_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Subnet/VLAN label from ping_sweep config, e.g. "office", "IoT".
@@ -221,6 +221,32 @@ class Notification(Base):
     channels: Mapped[str] = mapped_column(Text, default="toast", server_default="toast", nullable=False)
     timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     delivery: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # ntfy priority 1 (lowest) to 5 (urgent); None = the kind's usual priority.
+    priority: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class EventSetting(Base):
+    """An alert's settings (see src/events/catalogue.py); key "*" holds those for all alerts."""
+
+    __tablename__ = "event_settings"
+
+    key: Mapped[str] = mapped_column(String(30), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(default=False, nullable=False)
+    options: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    # None = the default channels of the "*" row.
+    channels: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class EventState(Base):
+    """What an alert remembers about one subject between scans, as JSON."""
+
+    __tablename__ = "event_states"
+
+    key: Mapped[str] = mapped_column(String(30), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(128), primary_key=True)
+    data: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
 class RadioCapture(Base):

@@ -162,6 +162,7 @@ class Outgoing:
     mac_address: str | None
     channels: str
     timezone: str | None
+    priority: int | None = None
 
 
 def send_ntfy(item: Outgoing, topic: str, config: AppConfig) -> str:
@@ -171,16 +172,24 @@ def send_ntfy(item: Outgoing, topic: str, config: AppConfig) -> str:
         "topic": topic,
         "title": item.title,
         "message": render_times(item.message, item.timezone),
-        "tags": [_NTFY_TAGS.get(item.kind, "bell")],
-        "priority": 4 if item.kind == "collector_offline" else 3,
+        "tags": [_ntfy_tag(item)],
+        "priority": item.priority or (4 if item.kind == "collector_offline" else 3),
     }
     if settings.public_url and item.mac_address:
         payload["click"] = f"{settings.public_url.rstrip('/')}/devices/{item.mac_address}/timeline"
-    elif settings.public_url and item.kind.startswith("nearby_"):
+    elif settings.public_url and item.kind.startswith(("nearby_", "alert_nearby_")):
         payload["click"] = f"{settings.public_url.rstrip('/')}/nearby"
+    elif settings.public_url and item.kind.startswith("alert_"):
+        payload["click"] = f"{settings.public_url.rstrip('/')}/alerts"
     headers = {"Authorization": f"Bearer {settings.ntfy_token}"} if settings.ntfy_token else {}
     status = _post_json(settings.ntfy_server.rstrip("/") + "/", payload, headers)
     return f"sent (HTTP {status})"
+
+
+def _ntfy_tag(item: Outgoing) -> str:
+    if item.kind.startswith("alert_"):
+        return "rotating_light" if (item.priority or 0) >= 4 else "bell"
+    return _NTFY_TAGS.get(item.kind, "bell")
 
 
 def send_webhook(item: Outgoing, config: AppConfig) -> str:
@@ -271,6 +280,7 @@ def outgoing(notification: Notification) -> Outgoing:
         mac_address=notification.mac_address,
         channels=notification.channels,
         timezone=notification.timezone,
+        priority=notification.priority,
     )
 
 

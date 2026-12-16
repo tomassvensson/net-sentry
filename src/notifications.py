@@ -82,6 +82,7 @@ class NotificationBatch:
         event_at: datetime | None = None,
         channels: str = TOAST,
         timezone: str | None = None,
+        priority: int | None = None,
     ) -> None:
         """Queue one notification for the given channels."""
         shown_as_toast = TOAST in decode_channels(channels)[0]
@@ -95,6 +96,7 @@ class NotificationBatch:
             message=message,
             channels=channels,
             timezone=timezone,
+            priority=priority,
             # Not wanted as a pop-up: kept for history, never shown as a toast.
             read_at=None if shown_as_toast else as_naive_utc(self.now),
         )
@@ -129,13 +131,18 @@ def _collector_channels(session: Session) -> tuple[str, str | None]:
         *session.query(PresenceWatch).order_by(PresenceWatch.id).all(),
         *session.query(NearbyWatch).filter(or_(NearbyWatch.notify_new, NearbyWatch.notify_return)).all(),
     ]
-    for watch in settings:
-        channels, topic = decode_channels(watch.channels)
+    from src.events.store import channels_in_use, general_setting  # that module imports this one
+
+    specs = [watch.channels for watch in settings] + channels_in_use(session)
+    for spec in specs:
+        channels, topic = decode_channels(spec)
         wanted.update(channels)
         if topic and topic not in topics:
             topics.append(topic)
         default_topic = default_topic or (NTFY in channels and not topic)
+    for watch in settings:
         timezone = watch.timezone or timezone
+    timezone = timezone or general_setting(session)[2]
     if not wanted:
         return TOAST, timezone
     parts = [encode_channels(sorted(wanted - {NTFY}), None), *(f"{NTFY}:{topic}" for topic in topics)]
@@ -324,4 +331,5 @@ def serialize_notification(notification: Notification) -> dict[str, object]:
         "read": notification.read_at is not None,
         "channels": notification.channels,
         "delivery": notification.delivery,
+        "priority": notification.priority,
     }
