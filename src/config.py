@@ -316,6 +316,16 @@ class NotificationsConfig:
 
 
 @dataclass
+class RouterHistoryConfig:
+    """History from FRITZ!Boxes under ``routers``: line, Wi-Fi and traffic. 0 days = keep forever."""
+
+    enabled: bool = True
+    line_days: int = 90
+    wifi_days: int = 30
+    traffic_days: int = 400
+
+
+@dataclass
 class MetricsConfig:
     """Prometheus metrics settings."""
 
@@ -350,6 +360,7 @@ class AppConfig:
     port_scan: PortScanConfig = field(default_factory=PortScanConfig)
     home_assistant: HomeAssistantConfig = field(default_factory=HomeAssistantConfig)
     routers: list[RouterConfig] = field(default_factory=list)
+    router_history: RouterHistoryConfig = field(default_factory=RouterHistoryConfig)
     identification: IdentificationConfig = field(default_factory=IdentificationConfig)
     json_logging: bool = False
     tracing: TracingConfig = field(default_factory=TracingConfig)
@@ -562,6 +573,16 @@ def _parse_raw_config(raw: dict) -> AppConfig:
         default_id = config.identification
         config.identification = IdentificationConfig(
             **{name: idf.get(name, getattr(default_id, name)) for name in IdentificationConfig.__dataclass_fields__}
+        )
+
+    if "router_history" in raw:
+        history = raw["router_history"] or {}
+        default_history = config.router_history
+        config.router_history = RouterHistoryConfig(
+            **{
+                name: history.get(name, getattr(default_history, name))
+                for name in RouterHistoryConfig.__dataclass_fields__
+            }
         )
 
     if "mdns" in raw:
@@ -892,6 +913,10 @@ def validate_config(config: AppConfig) -> None:
         raise ValueError("port_scan.ports must contain integers between 1 and 65535")
     if config.database.retention_days < 0:
         raise ValueError("database.retention_days cannot be negative")
+    for name in ("line_days", "wifi_days", "traffic_days"):
+        days = getattr(config.router_history, name)
+        if type(days) is not int or days < 0:
+            raise ValueError(f"router_history.{name} must be a whole number of days, 0 or more")
 
     for field_name, configured_url in (
         ("alert.webhook_url", config.alert.webhook_url),

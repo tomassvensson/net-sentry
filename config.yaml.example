@@ -269,3 +269,14 @@ notifications:
   ntfy_token: ""
   # How your phone reaches this web UI, so tapping a notification opens the device.
   public_url: ""
+
+# ---------------------------------------------------------------------------
+# Router history (needs a FRITZ!Box under routers)
+# ---------------------------------------------------------------------------
+# Line quality, Wi-Fi signal and speed, traffic per device and traffic prioritization: see the Internet page.
+router_history:
+  enabled: true
+  # How long to keep each kind, in days. 0 = forever.
+  line_days: 90      # one sample per scan
+  wifi_days: 30      # one sample per Wi-Fi device every five minutes
+  traffic_days: 400  # hourly totals per device, and prioritization periods

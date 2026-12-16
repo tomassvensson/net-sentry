@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, DateTime, Float, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -315,6 +315,104 @@ class NearbyScan(Base):
     protocols_started: Mapped[int] = mapped_column(Integer, nullable=False)
     device_count: Mapped[int] = mapped_column(Integer, nullable=False)
     error: Mapped[str | None] = mapped_column(String(600), nullable=True)
+
+
+class LineSample(Base):
+    """The internet line at one poll (see src/history)."""
+
+    __tablename__ = "line_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    router: Mapped[str] = mapped_column(String(128), nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    # False = no connection or no answer from the router; None = not reported.
+    online: Mapped[bool | None] = mapped_column(nullable=True)
+    dsl_up: Mapped[bool | None] = mapped_column(nullable=True)
+    rate_down_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rate_up_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rate_max_down_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rate_max_up_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    retrains: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    uptime: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    connection_uptime: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    crc_errors: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    crc_exchange: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    fec_errors: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    errored_seconds: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    used_down_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    used_up_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Upload by priority class; together they are used_up_bps. There is no such split for the download.
+    prio_realtime_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    prio_high_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    prio_default_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    prio_low_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    margin_down_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+    margin_up_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+    attenuation_down_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+    attenuation_up_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    __table_args__ = (Index("ix_line_samples_router_at", "router", "at"),)
+
+
+class WifiSample(Base):
+    """A Wi-Fi client as the router saw it at one poll."""
+
+    __tablename__ = "wifi_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    mac_address: Mapped[str] = mapped_column(String(17), nullable=False)
+    router: Mapped[str] = mapped_column(String(128), nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    signal_dbm: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    strength_percent: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    band: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    speed_down_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    speed_up_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    via: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+    __table_args__ = (Index("ix_wifi_samples_mac_address_at", "mac_address", "at"),)
+
+
+class TrafficCounter(Base):
+    """The last reading of a byte counter; ``subject`` is a MAC, or "*" for the router's total."""
+
+    __tablename__ = "traffic_counters"
+
+    router: Mapped[str] = mapped_column(String(128), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(17), primary_key=True)
+    name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    down_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    up_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class TrafficHour(Base):
+    """Bytes of one hour (UTC), from the differences between counter readings."""
+
+    __tablename__ = "traffic_hours"
+
+    router: Mapped[str] = mapped_column(String(128), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(17), primary_key=True)
+    hour: Mapped[datetime] = mapped_column(DateTime, primary_key=True, index=True)
+    down_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    up_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    __table_args__ = (Index("ix_traffic_hours_subject_hour", "subject", "hour"),)
+
+
+class PriorityPeriod(Base):
+    """When a router prioritized a device. ``kind`` is "rule" or "active"; no end = still so."""
+
+    __tablename__ = "priority_periods"
+
+    router: Mapped[str] = mapped_column(String(128), primary_key=True)
+    mac_address: Mapped[str] = mapped_column(String(17), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    start: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    end: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+    __table_args__ = (Index("ix_priority_periods_router_end", "router", "end"),)
 
 
 class RadioEvent(Base):
