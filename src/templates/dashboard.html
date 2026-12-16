@@ -112,7 +112,20 @@
         .device-ip { font-variant-numeric: tabular-nums; }
         .device-ip .ipv4 { display: block; }
         .device-ip .ip-more { display: block; color: var(--text-dim); font-size: 0.75rem; }
-        .device-ip .ipv6 { display: inline-block; width: 20ch; white-space: normal; overflow-wrap: anywhere; }
+        /* As wide as the address, up to 16 characters: long ones wrap, preferably after a colon (<wbr>). */
+        .device-ip .ipv6 { display: block; width: max-content; max-width: 16ch; white-space: normal; overflow-wrap: anywhere; }
+        /* No wider than their content: these headings wrap between words. */
+        th.narrow { width: 1%; white-space: normal; vertical-align: middle; }
+        td.device-type { text-align: center; }
+        /* The same box as the Status icons. Not a .badge: that class would undo the centering. */
+        .type-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.25rem; height: 1.1rem; border: 1px solid transparent; border-radius: 4px; color: var(--text); line-height: 1; vertical-align: middle; }
+        .type-tone-network { background: rgba(76, 175, 80, 0.18); border-color: #4caf50; }
+        .type-tone-wifi { background: rgba(33, 150, 243, 0.18); border-color: #2196f3; }
+        .type-tone-bluetooth { background: rgba(156, 39, 176, 0.18); border-color: #ab47bc; }
+        .type-tone-ssdp { background: rgba(255, 152, 0, 0.18); border-color: #ff9800; }
+        .type-tone-mdns { background: rgba(0, 150, 136, 0.18); border-color: #009688; }
+        .type-tone-netbios { background: rgba(126, 87, 194, 0.18); border-color: #7e57c2; }
+        .type-icon svg { display: block; flex: none; width: 0.8rem; height: 0.8rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
         .table-info { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1.5rem; font-size: 0.8rem; margin-bottom: 0.5rem; }
         .refresh-times { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; font-variant-numeric: tabular-nums; }
         /* Fixed widths: changing text must never re-wrap this line and move the rows under the pointer. */
@@ -194,6 +207,7 @@
 </head>
 <body>
     {% include "demo_banner.html" %}
+    {% include "type_icons.html" %}
     <div class="header">
         <h1>Net Sentry Device Tracker</h1>
         <div class="stats">
@@ -233,7 +247,7 @@
             <thead>
                 <tr>
                     {% for key, label, description, initial_order in [
-                        ('status', 'Status', 'Sort by your device status (click an icon to change it)', 'desc'),
+                        ('status', 'ST', 'Status: sort by your device status (click an icon to change it)', 'desc'),
                         ('mac', 'MAC Address', 'Sort by MAC address', 'asc'),
                         ('ip', 'IP address', 'Sort numerically by the first address shown: IPv4, otherwise IPv6. The device page lists all addresses', 'asc'),
                         ('type', 'Type', 'Sort by device type', 'asc'),
@@ -249,7 +263,7 @@
                         ('port_scan', 'Port scan', 'Sort by scan availability and pending requests', 'asc')
                     ] %}
                     {% set next_order = ('desc' if order == 'asc' else 'asc') if sort == key else initial_order %}
-                    <th{% if key == 'signal' %} class="device-signal"{% endif %} scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == key else 'none' }}"><a class="sort-link" href="/?sort={{ key }}&amp;order={{ next_order }}" title="{{ description }}">{{ label }}{% if sort == key %} {{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>
+                    <th{% if key == 'signal' %} class="device-signal"{% elif key in ('status', 'ip', 'type', 'last_seen', 'first_seen', 'ping_loss') %} class="narrow"{% endif %} scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == key else 'none' }}"><a class="sort-link" href="/?sort={{ key }}&amp;order={{ next_order }}" title="{{ description }}"{% if key == 'status' %} aria-label="ST: status"{% endif %}>{{ label }}{% if sort == key %}&nbsp;{{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>
                     {% endfor %}
                 </tr>
             </thead>

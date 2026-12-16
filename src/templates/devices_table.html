@@ -5,20 +5,11 @@
     <td class="device-status"><button type="button" class="trust-icon trust-{{ trust.key }} trust-tone-{{ trust.tone }}" data-status-mac="{{ item.device.mac_address }}" data-status-name="{{ item.device.device_name or item.device.ssid or item.device.hostname or item.device.mac_address }}" data-status="{{ trust.key }}" aria-haspopup="menu" aria-expanded="false" title="{{ trust.label }}: {{ trust.description }}. Click to change." aria-label="Status: {{ trust.label }}. Change status">{{ trust.icon }}</button>{% if watched_macs and item.device.mac_address in watched_macs %}<span class="watch-bell" title="Presence notifications are on" aria-label="Notifications on">🔔</span>{% endif %}</td>
     <td><a href="/devices/{{ item.device.mac_address }}" style="color:inherit;text-decoration:underline dotted;"><code>{{ item.device.mac_address }}</code></a></td>
     {% set ips = item.addresses %}
-    <td class="device-ip">{% for ip in ips.ipv4 %}<span class="ipv4">{{ ip }}</span>{% endfor %}{% if ips.ipv6 %}<span class="ipv6">{{ ips.ipv6 }}</span>{% if ips.more_ipv6 %}<a class="ip-more" href="/devices/{{ item.device.mac_address }}" title="Also: {{ ips.more_ipv6|join(', ') }}">+{{ ips.more_ipv6|length }} more</a>{% endif %}{% elif not ips.ipv4 %}-{% endif %}</td>
-    <td>
-        {% if 'wifi' in item.device.device_type %}
-        <span class="badge badge-wifi">{{ item.device.device_type }}</span>
-        {% elif 'bluetooth' in item.device.device_type %}
-        <span class="badge badge-bluetooth">{{ item.device.device_type }}</span>
-        {% elif item.device.device_type == 'ssdp' %}
-        <span class="badge badge-ssdp">{{ item.device.device_type }}</span>
-        {% elif item.device.device_type == 'mdns' %}
-        <span class="badge badge-mdns">{{ item.device.device_type }}</span>
-        {% else %}
-        <span class="badge badge-network">{{ item.device.device_type }}</span>
-        {% endif %}
-    </td>
+    <td class="device-ip">{% for ip in ips.ipv4 %}<span class="ipv4">{{ ip }}</span>{% endfor %}{% if ips.ipv6 %}<span class="ipv6">{% for part in ips.ipv6.split(':') %}{{ part }}{% if not loop.last %}:<wbr>{% endif %}{% endfor %}</span>{% if ips.more_ipv6 %}<a class="ip-more" href="/devices/{{ item.device.mac_address }}" title="Also: {{ ips.more_ipv6|join(', ') }}">+{{ ips.more_ipv6|length }} more</a>{% endif %}{% elif not ips.ipv4 %}-{% endif %}</td>
+    {% set kind = item.device.device_type %}
+    {% set icon = {'network': 'network', 'ssdp': 'network', 'mdns': 'network', 'netbios': 'network', 'wifi': 'wifi', 'wifi_ap': 'wifi-ap', 'wifi_client': 'wifi-client', 'bluetooth': 'bluetooth', 'snmp': 'snmp'}.get(kind, 'other') %}
+    {% set tone = kind if kind in ('bluetooth', 'ssdp', 'mdns', 'netbios') else 'wifi' if 'wifi' in kind else 'network' %}
+    <td class="device-type"><span class="type-icon type-tone-{{ tone }}" role="img" title="{{ kind }}" aria-label="{{ kind }}"><svg aria-hidden="true" focusable="false"><use href="#type-{{ icon }}"></use></svg></span></td>
     {% set category = item.device.category or 'unknown' %}
     <td class="device-category" title="Configured or inferred category">{% if 'category_icon' is filter and 'category_label' is filter %}<span aria-hidden="true">{{ category|category_icon }}</span> {{ category|category_label }}{% else %}{{ category.replace('_', ' ').title() }}{% endif %}</td>
     <td class="device-name">{{ item.device.device_name or item.device.ssid or item.device.hostname or '-' }}</td>

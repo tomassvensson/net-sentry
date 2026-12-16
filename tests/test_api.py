@@ -619,6 +619,33 @@ def test_radio_page_and_log_import(seeded_client, db_engine):
     )
 
 
+@pytest.mark.parametrize(
+    ("kind", "icon"),
+    [
+        ("network", "network"),
+        ("ssdp", "network"),
+        ("mdns", "network"),
+        ("netbios", "network"),
+        ("wifi", "wifi"),
+        ("wifi_ap", "wifi-ap"),
+        ("wifi_client", "wifi-client"),
+        ("bluetooth", "bluetooth"),
+        ("snmp", "snmp"),
+        ("<zigbee>", "other"),
+    ],
+)
+def test_type_is_an_icon_with_the_name_on_hover(client, db_engine, kind, icon):
+    from html import escape
+
+    with get_session(db_engine) as session:
+        session.add(Device(mac_address="02:00:00:00:03:01", device_type=kind))
+    html = client.get("/").text
+    name = escape(kind)
+    assert f'title="{name}" aria-label="{name}"><svg' in html
+    assert f'<use href="#type-{icon}">' in html and f'<symbol id="type-{icon}"' in html
+    assert "<zigbee>" not in html
+
+
 def test_main_table_signal_has_no_false_precision(client, db_engine):
     now = datetime.now(UTC)
     with get_session(db_engine) as session:

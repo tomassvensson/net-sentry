@@ -138,7 +138,7 @@ def test_made_up_record_is_folded_and_hidden_without_losing_history(in_memory_en
         assert session.query(VisibilityWindow).filter_by(mac_address=FAKE).count() == 1
         assert [d.mac_address for d, _ in main.get_all_devices_with_latest_window(session)] == [MAC]
     html = client.get("/api/v1/devices-table").text
-    assert MAC in html and FAKE not in html and IP in html and STABLE in html
+    assert MAC in html and FAKE not in html and IP in html and STABLE.replace(":", ":<wbr>") in html
     assert FAKE not in client.get("/api/v1/devices-table?sort=ip").text
     assert client.get("/api/v1/devices").json()["total"] == 1
     assert client.get("/api/v1/summary").json()["total_devices"] == 1
@@ -276,7 +276,8 @@ def test_ipv4_and_ipv6_are_both_shown_and_survive_arp(in_memory_engine, client, 
         scan(in_memory_engine, [arp()], v6=neighbours)
         scan(in_memory_engine, [arp()])
     html = client.get("/api/v1/devices-table").text
-    assert f'<span class="ipv4">{IP}</span><span class="ipv6">{STABLE}</span>' in html
+    wrapped = STABLE.replace(":", ":<wbr>")
+    assert f'<span class="ipv4">{IP}</span><span class="ipv6">{wrapped}</span>' in html
     assert "+2 more" in html
     detail = client.get(f"/devices/{MAC}").text
     assert all(ip in detail for ip in (IP, LINK_LOCAL, TEMPORARY, STABLE))

@@ -1074,6 +1074,69 @@ def test_one_nearby_device_can_have_its_own_settings_or_none(page: Page, base_ur
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+def test_compact_columns(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    long_ip = "2001:db8:1234:5678:3e22:fbff:fe10:2030"
+    with get_session(_engine) as session:
+        session.add(Device(mac_address="02:E2:E1:00:00:04", device_type="network", ip_address=long_ip))
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"{base_url}/?sort=last_seen&order=desc")
+    heading = "thead th:has(a[href*='sort={}&'])"
+    expect(page.get_by_role("link", name="ST: status")).to_have_text("ST")
+    limits = {"status": 60, "type": 70, "ip": 165, "last_seen": 75, "first_seen": 75, "ping_loss": 80}
+    for key, limit in limits.items():
+        assert page.locator(heading.format(key)).bounding_box()["width"] <= limit, key
+    icon = page.locator("#device-table-body .type-icon").first
+    expect(icon).to_have_attribute("title", re.compile(r".+"))
+    assert icon.locator("svg").bounding_box()["width"] > 8
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_type_icons_are_centred_like_status_icons(page: Page, base_url: str, scheme: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    mac = "02:E2:E1:00:00:05"
+    with get_session(_engine) as session:
+        if session.query(Device).filter_by(mac_address=mac).first() is None:
+            session.add(Device(mac_address=mac, device_type="network"))
+    page.emulate_media(color_scheme=scheme)
+    page.goto(base_url)
+    measured = page.evaluate(
+        """() => {
+            const box = e => e.getBoundingClientRect();
+            const middle = r => [r.x + r.width / 2, r.y + r.height / 2];
+            const status = box(document.querySelector('#device-table-body button.trust-icon'));
+            const offsets = [], sizes = [];
+            for (const icon of document.querySelectorAll('#device-table-body .type-icon')) {
+                const outer = middle(box(icon)), inner = middle(box(icon.querySelector('svg')));
+                offsets.push(Math.abs(outer[0] - inner[0]), Math.abs(outer[1] - inner[1]));
+                sizes.push(Math.abs(box(icon).width - status.width), Math.abs(box(icon).height - status.height));
+            }
+            const drawings = [...document.querySelectorAll('symbol[id^="type-"] path')].map(path => {
+                const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+                group.append(path.cloneNode());
+                svg.append(group);
+                document.body.append(svg);
+                const b = group.getBBox();
+                svg.remove();
+                return Math.max(Math.abs(b.x + b.width / 2 - 8), Math.abs(b.y + b.height / 2 - 8));
+            });
+            return {offset: Math.max(...offsets), size: Math.max(...sizes), drawing: Math.max(...drawings)};
+        }"""
+    )
+    assert measured["offset"] <= 0.5 and measured["size"] <= 0.5 and measured["drawing"] <= 0.1, measured
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_device_page_shows_identification_sources(page: Page, base_url: str) -> None:
     import json as _json
 
