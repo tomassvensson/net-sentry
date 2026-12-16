@@ -397,6 +397,7 @@ def test_every_main_heading_toggles_sort_direction(page: Page, base_url: str):
     page.goto(base_url)
     columns = [
         "mac",
+        "ip",
         "type",
         "category",
         "name",

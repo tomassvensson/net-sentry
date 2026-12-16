@@ -233,6 +233,7 @@
                     {% for key, label, description, initial_order in [
                         ('status', 'Status', 'Sort by your device status (click an icon to change it)', 'desc'),
                         ('mac', 'MAC Address', 'Sort by MAC address', 'asc'),
+                        ('ip', 'IP address', 'Sort numerically by the last known IP address (one is stored per device)', 'asc'),
                         ('type', 'Type', 'Sort by device type', 'asc'),
                         ('category', 'Category', 'Sort by category label', 'asc'),
                         ('name', 'Name', 'Sort by displayed device name', 'asc'),
@@ -263,6 +264,7 @@
                     if (performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return;
                     const saved = JSON.parse(sessionStorage.getItem('ns-device-table') || 'null');
                     if (!saved || saved.url !== location.pathname + location.search || Date.now() - saved.at > 3600000) return;
+                    if (saved.columns !== document.querySelectorAll('thead th').length) return;  // saved by a version with other columns
                     const body = document.getElementById('device-table-body');
                     body.innerHTML = saved.html;
                     body.dataset.refreshUrl = saved.refreshUrl;

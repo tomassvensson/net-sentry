@@ -22,6 +22,7 @@ import uuid
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -180,6 +181,7 @@ _DASHBOARD_PAGE_SIZE = 50
 DashboardSort = Literal[
     "recent",
     "mac",
+    "ip",
     "type",
     "category",
     "name",
@@ -1288,6 +1290,26 @@ def _ping_loss_order(model: type[Device] | type[VisibilityWindow], order: str) -
     return ((model.ping_attempts > 0).desc(), loss.asc() if order == "asc" else loss.desc(), model.id.asc())
 
 
+def _ip_sorted_page(session: Session, page: int, order: str) -> list[int]:
+    """Device ids of one page in numeric address order: IPv4, then IPv6, then missing or invalid addresses.
+
+    Sorted here because SQLite has no address type, and as text 192.0.2.10 comes before 192.0.2.2.
+    """
+    valid: list[tuple[int, int, int]] = []
+    unknown: list[int] = []
+    for device_id, text in session.query(Device.id, Device.ip_address).order_by(Device.id):
+        try:
+            address = ip_address(text or "")
+        except ValueError:
+            unknown.append(device_id)
+        else:
+            valid.append((address.version, int(address), device_id))
+    valid.sort(key=lambda item: item[1], reverse=order == "desc")
+    valid.sort(key=lambda item: item[0])  # stable: the families stay grouped in both directions
+    start = (page - 1) * _DASHBOARD_PAGE_SIZE
+    return ([item[2] for item in valid] + unknown)[start : start + _DASHBOARD_PAGE_SIZE]
+
+
 def _dashboard_context(session: Session, page: int, sort: str, order: str) -> dict[str, Any]:
     """Share ordering and pagination between full-page and fragment rendering."""
     total = session.query(func.count(Device.id)).scalar() or 0
@@ -1301,13 +1323,18 @@ def _dashboard_context(session: Session, page: int, sort: str, order: str) -> di
         .scalar_subquery()
     )
     query = session.query(Device, latest).outerjoin(latest, latest.id == latest_id)
-    if sort == "ping_loss":
-        ordering = _ping_loss_order(Device, order)
-    elif sort == "recent":
-        ordering = (Device.updated_at.desc(), Device.id.asc())
+    if sort == "ip":
+        ids = _ip_sorted_page(session, page, order)
+        position = {device_id: index for index, device_id in enumerate(ids)}
+        devices = sorted(query.filter(Device.id.in_(ids)).all(), key=lambda row: position[row[0].id])
     else:
-        ordering = _device_column_order(latest, sort, order)
-    devices = query.order_by(*ordering).offset((page - 1) * _DASHBOARD_PAGE_SIZE).limit(_DASHBOARD_PAGE_SIZE).all()
+        if sort == "ping_loss":
+            ordering = _ping_loss_order(Device, order)
+        elif sort == "recent":
+            ordering = (Device.updated_at.desc(), Device.id.asc())
+        else:
+            ordering = _device_column_order(latest, sort, order)
+        devices = query.order_by(*ordering).offset((page - 1) * _DASHBOARD_PAGE_SIZE).limit(_DASHBOARD_PAGE_SIZE).all()
     rows = [{"device": device, "window": window} for device, window in devices]
     return {
         "total_devices": total,

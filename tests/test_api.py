@@ -773,9 +773,39 @@ def test_main_table_column_sorting(client, db_engine, column, asc, desc):
     assert 'aria-sort="ascending"' in page
 
 
+@pytest.mark.parametrize(("order", "expected"), [("asc", [2, 1, 3, 5, 4, 0, 6, 7]), ("desc", [3, 1, 2, 4, 5, 0, 6, 7])])
+def test_ip_column_sorts_numerically_with_missing_addresses_last(client, db_engine, order, expected):
+    import re
+
+    ips = [None, "192.168.1.10", "192.168.1.2", "192.168.1.100", "fe80::10%eth0", "fe80::2", "", "<not an address>"]
+    with get_session(db_engine) as session:
+        for i, ip in enumerate(ips):
+            session.add(Device(mac_address=f"02:00:00:00:00:{i:02X}", device_type="network", ip_address=ip))
+    for prefix in ("/?", "/api/v1/devices-table?"):
+        html = client.get(f"{prefix}sort=ip&order={order}").text
+        assert re.findall(r"<code>02:00:00:00:00:(\w\w)</code>", html) == [f"{i:02X}" for i in expected]
+        cells = [
+            re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r'<td class="device-ip"[^>]*>(.*?)</td>', html, re.S)
+        ]
+        assert cells == [(ips[i] or "-").replace("<", "&lt;").replace(">", "&gt;") for i in expected]
+
+
+def test_ip_sort_is_global_across_pages(client, db_engine):
+    import re
+
+    with get_session(db_engine) as session:
+        for i in range(60, 0, -1):
+            session.add(Device(mac_address=f"02:00:00:00:01:{i:02X}", device_type="network", ip_address=f"192.0.2.{i}"))
+    for page, expected in ((1, range(1, 51)), (2, range(51, 61)), (3, range(0))):
+        html = client.get(f"/api/v1/devices-table?sort=ip&order=asc&page={page}").text
+        assert re.findall(r"192\.0\.2\.(\d+)</span>", html) == [str(i) for i in expected]
+        if html.strip():
+            assert 'colspan="14"' in html
+
+
 def test_all_main_table_headers_offer_sort_links(client):
     import re
 
     html = client.get("/").text
     headers = re.search(r"<thead>(.*?)</thead>", html, re.S)[1]
-    assert len(re.findall(r'class="sort-link"', headers)) == 13
+    assert len(re.findall(r'class="sort-link"', headers)) == 14
