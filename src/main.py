@@ -48,6 +48,7 @@ from src.events.engine import evaluate_events, wanted_router_parts
 from src.events.facts import CycleFacts, PortScanObservation
 from src.events.store import active_option
 from src.export_utils import sanitize_csv_value
+from src.history.record import recorder
 from src.home_assistant import HaDevice, build_ha_lookup, enrich_from_ha, fetch_ha_devices
 from src.ipv6_scanner import Ipv6Neighbor, scan_ipv6_neighbors
 from src.logging_setup import setup_logging
@@ -67,7 +68,7 @@ from src.platform_utils import configure_output_streams
 from src.port_scanner import OpenPort, decode_open_ports, encode_open_ports, scan_host_ports
 from src.presence_calendar import as_utc, record_collector_heartbeat
 from src.presence_monitor import PresenceMonitor
-from src.routers.status import RouterState, poller
+from src.routers.status import LINE, STATIONS, RouterState, poller
 from src.scan_health import collect_failures
 from src.scanner_plugin import ScannerPlugin, ScanResult, load_scanner_plugins
 from src.ssdp_scanner import SsdpDevice
@@ -495,7 +496,10 @@ def _poll_routers(engine: Engine, config: AppConfig, data: "_ScanData") -> None:
     """Ask the routers what the enabled alerts need; a failure counts as that scanner failing."""
     if not any(router.type == "fritzbox" for router in config.routers):
         return
-    if not (parts := wanted_router_parts(engine)):
+    parts = wanted_router_parts(engine)
+    if config.router_history.enabled:
+        parts |= {LINE, STATIONS}
+    if not parts:
         return
     try:
         data.router_states = poller.poll(config.routers, parts)
@@ -508,6 +512,7 @@ def _poll_routers(engine: Engine, config: AppConfig, data: "_ScanData") -> None:
             data.scanner_failures[name] = state.error
         else:
             data.scanner_results[name] = 1
+    recorder.record(engine, config.router_history, data.router_states, datetime.now(UTC))
 
 
 class _ScanData:
