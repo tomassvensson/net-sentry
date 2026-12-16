@@ -8,26 +8,7 @@
     {% include "page_assets.html" %}
     <script src="/static/js/request-errors.js" defer></script>
     <script src="/static/js/nearby.js" defer></script>
-    <style>
-        :root { --bg:#1a1a2e; --surface:#16213e; --primary:#0f3460; --text:#eee; --dim:#aaa; --border:#2a2a4a; }
-        [data-theme="light"] { --bg:#f5f5f5; --surface:#fff; --primary:#d6e4f5; --text:#222; --dim:#555; --border:#ddd; }
-        * { box-sizing:border-box; } body { margin:0; background:var(--bg); color:var(--text); font:14px -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; }
-        header { padding:1rem; background:var(--surface); display:flex; gap:1rem; align-items:center; flex-wrap:wrap; }
-        h1 { margin:0; font-size:1.3rem; } main { padding:0 1rem 1rem; } a { color:inherit; }
-        p { line-height:1.45; } .hint { color:var(--dim); } .scroll { overflow-x:auto; }
-        table { width:100%; border-collapse:collapse; background:var(--surface); }
-        th,td { text-align:left; padding:0.15rem 0.5rem; border-bottom:1px solid var(--border); line-height:1.25; }
-        th { white-space:nowrap; } td { overflow-wrap:anywhere; } .time { white-space:nowrap; } .number { text-align:right; }
-        nav { display:flex; gap:1rem; margin-top:1rem; }
-        .notify { background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.8rem; margin:1rem 0; }
-        .notify summary { cursor:pointer; font-weight:600; }
-        .notify .row { display:flex; flex-wrap:wrap; align-items:center; gap:0.3rem 0.8rem; margin:0.5rem 0; }
-        .notify fieldset { border:1px solid var(--border); border-radius:4px; margin:0; min-width:0; }
-        .notify input[type="number"] { width:5rem; } .notify input[type="text"] { max-width:100%; }
-        .notify button { padding:0.35rem 0.7rem; border:1px solid var(--border); border-radius:4px; background:var(--primary); color:var(--text); cursor:pointer; }
-        .notify .unavailable { color:var(--dim); } .notify .ok { color:#4caf50; } .notify .bad { color:#ff6b8b; }
-        [data-theme="light"] .notify .ok { color:#2e7d32; } [data-theme="light"] .notify .bad { color:#b71c1c; }
-    </style>
+    {% include "nearby_styles.html" %}
 </head>
 <body>
     {% include "demo_banner.html" %}
@@ -39,24 +20,14 @@
     <p>{{ total }} recorded endpoint(s). Showing up to 50 per page. Historical rows remain after a device leaves; last seen indicates its latest observation.</p>
     <details class="notify" id="notifications" open>
         <summary>Notifications: <span id="nearby-notify-state">{{ '🔔 on' if watch else 'off' }}</span></summary>
-        <form id="nearby-notify">
-            <p>Notify me when any nearby device becomes visible:</p>
+        <form id="nearby-notify" data-url="/api/v1/nearby/notifications">
+            <p>Notify me when any nearby device becomes visible (change it for one device in the table below):</p>
             <div class="row"><label><input type="checkbox" name="notify_new" {% if not watch or watch.notify_new %}checked{% endif %}> seen for the first time</label></div>
             <div class="row">
                 <label><input type="checkbox" name="notify_return" {% if not watch or watch.notify_return %}checked{% endif %}> seen again</label>
                 <label>after being missed for at least <input type="number" name="away_minutes" min="0" max="1440" required value="{{ watch.away_minutes if watch else 5 }}"> min</label>
             </div>
-            <div class="row"><label>At most one notification per <input type="number" name="cooldown_minutes" min="0" max="1440" required value="{{ watch.cooldown_minutes if watch else 0 }}"> min (0 = no limit)</label></div>
-            <fieldset>
-                <legend>Notify via (at least one)</legend>
-                {% for key, label in channel_labels.items() %}{% set status = channel_status[key] %}
-                <div class="row">
-                    <label{% if not status.available %} class="unavailable"{% endif %}><input type="checkbox" name="channels" value="{{ key }}" {% if key in channels and status.available %}checked{% endif %} {% if not status.available %}disabled{% endif %}> {{ label }}{% if not status.available %} — {{ status.reason }}{% endif %}</label>
-                    {% if key == 'ntfy' %}<label>topic <input type="text" name="ntfy_topic" maxlength="64" value="{{ ntfy_topic }}" placeholder="{{ default_topic or 'as subscribed in the ntfy app' }}" data-default-topic="{{ default_topic }}" autocomplete="off" spellcheck="false"></label>{% endif %}
-                </div>
-                {% endfor %}
-            </fieldset>
-            <input type="hidden" name="timezone">
+            {% include "nearby_notify_fields.html" %}
             <div class="row">
                 <button type="submit">{{ 'Save' if watch else 'Turn on notifications' }}</button>
                 {% if watch %}<button type="button" id="nearby-notify-off">Turn off</button>{% endif %}
@@ -67,11 +38,12 @@
         </form>
     </details>
     <div class="scroll"><table>
-        <thead><tr><th>Name</th><th>Discovered via</th><th>Manufacturer</th><th>Model</th><th>Reported address</th><th>First seen</th><th>Last seen</th><th class="number">Sightings</th></tr></thead>
+        <thead><tr><th>Name</th><th>Discovered via</th><th>Manufacturer</th><th>Model</th><th>Reported address</th><th>First seen</th><th>Last seen</th><th class="number">Sightings</th><th>Notifications</th></tr></thead>
         <tbody>{% for d in devices %}<tr>
-            <td>{{ d.name or 'Not advertised' }}</td><td>{{ d.source }}</td><td>{{ d.manufacturer or 'Not advertised' }}</td><td>{{ d.model or 'Not advertised' }}</td><td>{{ d.address or 'Not supplied' }}</td>
+            <td><a href="/nearby/{{ d.identity }}">{{ d.name or 'Not advertised' }}</a></td><td>{{ d.source }}</td><td>{{ d.manufacturer or 'Not advertised' }}</td><td>{{ d.model or 'Not advertised' }}</td><td>{{ d.address or 'Not supplied' }}</td>
             <td class="time">{{ d.first_seen|local_time }}</td><td class="time">{{ d.last_seen|local_time }}</td><td class="number">{{ d.scan_count }}</td>
-        </tr>{% else %}<tr><td colspan="8">No present endpoints recorded yet. Phones may hide their names or not be discoverable.</td></tr>{% endfor %}</tbody>
+            <td class="time"><a class="notify-mode" href="/nearby/{{ d.identity }}">{% set mode = modes.get(d.identity, 'default') %}{% if mode == 'own' %}🔔 Own settings{% elif mode == 'never' %}🔕 Never{% else %}Default ({{ 'on' if watch else 'off' }}){% endif %}</a></td>
+        </tr>{% else %}<tr><td colspan="9">No present endpoints recorded yet. Phones may hide their names or not be discoverable.</td></tr>{% endfor %}</tbody>
     </table></div>
     <nav aria-label="Pagination">{% if page > 1 %}<a href="/nearby?page={{ page - 1 }}">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page < pages %}<a href="/nearby?page={{ page + 1 }}">Next</a>{% endif %}</nav>
 </main>

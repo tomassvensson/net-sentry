@@ -26,7 +26,19 @@ from ipaddress import ip_address
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
+from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import (
@@ -80,7 +92,7 @@ from src.models import (
     RadioEvent,
     VisibilityWindow,
 )
-from src.nearby_notifications import ANY_DEVICE, create_nearby_test
+from src.nearby_notifications import ANY_DEVICE, create_nearby_test, display_name, is_muted
 from src.notification_channels import (
     CHANNEL_LABELS,
     CHANNELS,
@@ -183,6 +195,7 @@ NOTIFICATIONS_ENABLED = True
 
 # Shared string constants
 _DEVICE_NOT_FOUND = "Device not found"
+_NEARBY_NOT_FOUND = "Nearby device not found"
 _DASHBOARD_PAGE_SIZE = 50
 _NOT_MERGED = Device.merged_into.is_(None)
 DashboardSort = Literal[
@@ -533,6 +546,7 @@ def get_db() -> Generator[Session]:
 # Reusable dependency type aliases (Annotated pattern — FastAPI best practice)
 DbSession = Annotated[Session, Depends(get_db)]
 AuthUser = Annotated[str | None, Depends(require_auth)]
+NearbyIdentity = Annotated[str, PathParam(pattern=r"^[0-9a-f]{64}$")]
 UiAuthUser = Annotated[str | None, Depends(require_ui_auth)]
 
 
@@ -1134,16 +1148,106 @@ def send_nearby_test_notification(
     _user: AuthUser = None,
 ) -> dict[str, Any]:
     """Send a nearby test notification to the given (or saved) channels and report each result."""
-    watch = session.get(NearbyWatch, ANY_DEVICE)
+    return _send_nearby_test(session, session.get(NearbyWatch, ANY_DEVICE), channels, ntfy_topic, timezone)
+
+
+def _send_nearby_test(
+    session: Session,
+    watch: NearbyWatch | None,
+    channels: list[str] | None,
+    ntfy_topic: str | None,
+    timezone: str | None,
+    device: NearbyDevice | None = None,
+) -> dict[str, Any]:
     saved = watch.channels if watch else TOAST
     spec = _channel_spec(channels, ntfy_topic) if channels else saved
     zone = valid_timezone(timezone) or (watch.timezone if watch else None)
-    notification = create_nearby_test(session, datetime.now(UTC), spec, zone)
+    notification = create_nearby_test(session, datetime.now(UTC), spec, zone, device)
     session.commit()
     results = deliver(outgoing(notification), _notification_config())
     notification.delivery = format_results(results)
     session.commit()
     return {**serialize_notification(notification), "results": results}
+
+
+def _nearby_device(session: Session, identity: str) -> NearbyDevice:
+    device = session.get(NearbyDevice, identity)
+    if device is None:
+        raise HTTPException(status_code=404, detail=_NEARBY_NOT_FOUND)
+    return device
+
+
+def _nearby_mode(watch: NearbyWatch | None) -> str:
+    """``default`` (follow the any-device setting), ``own`` or ``never``."""
+    if watch is None:
+        return "default"
+    return "never" if is_muted(watch) else "own"
+
+
+@v1.get("/nearby/devices/{identity}/notifications", responses={404: {"description": "Nearby device not found"}})
+def get_nearby_device_notifications(
+    identity: NearbyIdentity,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Return one nearby device's setting: ``mode`` is default, own or never."""
+    _nearby_device(session, identity)
+    watch = session.get(NearbyWatch, identity)
+    mode = _nearby_mode(watch)
+    return {"mode": mode, "watch": _serialize_nearby_watch(watch) if mode == "own" else None}
+
+
+@v1.put("/nearby/devices/{identity}/notifications", responses={404: {"description": "Nearby device not found"}})
+@limiter.limit("60/minute")
+def put_nearby_device_notifications(
+    request: Request,
+    identity: NearbyIdentity,
+    mode: Annotated[Literal["default", "own", "never"], Form()],
+    away_minutes: Annotated[int, Form(ge=0, le=1440)] = 5,
+    cooldown_minutes: Annotated[int, Form(ge=0, le=1440)] = 0,
+    channels: Annotated[list[str] | None, Form(description="toast, ntfy, webhook and/or mqtt")] = None,
+    ntfy_topic: Annotated[str | None, Form(max_length=64)] = None,
+    timezone: Annotated[str | None, Form(max_length=64, description="Browser time zone, e.g. Europe/Berlin")] = None,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Let one nearby device follow the any-device setting, use its own, or never notify."""
+    _nearby_device(session, identity)
+    watch = session.get(NearbyWatch, identity)
+    if mode == "default":
+        if watch is not None:
+            session.delete(watch)
+        session.commit()
+        return {"mode": mode, "watch": None}
+    spec = _channel_spec(channels or [TOAST], ntfy_topic) if mode == "own" else TOAST
+    if watch is None:
+        watch = NearbyWatch(identity=identity, suppressed_count=0)
+        session.add(watch)
+    watch.notify_new = False  # a listed device has been seen before
+    watch.notify_return = mode == "own"
+    watch.away_minutes = away_minutes
+    watch.cooldown_minutes = cooldown_minutes
+    watch.channels = spec
+    watch.timezone = valid_timezone(timezone) or watch.timezone
+    session.commit()
+    return {"mode": mode, "watch": _serialize_nearby_watch(watch) if mode == "own" else None}
+
+
+@v1.post("/nearby/devices/{identity}/notifications/test", responses={404: {"description": "Nearby device not found"}})
+@limiter.limit("20/minute")
+def send_nearby_device_test_notification(
+    request: Request,
+    identity: NearbyIdentity,
+    channels: Annotated[list[str] | None, Form(description="Channels to test; default: the saved ones")] = None,
+    ntfy_topic: Annotated[str | None, Form(max_length=64)] = None,
+    timezone: Annotated[str | None, Form(max_length=64)] = None,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Send a test notification naming one nearby device."""
+    device = _nearby_device(session, identity)
+    watch = session.get(NearbyWatch, identity) or session.get(NearbyWatch, ANY_DEVICE)
+    return _send_nearby_test(session, watch, channels, ntfy_topic, timezone, device)
 
 
 @v1.get("/notifications")
@@ -2086,8 +2190,8 @@ def nearby_devices_page(
     )
     latest = session.query(NearbyScan).order_by(NearbyScan.id.desc()).first()
     watch = session.get(NearbyWatch, ANY_DEVICE)
-    channels, topic = decode_channels(watch.channels) if watch else ([TOAST], None)
-    config = _notification_config()
+    identities = [device.identity for device in devices]
+    own = session.query(NearbyWatch).filter(NearbyWatch.identity.in_(identities))
     return templates.TemplateResponse(
         request=request,
         name="nearby.html",
@@ -2098,11 +2202,50 @@ def nearby_devices_page(
             "page": page,
             "pages": pages,
             "watch": watch,
-            "channels": channels,
-            "ntfy_topic": topic or "",
-            "default_topic": effective_topic(None, config) or "",
-            "channel_labels": CHANNEL_LABELS,
-            "channel_status": channel_status(config),
+            "modes": {setting.identity: _nearby_mode(setting) for setting in own},
+            **_nearby_form_context(watch),
+        },
+    )
+
+
+def _nearby_form_context(watch: NearbyWatch | None) -> dict[str, Any]:
+    """Values for templates/nearby_notify_fields.html."""
+    channels, topic = decode_channels(watch.channels) if watch else ([TOAST], None)
+    config = _notification_config()
+    return {
+        "settings": watch,
+        "channels": channels,
+        "ntfy_topic": topic or "",
+        "default_topic": effective_topic(None, config) or "",
+        "channel_labels": CHANNEL_LABELS,
+        "channel_status": channel_status(config),
+    }
+
+
+@app.get("/nearby/{identity}", response_class=HTMLResponse)
+def nearby_device_page(
+    request: Request,
+    identity: NearbyIdentity,
+    session: DbSession,
+    _user: UiAuthUser = None,
+) -> HTMLResponse:
+    """One nearby device and its notification setting."""
+    device = session.get(NearbyDevice, identity)
+    if device is None:
+        return HTMLResponse(content="<h1>Nearby device not found</h1>", status_code=404)
+    general = session.get(NearbyWatch, ANY_DEVICE)
+    own = session.get(NearbyWatch, identity)
+    mode = _nearby_mode(own)
+    return templates.TemplateResponse(
+        request=request,
+        name="nearby_device.html",
+        context={
+            "device": device,
+            "name": display_name(device),
+            "mode": mode,
+            "general": general,
+            # Choosing "own settings" starts from what applies to the device now.
+            **_nearby_form_context(own if mode == "own" else general),
         },
     )
 

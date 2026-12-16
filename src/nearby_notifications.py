@@ -1,5 +1,8 @@
 """Notify when a nearby device becomes visible.
 
+A device with settings of its own follows only those (they work with the any-device setting off, and can
+say "never"). All others follow the any-device setting. Each setting sends at most one message per round.
+
 Decided while a discovery round is stored, because only then is the previous sighting still known.
 
 A device becomes visible when it has never been seen, or is seen again after discovery missed it for the
@@ -28,10 +31,6 @@ def _safe(text: str | None) -> str:
     return (text or "").translate(_UNSAFE).strip()[:80]
 
 
-def _display_name(device: NearbyDevice) -> str:
-    return _safe(device.name) or f"Unnamed {device.source} device"
-
-
 def _describe(device: NearbyDevice) -> str:
     maker = " ".join(filter(None, (_safe(device.manufacturer), _safe(device.model))))
     return ", ".join(filter(None, (device.source, maker)))
@@ -58,51 +57,73 @@ def _time_missed(
     return sum((min(b - a, longest_step) for a, b in zip(points, points[1:], strict=False)), timedelta())
 
 
+def is_muted(watch: NearbyWatch) -> bool:
+    """Whether this setting says "never notify"."""
+    return not (watch.notify_new or watch.notify_return)
+
+
+def display_name(device: NearbyDevice) -> str:
+    """The advertised name, safe to send, or a description."""
+    return _safe(device.name) or f"Unnamed {device.source} device"
+
+
 def notify_visible(
     session: Session,
     sightings: list[tuple[NearbyDevice, datetime | None]],
     completed_at: datetime,
     protocols: int,
-) -> Notification | None:
-    """One notification for all devices that became visible in this round; ``sightings`` has previous times."""
+) -> list[Notification]:
+    """Notify about the devices that became visible in this round; ``sightings`` has the previous times."""
     if not sightings:
-        return None
-    watch = session.get(NearbyWatch, ANY_DEVICE)
-    if watch is None:
-        return None
+        return []
+    identities = [ANY_DEVICE, *(device.identity for device, _ in sightings)]
+    settings = {w.identity: w for w in session.query(NearbyWatch).filter(NearbyWatch.identity.in_(identities))}
+    if not settings:
+        return []
     now = as_naive_utc(as_utc(completed_at))
     run = session.query(CollectorRun).order_by(CollectorRun.last_heartbeat_at.desc()).first()
     longest_step = run_tolerance(run.interval_seconds) if run else timedelta(minutes=5)
     missed_by_previous: dict[datetime, timedelta | None] = {}
-    visible: list[tuple[NearbyDevice, bool]] = []
+    visible: dict[str, list[tuple[NearbyDevice, bool]]] = {}
     for device, before in sightings:
+        watch = settings.get(device.identity) or settings.get(ANY_DEVICE)
+        if watch is None:
+            continue
         if before is None:
             if watch.notify_new:
-                visible.append((device, True))
+                visible.setdefault(watch.identity, []).append((device, True))
         elif watch.notify_return:
             previous = as_naive_utc(as_utc(before))
             if previous not in missed_by_previous:
                 missed_by_previous[previous] = _time_missed(session, previous, now, protocols, longest_step)
             missed = missed_by_previous[previous]
             if missed is not None and missed >= timedelta(minutes=watch.away_minutes):
-                visible.append((device, False))
-    if not visible:
-        return None
+                visible.setdefault(watch.identity, []).append((device, False))
+    batch = NotificationBatch(session, as_utc(completed_at))
+    for identity, found in visible.items():
+        _announce(batch, settings[identity], found, completed_at)
+    return batch.created
+
+
+def _announce(
+    batch: NotificationBatch, watch: NearbyWatch, visible: list[tuple[NearbyDevice, bool]], completed_at: datetime
+) -> None:
+    """One message for the devices of one setting, respecting its limit."""
+    now = as_naive_utc(as_utc(completed_at))
     last = watch.last_notified_at
     if last is not None and now - last < timedelta(minutes=watch.cooldown_minutes):
         watch.suppressed_count += len(visible)
-        return None
+        return
 
     if len(visible) == 1:
         device, new = visible[0]
-        title = f"{_display_name(device)} is visible nearby"
+        title = f"{display_name(device)} is visible nearby"
         what = "Seen for the first time" if new else "Seen again"
         message = f"{what} at {clock_marker(completed_at)} via {_describe(device)}."
     else:
         title = f"{len(visible)} nearby devices became visible"
         listed = [
-            f"{_display_name(device)} ({'new, ' if new else ''}{_describe(device)})"
-            for device, new in visible[:_LISTED]
+            f"{display_name(device)} ({'new, ' if new else ''}{_describe(device)})" for device, new in visible[:_LISTED]
         ]
         if len(visible) > _LISTED:
             listed.append(f"and {len(visible) - _LISTED} more")
@@ -112,21 +133,25 @@ def notify_visible(
             f" {watch.suppressed_count} earlier sighting(s) were not shown "
             f"because of the {watch.cooldown_minutes} min limit."
         )
-    batch = NotificationBatch(session, as_utc(completed_at))
     batch.add(NEARBY_VISIBLE, title, message, event_at=completed_at, channels=watch.channels, timezone=watch.timezone)
     watch.suppressed_count, watch.last_notified_at = 0, now
-    return batch.created[0]
 
 
 def create_nearby_test(
-    session: Session, now: datetime, channels: str = TOAST, timezone: str | None = None
+    session: Session,
+    now: datetime,
+    channels: str = TOAST,
+    timezone: str | None = None,
+    device: NearbyDevice | None = None,
 ) -> Notification:
-    """A sample nearby notification for the given channels."""
+    """A sample notification for any nearby device, or for one."""
+    subject = display_name(device) if device else "nearby devices"
+    when = "it" if device else "a nearby device"
     batch = NotificationBatch(session, as_utc(now))
     batch.add(
         NEARBY_TEST,
-        "Test notification for nearby devices",
-        f"Sent at {clock_marker(now)}. You will get a message like this when a nearby device becomes visible.",
+        f"Test notification for {subject}",
+        f"Sent at {clock_marker(now)}. You will get a message like this when {when} becomes visible.",
         event_at=now,
         channels=channels,
         timezone=timezone,

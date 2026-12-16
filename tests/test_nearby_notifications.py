@@ -186,6 +186,53 @@ def test_phone_notification_opens_the_nearby_page() -> None:
     assert post.call_args.args[1]["click"] == "http://sentry.example/nearby"
 
 
+def test_own_setting_works_with_the_general_one_off(db_session) -> None:
+    round_(db_session, 0, "A", "B")
+    watch(db_session, identity="A", notify_new=False, away_minutes=0)
+    round_(db_session, 1)
+    round_(db_session, 2, "A", "B")
+    assert sent(db_session) == ["A is visible nearby"]
+
+
+def test_own_setting_replaces_the_general_one(db_session) -> None:
+    round_(db_session, 0, "A", "B")
+    watch(db_session, away_minutes=0)
+    watch(db_session, identity="A", notify_new=False, away_minutes=30)
+    round_(db_session, 1)
+    round_(db_session, 2, "A", "B")
+    assert sent(db_session) == ["B is visible nearby"]
+
+
+def test_never_silences_only_that_device(db_session) -> None:
+    round_(db_session, 0, "A", "B")
+    watch(db_session, away_minutes=0)
+    watch(db_session, identity="A", notify_new=False, notify_return=False)
+    round_(db_session, 1)
+    round_(db_session, 2, "A", "B")
+    assert sent(db_session) == ["B is visible nearby"]
+
+
+def test_each_setting_has_its_own_channels_and_limit(db_session) -> None:
+    round_(db_session, 0, "A", "B", "C")
+    watch(db_session, away_minutes=0, cooldown_minutes=60)
+    watch(db_session, identity="A", notify_new=False, away_minutes=0, channels="ntfy:only-a")
+    for minute in (1, 3):
+        round_(db_session, minute)
+        round_(db_session, minute + 1, "A", "B", "C")
+    made = [(n.title, n.channels) for n in db_session.query(Notification).filter_by(kind=NEARBY_VISIBLE)]
+    assert sorted(made) == [
+        ("2 nearby devices became visible", "toast"),
+        ("A is visible nearby", "ntfy:only-a"),
+        ("A is visible nearby", "ntfy:only-a"),
+    ]
+
+
+def test_collector_messages_skip_never_settings(db_session) -> None:
+    watch(db_session, channels="ntfy:wanted")
+    watch(db_session, identity="A", notify_new=False, notify_return=False, channels="mqtt")
+    assert _collector_channels(db_session)[0] == "ntfy:wanted"
+
+
 @pytest.fixture()
 def client(in_memory_engine) -> Generator[TestClient]:
     def database():
@@ -230,6 +277,60 @@ def test_settings_round_trip(client) -> None:
 )
 def test_invalid_settings_are_rejected(client, form) -> None:
     assert client.put(URL, data=form).status_code == 422
+
+
+def test_device_setting_round_trip(client, in_memory_engine) -> None:
+    identity = "a" * 64
+    with get_session(in_memory_engine) as session:
+        round_(session, 0, identity)
+    url = f"/api/v1/nearby/devices/{identity}/notifications"
+    assert client.get(url).json() == {"mode": "default", "watch": None}
+    form = {"mode": "own", "away_minutes": "12", "channels": "ntfy", "ntfy_topic": "example-topic"}
+    assert client.put(url, data=form).status_code == 200
+    saved = client.get(url).json()
+    assert saved["mode"] == "own"
+    assert (saved["watch"]["away_minutes"], saved["watch"]["ntfy_topic"]) == (12, "example-topic")
+    assert 'value="example-topic"' in client.get(f"/nearby/{identity}").text
+    assert "Own settings" in client.get("/nearby").text
+    assert client.get(URL).json() == {"watch": None}  # the general setting is untouched
+    assert client.put(url, data={"mode": "never"}).json() == {"mode": "never", "watch": None}
+    assert "🔕 Never" in client.get("/nearby").text
+    assert client.put(url, data={"mode": "default"}).json() == {"mode": "default", "watch": None}
+    with get_session(in_memory_engine) as session:
+        assert session.query(NearbyWatch).count() == 0
+
+
+@pytest.mark.parametrize(("identity", "status"), [("b" * 64, 404), ("short", 422), ("*", 422)])
+def test_unknown_or_invalid_nearby_device(client, identity, status) -> None:
+    assert client.put(f"/api/v1/nearby/devices/{identity}/notifications", data={"mode": "never"}).status_code == status
+
+
+@pytest.mark.parametrize(
+    "form",
+    [{"mode": "sometimes"}, {"mode": "own", "channels": "ntfy"}, {"mode": "own", "away_minutes": "2000"}],
+)
+def test_invalid_device_settings_are_rejected(client, in_memory_engine, form) -> None:
+    with get_session(in_memory_engine) as session:
+        round_(session, 0, "c" * 64)
+    assert client.put(f"/api/v1/nearby/devices/{'c' * 64}/notifications", data=form).status_code == 422
+
+
+def test_device_test_names_the_device(client, in_memory_engine) -> None:
+    with get_session(in_memory_engine) as session:
+        round_(session, 0, "d" * 64)
+    result = client.post(f"/api/v1/nearby/devices/{'d' * 64}/notifications/test", data={"channels": "toast"}).json()
+    assert result["title"] == f"Test notification for {'d' * 64}"
+
+
+def test_demo_allows_device_settings() -> None:
+    from starlette.requests import Request
+
+    from src.demo import _is_allowed_demo_change
+
+    for method, tail, allowed in (("PUT", "", True), ("POST", "/test", True), ("POST", "", False)):
+        path = f"/api/v1/nearby/devices/{'e' * 64}/notifications{tail}"
+        request = Request({"type": "http", "method": method, "path": path, "headers": [], "query_string": b""})
+        assert _is_allowed_demo_change(request) is allowed
 
 
 def test_test_button_sends_before_saving(client) -> None:

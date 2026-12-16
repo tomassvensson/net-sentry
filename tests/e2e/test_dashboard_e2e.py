@@ -1036,6 +1036,44 @@ def test_nearby_notifications_can_be_set_up_tested_and_switched_off(page: Page, 
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+def test_one_nearby_device_can_have_its_own_settings_or_none(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import NearbyDevice
+
+    identity, now = "f" * 64, datetime.now(UTC)
+    with get_session(_engine) as session:
+        details = {"source": "Bluetooth", "name": "Own settings speaker", "scan_count": 1}
+        session.add(NearbyDevice(identity=identity, first_seen=now, last_seen=now, **details))
+    page.goto(f"{base_url}/nearby")
+    page.get_by_role("link", name="Own settings speaker").click()
+    page.wait_for_url(f"**/nearby/{identity}")
+    expect(page.locator("#nearby-own input[name='away_minutes']")).to_be_disabled()
+    page.get_by_role("radio", name="Own settings for this device").check()
+    expect(page.locator("#nearby-own input[name='away_minutes']")).to_be_enabled()
+    page.locator("input[name='away_minutes']").fill("17")
+    page.get_by_role("button", name="Send test notification").click()
+    expect(page.locator(".ns-toast.ns-nearby_test")).to_contain_text("Own settings speaker")
+    page.locator(".ns-toast.ns-nearby_test .ns-close").click()
+    with page.expect_navigation():
+        page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_role("radio", name="Own settings for this device")).to_be_checked()
+    expect(page.locator("input[name='away_minutes']")).to_have_value("17")
+
+    page.get_by_role("radio", name="Never notify about this device").check()
+    with page.expect_navigation():
+        page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.locator("#nearby-own input[name='away_minutes']")).to_be_disabled()
+    page.set_viewport_size({"width": 320, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.get_by_role("link", name="Back to nearby devices").click()
+    expect(page.locator("tr", has_text="Own settings speaker").locator(".notify-mode")).to_have_text("🔕 Never")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_device_page_shows_identification_sources(page: Page, base_url: str) -> None:
     import json as _json
 

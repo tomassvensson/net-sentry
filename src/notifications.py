@@ -127,7 +127,7 @@ def _collector_channels(session: Session) -> tuple[str, str | None]:
     timezone = None
     settings: list[PresenceWatch | NearbyWatch] = [
         *session.query(PresenceWatch).order_by(PresenceWatch.id).all(),
-        *session.query(NearbyWatch).all(),
+        *session.query(NearbyWatch).filter(or_(NearbyWatch.notify_new, NearbyWatch.notify_return)).all(),
     ]
     for watch in settings:
         channels, topic = decode_channels(watch.channels)

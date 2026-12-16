@@ -608,6 +608,8 @@ _ALLOWED_DEMO_CHANGES = (
     ("PUT", re.compile(r"/api/v1/nearby/notifications")),
     ("DELETE", re.compile(r"/api/v1/nearby/notifications")),
     ("POST", re.compile(r"/api/v1/nearby/notifications/test")),
+    ("PUT", re.compile(r"/api/v1/nearby/devices/[0-9a-f]{64}/notifications")),
+    ("POST", re.compile(r"/api/v1/nearby/devices/[0-9a-f]{64}/notifications/test")),
 )
 # Devices whose presence the live simulation toggles: (device index, minutes present, minutes away, offset).
 # Index 2 is "Demo Unknown 003" and index 5 is "Demo Tv 006" (names shown in the UI; keep the README in step).

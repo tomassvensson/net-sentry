@@ -1,10 +1,13 @@
-/* Notification settings on the Nearby devices page. */
+/* Notification settings on the Nearby devices page and on the page of one nearby device. */
 (() => {
     const form = document.getElementById('nearby-notify');
     if (!form) return;
-    const URL_BASE = '/api/v1/nearby/notifications';
+    const URL_BASE = form.dataset.url;
+    const perDevice = 'perDevice' in form.dataset;
+    const own = document.getElementById('nearby-own');
     const message = document.getElementById('nearby-notify-message');
     const topic = form.elements.ntfy_topic;
+    const usesOwnSettings = () => form.querySelector('input[name="mode"]:checked')?.value === 'own';
     const boxes = () => Array.from(form.querySelectorAll('input[name="channels"]'));
     const say = (text, ok) => {
         message.textContent = text;
@@ -17,6 +20,11 @@
         const ntfy = boxes().find(box => box.value === 'ntfy');
         if (topic.value.trim()) ntfy.checked = true;
     });
+    if (perDevice) {
+        const showOwn = () => { own.disabled = !usesOwnSettings(); };
+        form.querySelectorAll('input[name="mode"]').forEach(radio => radio.addEventListener('change', showOwn));
+        showOwn();  // the browser can restore another choice on Back
+    }
     function chosenChannels() {
         const chosen = boxes().filter(box => box.checked).map(box => box.value);
         if (!chosen.length) {
@@ -41,9 +49,11 @@
     }
     form.addEventListener('submit', event => {
         event.preventDefault();
-        if (!chosenChannels()) return;
+        if ((!perDevice || usesOwnSettings()) && !chosenChannels()) return;
         const body = new FormData(form);
-        for (const name of ['notify_new', 'notify_return']) body.set(name, String(form.elements[name].checked));
+        if (!perDevice) {
+            for (const name of ['notify_new', 'notify_return']) body.set(name, String(form.elements[name].checked));
+        }
         act('Save nearby notifications', URL_BASE, {method: 'PUT', body}, () => {
             say('Saved.', true);
             setTimeout(() => window.location.reload(), 600);

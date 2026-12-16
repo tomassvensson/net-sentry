@@ -265,7 +265,8 @@ class NearbyWatch(Base):
 
     __tablename__ = "nearby_watches"
 
-    # A NearbyDevice identity, or "*" for any nearby device (the only rule the UI offers so far).
+    # A NearbyDevice identity (its own setting replaces the general one), or "*" for any nearby device.
+    # Both notify flags off = never notify about this device.
     identity: Mapped[str] = mapped_column(String(64), primary_key=True)
     notify_new: Mapped[bool] = mapped_column(default=True, nullable=False)
     notify_return: Mapped[bool] = mapped_column(default=True, nullable=False)
