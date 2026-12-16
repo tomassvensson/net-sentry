@@ -564,6 +564,24 @@ In the device table, signal and ping loss have one decimal below 20 and none fro
 
 Web request errors include the local date/time, the operation, HTTP method and API path, and HTTP status when available. Query strings and submitted form data are omitted. Progress-poll failures keep their initial failure time until recovery; refresh errors clear after a successful retry. Notes/photo failures remain visible long enough to copy for troubleshooting.
 
+### Alerts
+
+The **Alerts** page (button above the device table) has a switch for each event, a switch that pauses all, default channels, and per alert its options, channels, priority, repeat limit and a test button. All alerts start switched off.
+
+| Alert | Fires when | Needs |
+|---|---|---|
+| New open port | a scan finds a port that was not open before; risky ports get high priority | `port_scan.enabled` for automatic rescans, otherwise manual scans |
+| Unknown device joins the LAN | an unrecognised MAC is new in ARP, IPv6 neighbour, mDNS or SSDP results, or returns | LAN scanners |
+| Possible ARP spoofing | the gateway MAC changes, or two MACs claim one IP at once or alternately | `scan.arp_enabled` |
+| Possible evil twin | your SSID comes from an unknown BSSID, or with weaker encryption | Wi-Fi scanning |
+| Suspicious device visible | a device with the chosen status becomes visible | a status set in the table |
+| Unknown nearby device lingers | a recently discovered nearby device stays or keeps returning | Windows nearby discovery |
+| Nearby device leaves | discovery misses a device for the chosen time | Windows nearby discovery |
+| Scanner keeps failing | an enabled scanner fails several times in a row or goes silent | – |
+| Ping loss or latency jumps | the router or a watched device gets much worse than its usual | `scan.network_ping_enabled` |
+
+Alerts are evaluated by the collector after each scan and delivered by the web server, so both must run. While **New open port** is on and automatic port scanning is enabled, devices are scanned again every 24 hours (configurable); such a rescan keeps ports it does not probe and changes nothing if no port answers. These alerts are hints: ARP spoofing can look like a replaced router, and an evil twin that copies BSSID and encryption exactly is not detectable this way.
+
 ### Windows nearby discovery
 
 Enable `scan.windows_nearby_enabled: true` on Windows to run a bounded 12-second WCN, Wi-Fi Direct and classic Bluetooth device watcher alongside each scan cycle. The **Nearby devices** link opens `/nearby`, with advertised names, manufacturers, models, reported addresses and first/last sightings, paginated at 50 rows. Windows must report an endpoint as present; cached paired devices alone are not sightings. Scan health also records successful empty scans and protocol failures.

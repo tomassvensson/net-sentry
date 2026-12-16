@@ -608,6 +608,9 @@ _ALLOWED_DEMO_CHANGES = (
     ("PUT", re.compile(r"/api/v1/nearby/notifications")),
     ("DELETE", re.compile(r"/api/v1/nearby/notifications")),
     ("POST", re.compile(r"/api/v1/nearby/notifications/test")),
+    ("PUT", re.compile(r"/api/v1/alerts/(settings|events/[a-z_]+)")),
+    ("POST", re.compile(r"/api/v1/alerts/events/[a-z_]+/test")),
+    ("DELETE", re.compile(r"/api/v1/alerts/events/[a-z_]+/memory")),
     ("PUT", re.compile(r"/api/v1/nearby/devices/[0-9a-f]{64}/notifications")),
     ("POST", re.compile(r"/api/v1/nearby/devices/[0-9a-f]{64}/notifications/test")),
 )
@@ -651,11 +654,12 @@ def simulate_step(engine: Engine, dataset: dict[str, Any], started: datetime, no
             else:
                 session.add(VisibilityWindow(mac_address=mac, first_seen=naive_now, last_seen=naive_now, scan_count=1))
         _seed_demo_addresses(session, dataset)
-        _simulate_nearby(session, dataset, minutes, now)
+        capture = _simulate_nearby(session, dataset, minutes, now)
         session.commit()
+    _simulate_alerts(engine, capture, now)
 
 
-def _simulate_nearby(session: Session, dataset: dict[str, Any], minutes: float, now: datetime) -> None:
+def _simulate_nearby(session: Session, dataset: dict[str, Any], minutes: float, now: datetime) -> Any:
     """One synthetic discovery round, stored like a real one so that nearby notifications can be tried."""
     from src.windows_nearby import NearbyCapture, store_nearby_capture
 
@@ -668,6 +672,18 @@ def _simulate_nearby(session: Session, dataset: dict[str, Any], minutes: float, 
             continue
         capture.append({key: row[key] for key in ("identity", "source", "name", "address", "manufacturer", "model")})
     store_nearby_capture(session, capture)
+    return capture
+
+
+def _simulate_alerts(engine: Engine, capture: Any, now: datetime) -> None:
+    """Evaluate alerts on the simulated cycle: only nearby and suspicious-device alerts have data here."""
+    from src.config import AppConfig
+    from src.events.engine import evaluate_events
+    from src.events.facts import CycleFacts
+
+    facts = CycleFacts(started=now, finished=now, config=AppConfig(), nearby=capture)
+    facts.gateways = []  # never read this computer's routing table
+    evaluate_events(engine, facts)
 
 
 def _run_simulation(directory: Path, stop: threading.Event) -> None:

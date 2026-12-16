@@ -1135,6 +1135,139 @@ def test_type_icons_are_centred_like_status_icons(page: Page, base_url: str, sch
     assert measured["offset"] <= 0.5 and measured["size"] <= 0.5 and measured["drawing"] <= 0.1, measured
 
 
+def _dismiss_notifications() -> None:
+    from datetime import UTC, datetime
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Notification
+
+    with get_session(_engine) as session:
+        unread = session.query(Notification).filter(Notification.read_at.is_(None))
+        unread.update({Notification.read_at: datetime.now(UTC).replace(tzinfo=None)}, synchronize_session=False)
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_alerts_can_be_switched_configured_and_tested(page: Page, base_url: str) -> None:
+    _dismiss_notifications()
+    page.goto(base_url)
+    page.get_by_role("link", name="Alerts", exact=True).click()
+    page.wait_for_url("**/alerts")
+    expect(page.get_by_role("switch")).to_have_count(10)
+    card = page.locator("#alert-new_port")
+    switch = card.get_by_role("switch")
+    switch.click()
+    expect(card.locator(".message")).to_have_text("Switched on.")
+    card.locator("summary").click()
+    card.locator("[data-option='rescan_hours'] input").fill("12")
+    card.locator("[data-option='priority'] select").select_option(label="Urgent")
+    card.get_by_role("button", name="Save options").click()
+    expect(card.locator(".message")).to_have_text("Saved.")
+    card.get_by_role("button", name="Send test").click()
+    toast = page.locator(".ns-toast.ns-alert_new_port")
+    expect(toast).to_contain_text("Test: New open port")
+    toast.locator(".ns-close").click()
+    page.reload()
+    expect(switch).to_be_checked()
+    card.locator("summary").click()
+    expect(card.locator("[data-option='rescan_hours'] input")).to_have_value("12")
+
+    twin = page.locator("#alert-evil_twin")
+    twin.get_by_role("switch").click()  # needs a network name first
+    expect(twin.locator(".message")).to_contain_text("network name")
+    expect(twin.get_by_role("switch")).not_to_be_checked()
+    expect(twin.locator("details")).to_have_attribute("open", "")
+    twin.locator("[data-option='ssids'] textarea").fill("My Home, upstairs")
+    twin.get_by_role("switch").click()
+    expect(twin.locator(".message")).to_have_text("Switched on.")
+
+    page.locator("#alerts-enabled").click()
+    expect(page.locator("#alerts-active")).to_have_text("Paused")
+    page.locator("#alerts-enabled").click()
+    expect(page.locator("#alerts-active")).to_have_text("2 of 9 switched on")
+    page.set_viewport_size({"width": 320, "height": 800})
+    for other in page.locator("[data-alert] summary").all():
+        if not other.evaluate("e => e.parentElement.open"):
+            other.click()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    for changed, box in ((card, switch), (twin, twin.get_by_role("switch"))):
+        box.click()
+        expect(changed.locator(".message")).to_have_text("Switched off.")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("width", [320, 390, 900, 1280, 1440])
+@pytest.mark.parametrize("cause", ["scan", "refresh"])
+def test_page_messages_do_not_move_the_table(page: Page, base_url: str, width: int, cause: str) -> None:
+    if width < 700:
+        _dismiss_notifications()  # on a phone the pop-ups use the whole width; wider screens must cope with them
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(base_url)
+    top = "document.querySelector('.table-scroll').getBoundingClientRect().top + scrollY"
+    before = page.evaluate(top)
+    failed = {"status": 503, "content_type": "application/json", "body": '{"detail": "Try later"}'}
+    if cause == "scan":
+        page.route("**/api/v1/port-scan?*", lambda route: route.fulfill(**failed))
+        page.route(
+            "**/api/v1/port-scan",
+            lambda route: (
+                route.fulfill(**failed)
+                if route.request.method == "POST"
+                else route.fulfill(content_type="application/json", body='{"state": "idle"}')
+            ),
+        )
+        page.evaluate("document.querySelector('[data-port-scan]').click()")
+        message = page.locator("#port-scan-status")
+        expect(message).to_contain_text("Try later")
+    else:
+        page.route("**/api/v1/devices-table*", lambda route: route.fulfill(**failed))
+        page.locator("#device-refresh").click()
+        message = page.locator("#request-error")
+        expect(message).to_be_visible()
+    assert page.evaluate(top) == before
+    message.locator("xpath=..").get_by_role("button").click()
+    if cause == "scan":
+        expect(message).to_have_text("")
+    else:
+        expect(message).to_have_count(0)
+    assert page.evaluate(top) == before
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_toasts_keep_their_coloured_edge_in_the_light_theme(page: Page, base_url: str) -> None:
+    page.emulate_media(color_scheme="light")
+    page.goto(base_url)
+    edge = page.evaluate(
+        """() => ['ns-left', 'ns-arrived', 'ns-nearby_visible', 'ns-alert', 'ns-alert-high'].map(kind => {
+            const toast = document.createElement('div');
+            toast.className = 'ns-toast ' + kind;
+            document.body.append(toast);
+            const colour = getComputedStyle(toast).borderLeftColor;
+            toast.remove();
+            return colour;
+        })"""
+    )
+    assert len(set(edge)) == 5 and "rgb(221, 221, 221)" not in edge
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_not_set_status_has_no_white_box_in_the_dark_theme(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    with get_session(_engine) as session:
+        session.add(Device(mac_address="02:E2:E1:00:00:06", device_type="network"))
+    page.emulate_media(color_scheme="dark")
+    page.goto(base_url)
+    box = page.locator("button.trust-tone-unset").first
+    assert box.evaluate("e => getComputedStyle(e).backgroundColor") == "rgba(0, 0, 0, 0)"
+
+
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
 def test_device_page_shows_identification_sources(page: Page, base_url: str) -> None:

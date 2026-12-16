@@ -1,0 +1,112 @@
+{% from "alert_channels.html" import channel_fields %}<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Alerts — Net Sentry</title>
+    <link rel="icon" href="data:,">
+    {% include "page_assets.html" %}
+    <script src="/static/js/request-errors.js" defer></script>
+    <script src="/static/js/alerts.js" defer></script>
+    {% include "nearby_styles.html" %}
+    <style>
+        main { max-width: 64rem; }
+        h2 { font-size: 1.05rem; margin: 1.2rem 0 0.4rem; }
+        .alert-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.2rem 0.8rem; align-items: start; margin: 0.5rem 0; }
+        .alert-card h3 { font-size: 0.95rem; margin: 0; }
+        .alert-card p { margin: 0.1rem 0; }
+        .alert-card details, .alert-card .full { grid-column: 2; min-width: 0; }
+        .alert-card details summary { font-weight: 400; }
+        .switch { appearance: none; width: 2.4rem; height: 1.3rem; margin: 0; border: 1px solid var(--dim); border-radius: 1rem; background: transparent; position: relative; cursor: pointer; flex: none; }
+        .switch::before { content: ''; position: absolute; left: 0.15rem; top: 50%; transform: translateY(-50%); width: 0.9rem; height: 0.9rem; border-radius: 50%; background: var(--dim); }
+        .switch:checked { background: #2e7d32; border-color: #2e7d32; }
+        .switch:checked::before { left: auto; right: 0.15rem; background: #fff; }
+        .switch:focus-visible { outline: 2px solid #ffd54f; outline-offset: 2px; }
+        .switch:disabled { opacity: 0.5; cursor: default; }
+        .notify .row label { max-width: 100%; overflow-wrap: anywhere; }
+        .notify select { max-width: 100%; }
+        .notify textarea { display: block; width: 100%; max-width: 28rem; font: inherit; }
+        .statuses { display: flex; flex-wrap: wrap; gap: 0.2rem 0.7rem; }
+        .warning { color: #ffb74d; } [data-theme="light"] .warning { color: #8a4b00; }
+        .learned { overflow-wrap: anywhere; }
+        .recent li { margin: 0.4rem 0; overflow-wrap: anywhere; }
+        [hidden] { display: none !important; }
+    </style>
+</head>
+<body>
+    {% include "demo_banner.html" %}
+<header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Alerts</h1><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
+<main>
+    <p>Switch on the events you want to hear about. A switch takes effect immediately; options take effect when you save them. Each alert first learns what is normal, so switching it on does not announce everything that is already there.</p>
+
+    <section class="notify alert-card" id="alerts-general">
+        <input class="switch" type="checkbox" role="switch" id="alerts-enabled" aria-label="All alerts" {% if general_enabled %}checked{% endif %}>
+        <div>
+            <h3>All alerts</h3>
+            <p class="hint"><span id="alerts-active">{% if general_enabled %}{{ active }} of {{ settings|length }} switched on{% else %}Paused{% endif %}</span>. Switching this off pauses them all and keeps their settings. Device and nearby notifications are separate.</p>
+        </div>
+        <fieldset class="full" data-channels>
+            <legend>Send alerts via (each alert can differ)</legend>
+            {{ channel_fields(default_channels[0], default_channels[1], channel_labels, channel_status, default_topic) }}
+        </fieldset>
+        <div class="row full"><button type="button" id="alerts-save">Save channels</button> <span class="message" role="status" aria-live="polite"></span></div>
+    </section>
+
+    <h2>Events</h2>
+    {% for setting in settings %}{% set spec = setting.spec %}
+    <section class="notify alert-card" id="alert-{{ spec.key }}" data-alert="{{ spec.key }}">
+        <input class="switch" type="checkbox" role="switch" data-enabled aria-label="{{ spec.title }}" {% if setting.enabled %}checked{% endif %}>
+        <div>
+            <h3>{{ spec.title }}</h3>
+            <p>{{ spec.summary }}</p>
+            {% if spec.key in warnings %}<p class="warning">{{ warnings[spec.key] }}</p>{% endif %}
+        </div>
+        <details>
+            <summary>Options</summary>
+            {% for option in spec.all_options %}{% set value = setting.options[option.name] %}
+            <div class="row" data-option="{{ option.name }}" data-kind="{{ option.kind }}">
+                {% if option.kind == 'flag' %}
+                <label><input type="checkbox" {% if value %}checked{% endif %}> {{ option.label }}</label>
+                {% elif option.kind == 'number' %}
+                <label>{{ option.label }} <input type="number" min="{{ option.low }}" max="{{ option.high }}" step="1" value="{{ value }}"></label>
+                {% elif option.kind == 'choice' %}
+                <label>{{ option.label }} <select>{% for choice, text in option.choices %}<option value="{{ choice|tojson|forceescape }}" {% if choice == value %}selected{% endif %}>{{ text }}</option>{% endfor %}</select></label>
+                {% elif option.kind == 'statuses' %}
+                <fieldset><legend>{{ option.label }}</legend><div class="statuses">
+                    {% for choice, text in option.choices %}<label><input type="checkbox" value="{{ choice }}" {% if choice in value %}checked{% endif %}> {{ text }}</label>{% endfor %}
+                </div></fieldset>
+                {% else %}
+                <label style="width:100%;">{{ option.label }} (one per line)<textarea rows="{{ [value|length + 1, 5]|min }}" spellcheck="false">{{ value|join('\n') }}</textarea></label>
+                {% endif %}
+                {% if option.hint %}<span class="hint">{{ option.hint }}</span>{% endif %}
+            </div>
+            {% endfor %}
+            {% set chosen = own.get(spec.key) %}
+            <div class="row"><label><input type="checkbox" data-own {% if chosen %}checked{% endif %}> Send this alert via other channels</label></div>
+            <fieldset data-channels {% if not chosen %}hidden{% endif %}>
+                <legend>Channels for this alert</legend>
+                {% set shown = chosen or default_channels %}
+                {{ channel_fields(shown[0], shown[1], channel_labels, channel_status, default_topic) }}
+            </fieldset>
+            {% if spec.key in learned %}
+            <p class="hint">Learned so far:{% if not learned[spec.key] %} nothing yet (it learns in the first scan after you switch it on).{% endif %}</p>
+            {% if learned[spec.key] %}<ul class="learned">{% for line in learned[spec.key] %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+            {% endif %}
+            {% if spec.note %}<p class="hint">{{ spec.note }}</p>{% endif %}
+            <div class="row">
+                <button type="button" data-save>Save options</button>
+                <button type="button" data-test title="Sends a sample now via the channels chosen here, saved or not">Send test</button>
+                <button type="button" data-forget title="Forget what this alert has learned and start from the next scan">Forget what it learned</button>
+            </div>
+        </details>
+        <span class="message full" role="status" aria-live="polite"></span>
+    </section>
+    {% endfor %}
+
+    <h2>Recent alerts</h2>
+    {% if recent %}
+    <ul class="recent">{% for entry in recent %}<li>{{ entry.item.created_at|local_time }} <strong>{% if entry.item.mac_address %}<a href="/devices/{{ entry.item.mac_address }}">{{ entry.item.title }}</a>{% else %}{{ entry.item.title }}{% endif %}</strong><br>{{ entry.text }}{% if entry.item.delivery %} <span class="hint">({{ entry.item.delivery }})</span>{% endif %}</li>{% endfor %}</ul>
+    {% else %}<p class="hint">None yet.</p>{% endif %}
+</main>
+</body>
+</html>

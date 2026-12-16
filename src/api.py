@@ -53,6 +53,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 from prometheus_client import generate_latest
+from pydantic import BaseModel, Field, StrictBool
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -79,10 +80,13 @@ from src.categorizer import CATEGORY_LABELS, get_category_icon, get_category_lab
 from src.database import get_session, init_database, purge_old_windows
 from src.device_addresses import addresses_by_mac, shown_addresses
 from src.device_status import TRUST_STATUSES, TrustStatusKey, get_trust_status
+from src.events.catalogue import ARP_SPOOFING, BY_KEY, EVIL_TWIN, KIND_PREFIX, SPECS
+from src.events.store import forget, general_setting, resolve, save_event, save_general
 from src.export_utils import sanitize_csv_value
 from src.identity import describe as identity_rows
 from src.models import (
     Device,
+    EventState,
     NearbyDevice,
     NearbyScan,
     NearbyWatch,
@@ -111,6 +115,8 @@ from src.notification_channels import (
 )
 from src.notifications import (
     EVALUATE_INTERVAL_SECONDS,
+    NotificationBatch,
+    clock_marker,
     create_test_notification,
     evaluate_notifications,
     initialise_watch,
@@ -196,6 +202,7 @@ NOTIFICATIONS_ENABLED = True
 # Shared string constants
 _DEVICE_NOT_FOUND = "Device not found"
 _NEARBY_NOT_FOUND = "Nearby device not found"
+_ALERT_NOT_FOUND = "Unknown alert"
 _DASHBOARD_PAGE_SIZE = 50
 _NOT_MERGED = Device.merged_into.is_(None)
 DashboardSort = Literal[
@@ -689,6 +696,8 @@ def _safe_local_redirect(value: str | None) -> str:
         return "/radio"
     if value == "/nearby":
         return "/nearby"
+    if value == "/alerts":
+        return "/alerts"
     return "/"
 
 
@@ -1248,6 +1257,156 @@ def send_nearby_device_test_notification(
     device = _nearby_device(session, identity)
     watch = session.get(NearbyWatch, identity) or session.get(NearbyWatch, ANY_DEVICE)
     return _send_nearby_test(session, watch, channels, ntfy_topic, timezone, device)
+
+
+# ---------------------------------------------------------------------------
+# Alerts (src/events)
+# ---------------------------------------------------------------------------
+class AlertsGeneralUpdate(BaseModel):
+    """Settings for all alerts; what is left out stays as it is."""
+
+    enabled: StrictBool | None = None
+    channels: list[str] | None = Field(default=None, max_length=len(CHANNELS))
+    ntfy_topic: str | None = Field(default=None, max_length=64)
+    timezone: str | None = Field(default=None, max_length=64)
+
+
+class AlertUpdate(AlertsGeneralUpdate):
+    """One alert. ``channels`` [] = use the default channels."""
+
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+class AlertTest(BaseModel):
+    """Channels to test; left out or empty = the saved ones."""
+
+    channels: list[str] | None = Field(default=None, max_length=len(CHANNELS))
+    ntfy_topic: str | None = Field(default=None, max_length=64)
+    timezone: str | None = Field(default=None, max_length=64)
+
+
+def _known_alert(key: str) -> str:
+    if key not in BY_KEY:
+        raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
+    return key
+
+
+def _channels_value(spec: str | None) -> dict[str, Any] | None:
+    if spec is None:
+        return None
+    channels, topic = decode_channels(spec)
+    return {"channels": channels, "ntfy_topic": topic}
+
+
+def _serialize_alert(session: Session, key: str) -> dict[str, Any]:
+    setting = resolve(session, key)
+    return {
+        "key": key,
+        "title": setting.spec.title,
+        "enabled": setting.enabled,
+        "options": setting.options,
+        "own_channels": _channels_value(setting.own_channels),
+    }
+
+
+@v1.get("/alerts")
+def list_alerts(
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Every alert with its settings."""
+    enabled, channels, _ = general_setting(session)
+    return {
+        "enabled": enabled,
+        "default_channels": _channels_value(channels),
+        "alerts": [_serialize_alert(session, spec.key) for spec in SPECS],
+    }
+
+
+@v1.put("/alerts/settings")
+@limiter.limit("60/minute")
+def put_alert_settings(
+    request: Request,
+    update: AlertsGeneralUpdate,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Pause or resume all alerts, and set the default channels."""
+    enabled, channels, _ = general_setting(session)
+    if update.channels is not None:
+        channels = _channel_spec(update.channels, update.ntfy_topic)
+    if update.enabled is not None:
+        enabled = update.enabled
+    save_general(session, enabled, channels, valid_timezone(update.timezone))
+    session.commit()
+    return {"enabled": enabled, "default_channels": _channels_value(channels)}
+
+
+@v1.put("/alerts/events/{key}", responses={404: {"description": "Unknown alert"}})
+@limiter.limit("120/minute")
+def put_alert(
+    request: Request,
+    key: str,
+    update: AlertUpdate,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Switch one alert on or off and change its options."""
+    current = resolve(session, _known_alert(key))
+    enabled = current.enabled if update.enabled is None else update.enabled
+    channels = current.own_channels
+    if update.channels is not None:
+        channels = _channel_spec(update.channels, update.ntfy_topic) if update.channels else None
+    try:
+        save_event(session, key, enabled, update.options, channels, valid_timezone(update.timezone))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    session.commit()
+    return _serialize_alert(session, key)
+
+
+@v1.delete("/alerts/events/{key}/memory", responses={404: {"description": "Unknown alert"}})
+@limiter.limit("30/minute")
+def reset_alert_memory(
+    request: Request,
+    key: str,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Make an alert forget what it learned (e.g. the trusted access points)."""
+    forget(session, _known_alert(key))
+    session.commit()
+    return {"forgotten": key}
+
+
+@v1.post("/alerts/events/{key}/test", responses={404: {"description": "Unknown alert"}})
+@limiter.limit("30/minute")
+def send_alert_test(
+    request: Request,
+    key: str,
+    test: AlertTest,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Send a sample of one alert and report each channel's result."""
+    setting = resolve(session, _known_alert(key))
+    spec = _channel_spec(test.channels, test.ntfy_topic) if test.channels else setting.channels
+    batch = NotificationBatch(session, datetime.now(UTC))
+    batch.add(
+        setting.spec.kind,
+        f"Test: {setting.spec.title}",
+        f"Sent at {clock_marker(batch.now)}. This is only a test. The real alert means: {setting.spec.summary}",
+        event_at=batch.now,
+        channels=spec,
+        timezone=valid_timezone(test.timezone) or setting.timezone,
+        priority=setting.options["priority"],
+    )
+    notification = batch.created[0]
+    session.commit()
+    results = deliver(outgoing(notification), _notification_config())
+    notification.delivery = format_results(results)
+    session.commit()
+    return {**serialize_notification(notification), "results": results}
 
 
 @v1.get("/notifications")
@@ -2248,6 +2407,81 @@ def nearby_device_page(
             **_nearby_form_context(own if mode == "own" else general),
         },
     )
+
+
+def _alert_warnings(config: Any) -> dict[str, str]:
+    """What in config.yaml stops an alert from working as expected."""
+    warnings: dict[str, str] = {}
+    if not config.port_scan.enabled:
+        warnings["new_port"] = "port_scan.enabled is off, so only scans you start by hand are checked."
+    if not config.scan.arp_enabled:
+        warnings["arp_spoofing"] = "scan.arp_enabled is off, so this cannot work."
+    if not (config.scan.wifi_enabled or config.scan.monitor_mode_enabled):
+        warnings["evil_twin"] = "Wi-Fi scanning is off (scan.wifi_enabled), so this cannot work."
+    if not config.scan.windows_nearby_enabled:
+        message = "Nearby discovery is off (scan.windows_nearby_enabled; needs Windows), so this cannot work."
+        warnings["nearby_lingers"] = warnings["nearby_leaves"] = message
+    if not config.scan.network_ping_enabled:
+        warnings["ping_degraded"] = "scan.network_ping_enabled is off, so this cannot work."
+    return warnings
+
+
+def _alert_learned(session: Session) -> dict[str, list[str]]:
+    """What the alerts with a list of trusted addresses have learned, for showing on the Alerts page."""
+    learned: dict[str, list[str]] = {ARP_SPOOFING: [], EVIL_TWIN: []}
+    for row in session.query(EventState).filter(EventState.key.in_(list(learned))).order_by(EventState.subject):
+        data = json.loads(row.data)
+        if row.key == ARP_SPOOFING and row.subject.startswith("gateway|"):
+            learned[row.key].append(f"Gateway {row.subject.partition('|')[2]}: {data['mac']}")
+        elif row.key == EVIL_TWIN and row.subject.startswith("ssid|"):
+            learned[row.key].append(f"{data['ssid']}: {', '.join(sorted(data['aps'])) or 'none'}")
+    return learned
+
+
+@app.get("/alerts", response_class=HTMLResponse)
+def alerts_page(request: Request, session: DbSession, _user: UiAuthUser = None) -> HTMLResponse:
+    """Switch alerts on and off and configure them."""
+    enabled, channels, _ = general_setting(session)
+    settings = [resolve(session, spec.key) for spec in SPECS]
+    recent = (
+        session.query(Notification)
+        .filter(Notification.kind.startswith(KIND_PREFIX, autoescape=True))
+        .order_by(Notification.id.desc())
+        .limit(20)
+        .all()
+    )
+    config = _notification_config()
+    return templates.TemplateResponse(
+        request=request,
+        name="alerts.html",
+        context={
+            "general_enabled": enabled,
+            "default_channels": decode_channels(channels),
+            "settings": settings,
+            "active": sum(setting.enabled for setting in settings) if enabled else 0,
+            "own": {s.spec.key: decode_channels(s.own_channels) for s in settings if s.own_channels},
+            "learned": _alert_learned(session),
+            "warnings": _alert_warnings(config),
+            "recent": [{"item": item, "text": _with_local_times(item.message)} for item in recent],
+            "channel_labels": CHANNEL_LABELS,
+            "channel_status": channel_status(config),
+            "default_topic": effective_topic(None, config) or "",
+        },
+    )
+
+
+def _with_local_times(text: str) -> Markup:
+    """Message text with its time markers as <time> elements; everything else is escaped."""
+    parts = Markup("")
+    for index, part in enumerate(re.split(r"\{t:([^}]+)\}", text)):
+        if index % 2:
+            try:
+                parts += _local_time(datetime.fromisoformat(part))
+                continue
+            except ValueError:
+                pass
+        parts += part
+    return parts
 
 
 @app.get("/radio", response_class=HTMLResponse)
