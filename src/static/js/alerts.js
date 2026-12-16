@@ -1,4 +1,5 @@
-/* The Alerts page: switches save immediately, options and channels with their Save button. */
+/* The Alerts page: switches save immediately, options and channels with their Save button.
+ * Save also finishes switching on an alert that could not be switched on, or that lacked required settings. */
 (() => {
     const BASE = '/api/v1/alerts';
     let timezone = '';
@@ -93,6 +94,10 @@
         const toggle = card.querySelector('[data-enabled]');
         const own = card.querySelector('[data-own]');
         const area = card.querySelector('[data-channels]');
+        const required = card.querySelector('[data-kind="networks"]');
+        const complete = () => !required || window.NetSentryNetworks.read(required).length > 0;
+        let savedComplete = complete();
+        let waitingToSwitchOn = false;
         own.addEventListener('change', () => { area.hidden = !own.checked; });
 
         function settings() {
@@ -111,9 +116,20 @@
             toggle.disabled = true;
             // Switching on also saves what is typed in the options; switching off must work whatever is typed.
             const body = wanted ? settings() : {timezone};
+            waitingToSwitchOn = wanted;
+            if (body && wanted && !complete()) {
+                toggle.disabled = false;
+                toggle.checked = false;
+                card.querySelector('details').open = true;
+                say(card, 'Choose or type at least one network below, then press Save options: that switches this alert on.', false);
+                showActive();
+                return;
+            }
             const saved = body && await send(card, 'Switch alert', path, 'PUT', {...body, enabled: wanted});
             toggle.disabled = false;
             if (saved) {
+                waitingToSwitchOn = false;
+                if (wanted) savedComplete = true;
                 say(card, wanted ? 'Switched on.' : 'Switched off.', true);
             } else {
                 toggle.checked = !wanted;
@@ -123,7 +139,22 @@
         });
         card.querySelector('[data-save]').addEventListener('click', async () => {
             const body = settings();
-            if (body && await send(card, 'Save alert options', path, 'PUT', body)) say(card, 'Saved.', true);
+            if (!body) return;
+            const switchOn = !toggle.checked && complete() && (waitingToSwitchOn || !savedComplete);
+            if (switchOn) body.enabled = true;
+            toggle.disabled = true;
+            const saved = await send(card, 'Save alert options', path, 'PUT', body);
+            toggle.disabled = false;
+            if (!saved) return;
+            savedComplete = complete();
+            toggle.checked = saved.enabled;
+            showActive();
+            if (switchOn && saved.enabled) {
+                waitingToSwitchOn = false;
+                say(card, master.checked ? 'Saved and switched on.' : 'Saved and switched on, but all alerts are paused.', true);
+            } else {
+                say(card, saved.enabled ? 'Saved.' : 'Saved. This alert is switched off.', true);
+            }
         });
         card.querySelector('[data-test]').addEventListener('click', async () => {
             const body = channels(own.checked ? card : general);

@@ -50,7 +50,7 @@
     {% include "demo_banner.html" %}
 <header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Alerts</h1><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
 <main>
-    <p>Switch on the events you want to hear about. A switch takes effect immediately; options take effect when you save them. Each alert first learns what is normal, so switching it on does not announce everything that is already there.</p>
+    <p>Switch on the events you want to hear about. A switch takes effect immediately; options take effect when you save them. If an alert needs settings first, saving them switches it on. Each alert first learns what is normal, so switching it on does not announce everything that is already there.</p>
 
     <section class="notify alert-card" id="alerts-general">
         <input class="switch" type="checkbox" role="switch" id="alerts-enabled" aria-label="All alerts" {% if general_enabled %}checked{% endif %}>

@@ -1176,7 +1176,7 @@ def test_networks_are_picked_typed_edited_and_removed(page: Page, base_url: str)
     assert group.locator("input[data-all]").evaluate("box => box.indeterminate")
 
     card.get_by_role("button", name="Save options").click()
-    expect(card.locator(".message")).to_have_text("Saved.")
+    expect(card.locator(".message")).to_contain_text("Saved")
     saved = page.evaluate("fetch('/api/v1/alerts').then(response => response.json())")
     options = next(item["options"] for item in saved["alerts"] if item["key"] == "evil_twin")
     assert options["networks"] == [
@@ -1428,3 +1428,71 @@ def test_device_page_suggests_the_same_device_under_an_older_mac(page: Page, bas
     expect(card.get_by_role("link", name="Old private address")).to_have_attribute("href", f"/devices/{old}")
     expect(card).to_contain_text("same ping TTL (17)")
     expect(card).to_contain_text("stopped being seen 60 min before")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_saving_the_missing_settings_switches_the_alert_on(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import EventSetting
+
+    def reset() -> None:
+        with get_session(_engine) as session:
+            session.query(EventSetting).delete()  # the browser tests share one database
+
+    def add_network(name: str) -> None:
+        twin.get_by_role("button", name="Type a network (also hidden ones)").click()
+        twin.locator("[data-ssid]").last.fill(name)
+
+    reset()
+    try:
+        page.goto(f"{base_url}/alerts")
+        twin = page.locator("#alert-evil_twin")
+        toggle = twin.get_by_role("switch")
+        message = twin.locator(".message")
+        save = twin.get_by_role("button", name="Save options")
+
+        toggle.click()
+        expect(message).to_contain_text("at least one network")
+        expect(toggle).not_to_be_checked()
+        add_network("Auto Home")
+        save.click()
+        expect(message).to_have_text("Saved and switched on.")
+        expect(toggle).to_be_checked()
+        expect(page.locator("#alerts-active")).to_have_text("1 of 21 switched on")
+        page.reload()
+        expect(toggle).to_be_checked()
+
+        # Switched off on purpose: saving must not switch it on again, also not after a reload.
+        toggle.click()
+        expect(message).to_have_text("Switched off.")
+        twin.locator("summary").click()
+        add_network("Auto Other")
+        save.click()
+        expect(message).to_have_text("Saved. This alert is switched off.")
+        page.reload()
+        expect(toggle).not_to_be_checked()
+
+        # Filling in what was missing is enough, without touching the switch first.
+        reset()
+        page.reload()
+        twin.locator("summary").click()
+        add_network("Auto First")
+        save.click()
+        expect(message).to_have_text("Saved and switched on.")
+        expect(toggle).to_be_checked()
+
+        # Any alert whose switching-on failed on its options finishes it on Save.
+        ports = page.locator("#alert-new_port")
+        ports.locator("summary").click()
+        hours = ports.locator("[data-option='rescan_hours'] input")
+        hours.fill("999999")
+        ports.get_by_role("switch").click()
+        expect(ports.get_by_role("switch")).not_to_be_checked()
+        hours.fill("12")
+        ports.get_by_role("button", name="Save options").click()
+        expect(ports.locator(".message")).to_have_text("Saved and switched on.")
+        expect(ports.get_by_role("switch")).to_be_checked()
+    finally:
+        reset()
