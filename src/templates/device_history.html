@@ -1,0 +1,16 @@
+<div class="history" data-history data-mac="{{ device.mac_address }}">
+    <h2>Wi-Fi and traffic history</h2>
+    <div class="history-filters">{% include "history_range.html" %}</div>
+    <div class="history-body">
+        <div class="history-tiles">
+        {% for key, label in [('signal', 'Signal now'), ('speed', 'Speed now'), ('traffic', 'Traffic')] %}
+            <div class="history-tile" data-tile="{{ key }}"><span>{{ label }}</span><b></b><small></small></div>
+        {% endfor %}
+        </div>
+        <div class="history-grid">
+            <div class="chart" data-chart="signal"></div>
+            <div class="chart" data-chart="speed"></div>
+            <div class="chart wide" data-chart="traffic"></div>
+        </div>
+    </div>
+</div>

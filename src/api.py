@@ -95,6 +95,7 @@ from src.events.engine import ROUTER_PARTS
 from src.events.store import forget, general_setting, resolve, save_event, save_general
 from src.events.wifi import LEVEL_NAMES, security_level
 from src.export_utils import sanitize_csv_value
+from src.history import queries as history
 from src.identity import describe as identity_rows
 from src.models import (
     Device,
@@ -658,6 +659,42 @@ def start_port_scan(
 # ---------------------------------------------------------------------------
 # Health check
 # ---------------------------------------------------------------------------
+_HistoryHours = Annotated[int, Query(ge=1, le=2160, description="How many hours back.")]
+_HistoryRouter = Annotated[str, Query(min_length=1, max_length=128)]
+
+
+@v1.get("/history/line")
+def line_history_api(
+    session: DbSession, router: _HistoryRouter, hours: _HistoryHours = 24, _user: AuthUser = None
+) -> dict[str, Any]:
+    """Line quality, throughput and outages from the router's history."""
+    return history.line_history(session, router, hours, datetime.now(UTC))
+
+
+@v1.get("/history/traffic")
+def traffic_history_api(
+    session: DbSession, router: _HistoryRouter, hours: _HistoryHours = 24, _user: AuthUser = None
+) -> dict[str, Any]:
+    """Internet traffic per device and in total."""
+    return history.traffic_history(session, router, hours, datetime.now(UTC))
+
+
+@v1.get("/history/priority")
+def priority_history_api(
+    session: DbSession, router: _HistoryRouter, hours: _HistoryHours = 24, _user: AuthUser = None
+) -> dict[str, Any]:
+    """Upload per priority class, and the periods in which devices were prioritized."""
+    return history.priority_history(session, router, hours, datetime.now(UTC))
+
+
+@v1.get("/history/devices/{mac_address}")
+def device_history_api(
+    session: DbSession, mac_address: str, hours: _HistoryHours = 24, _user: AuthUser = None
+) -> dict[str, Any]:
+    """One device's Wi-Fi signal, link rate and traffic."""
+    return history.device_history(session, mac_address, hours, datetime.now(UTC))
+
+
 @v1.get("/health")
 def health_check() -> dict[str, Any]:
     """Health check endpoint.
@@ -711,6 +748,8 @@ def _safe_local_redirect(value: str | None) -> str:
         return "/nearby"
     if value == "/alerts":
         return "/alerts"
+    if value == "/internet":
+        return "/internet"
     return "/"
 
 
@@ -1953,6 +1992,7 @@ def device_detail_page(
             "merged_records": session.query(Device).filter_by(merged_into=device.mac_address).all(),
             "similar_last_seen": last_seen_by_mac(session, [s.mac_address for s in similar]),
             "wifi": _wifi_context(device, session),
+            "has_history": history.has_device_history(session, device.mac_address),
             "watch": session.query(PresenceWatch).filter_by(mac_address=device.mac_address).first(),
             "channel_labels": CHANNEL_LABELS,
             "channel_status": channel_status(_notification_config()),
@@ -2543,6 +2583,21 @@ def _with_local_times(text: str) -> Markup:
                 pass
         parts += part
     return parts
+
+
+@app.get("/internet", response_class=HTMLResponse)
+def internet_page(request: Request, session: DbSession, _user: UiAuthUser = None) -> HTMLResponse:
+    """Line, traffic and traffic prioritization history."""
+    config = _runtime_config
+    return templates.TemplateResponse(
+        request=request,
+        name="internet.html",
+        context={
+            "routers": history.routers(session),
+            "configured": bool(config and any(router.type == "fritzbox" for router in config.routers)),
+            "enabled": bool(config and config.router_history.enabled),
+        },
+    )
 
 
 @app.get("/radio", response_class=HTMLResponse)

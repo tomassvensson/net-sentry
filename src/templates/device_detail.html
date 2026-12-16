@@ -10,6 +10,7 @@
     <title>{{ device.device_name or device.mac_address }} — Net Sentry</title>
     <link rel="icon" href="data:,">
     {% include "page_assets.html" %}
+    {% if has_history %}{% include "history_assets.html" %}{% endif %}
     <style>
         :root {
             --bg: #1a1a2e;
@@ -457,6 +458,9 @@
     </div>
 
     <!-- Visibility windows card -->
+    {% if has_history %}
+    <div class="card" id="history">{% include "device_history.html" %}</div>
+    {% endif %}
     <div class="card">
         <h2>Visibility Windows ({{ total_windows }} total)</h2>
         <div class="export-links">
