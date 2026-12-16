@@ -136,6 +136,12 @@
         [data-theme="light"] .signal-weak { color: #c62828; }
         [data-theme="light"] .signal-good { color: #2e7d32; }
         [data-theme="light"] .signal-fair { color: #a65200; }
+        fieldset { min-width: 0; }
+        @media (max-width: 700px) {
+            .card { min-width: 0; overflow-x: auto; }
+            .watch-channels input { max-width: 100%; }
+            .watch-channels label { flex-wrap: wrap; overflow-wrap: anywhere; }
+        }
     </style>
 </head>
 <body>
