@@ -17,6 +17,8 @@ from src.oui_lookup import normalize_mac
 from src.routers import fritzbox
 from src.routers.base import RouterError, base_url, http_request
 from src.routers.dump import fritz_control_urls
+from src.routers.priority import DevicePriority, priorities_from_hosts
+from src.routers.stations import Station, Usage, add_wifi_list, stations_from_mesh, usage_from_mesh
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -26,10 +28,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 INTERNET, DSL, EXPOSURE, DNS, DEVICE, MESH, GUESTS = "internet", "dsl", "exposure", "dns", "device", "mesh", "guests"
+# For the history: LINE is the connection and DSL plus traffic totals, STATIONS Wi-Fi and traffic per device.
+LINE, STATIONS = "line", "stations"
 LOGIN_BACKOFF_SECONDS = 30 * 60
 # The connection, uptime and DSL line are read every cycle (a few tiny requests). The rest changes rarely, and
 # the host and mesh lists are large, so those are read every five minutes.
-POLL_SECONDS = {EXPOSURE: 300, DNS: 300, MESH: 300, GUESTS: 300}
+POLL_SECONDS = {EXPOSURE: 300, DNS: 300, MESH: 300, GUESTS: 300, STATIONS: 300}
 _TIMER_SLACK = 5
 _NOT_SET = ("0.0.0.0", "::")  # nosec B104 - only compared, never bound
 _MAX_MAPPINGS = 200
@@ -94,6 +98,24 @@ class RouterState:
     lan_dns: list[str] | None = None
     mesh: list[MeshNode] | None = None
     guests: list[GuestClient] | None = None
+    rate_max_down_kbit: int | None = None
+    rate_max_up_kbit: int | None = None
+    attenuation_down_db: float | None = None
+    attenuation_up_db: float | None = None
+    crc_exchange: int | None = None
+    fec_errors: int | None = None
+    errored_seconds: int | None = None
+    bytes_received: int | None = None
+    bytes_sent: int | None = None
+    used_down_bps: int | None = None
+    used_up_bps: int | None = None
+    stations: list[Station] | None = None
+    usage: list[Usage] | None = None
+    prio_realtime_bps: int | None = None
+    prio_high_bps: int | None = None
+    prio_default_bps: int | None = None
+    prio_low_bps: int | None = None
+    priorities: list[DevicePriority] | None = None
 
 
 def number(value: str | None) -> int | None:
@@ -118,6 +140,12 @@ class _Box:
         self.base = base_url(router)
         self.controls = fritz_control_urls(router, self.base)
         self.failed_requests = 0
+        # The mesh file is large and both the mesh alert and the history need it: read once per round.
+        self.topology: dict[str, Any] | None = None
+        self.topology_read = False
+        # The host list likewise, for guests and prioritization.
+        self.host_items: list[Any] | None = None
+        self.hosts_read = False
 
     def call(self, service: str, action: str, arguments: dict[str, str] | None = None) -> dict[str, str]:
         """One action; raises on any failure."""
@@ -127,10 +155,10 @@ class _Box:
             self.router, self.base, action, arguments, service=_PREFIX + service, control_url=self.controls[service]
         )
 
-    def ask(self, service: str, action: str) -> dict[str, str]:
+    def ask(self, service: str, action: str, args: dict[str, str] | None = None) -> dict[str, str]:
         """One action whose absence is fine; a box that stopped answering ends the round."""
         try:
-            return self.call(service, action)
+            return self.call(service, action, args)
         except fritzbox._SoapFaultError as exc:
             logger.debug("%s: %s#%s: %s", self.router.label, service, action, exc)
         except RouterError:
@@ -157,6 +185,8 @@ def fetch_state(router: RouterConfig, label: str, wanted: Iterable[str]) -> Rout
         RouterError: Unreachable, or the login was refused.
     """
     parts = set(wanted)
+    if LINE in parts:
+        parts |= {INTERNET, DSL}
     box = _Box(router)
     state = RouterState(router=label)
     try:
@@ -182,6 +212,13 @@ def fetch_state(router: RouterConfig, label: str, wanted: Iterable[str]) -> Rout
             state.lan_dns = addresses(lan.get("NewDNSServers"))
     if DSL in parts:
         _read_dsl(box, state)
+    if LINE in parts:
+        _read_usage(box, state)
+        _read_classes(box, state)
+    if STATIONS in parts:
+        _read_stations(box, state)
+        if (hosts := _read_hosts(box)) is not None:
+            state.priorities = priorities_from_hosts(box.router, hosts)
     if MESH in parts:
         state.mesh = _read_mesh(box)
     if GUESTS in parts:
@@ -210,9 +247,18 @@ def _read_dsl(box: _Box, state: RouterState) -> None:
         down, up = number(info.get("NewDownstreamNoiseMargin")), number(info.get("NewUpstreamNoiseMargin"))
         state.margin_down_db = down / 10 if down is not None else None
         state.margin_up_db = up / 10 if up is not None else None
+        state.rate_max_down_kbit = number(info.get("NewDownstreamMaxRate")) or None
+        state.rate_max_up_kbit = number(info.get("NewUpstreamMaxRate")) or None
+        down, up = number(info.get("NewDownstreamAttenuation")), number(info.get("NewUpstreamAttenuation"))
+        # 0 and impossibly large values mean "not available".
+        state.attenuation_down_db = down / 10 if down is not None and 0 < down < 2000 else None
+        state.attenuation_up_db = up / 10 if up is not None and 0 < up < 2000 else None
     statistics = box.ask("WANDSLInterfaceConfig:1", "GetStatisticsTotal")
     state.crc_errors = number(statistics.get("NewCRCErrors"))
     state.retrains = number(statistics.get("NewLinkRetrain"))
+    state.crc_exchange = number(statistics.get("NewATUCCRCErrors"))
+    state.fec_errors = number(statistics.get("NewFECErrors"))
+    state.errored_seconds = number(statistics.get("NewErroredSecs"))
 
 
 def _read_mappings(box: _Box, wan: str) -> list[PortMapping] | None:
@@ -244,13 +290,69 @@ def _read_mappings(box: _Box, wan: str) -> list[PortMapping] | None:
     return found
 
 
-def _read_mesh(box: _Box) -> list[MeshNode] | None:
+def mean_bits_per_second(samples: str | None) -> int | None:
+    """The average of a comma-separated list of bytes per second, in bit/s."""
+    found = [value for part in (samples or "").split(",") if (value := number(part.strip())) is not None]
+    return round(8 * sum(found) / len(found)) if found else None
+
+
+def _read_usage(box: _Box, state: RouterState) -> None:
+    common = "WANCommonInterfaceConfig:1"
+    link = box.ask(common, "GetCommonLinkProperties")
+    state.used_down_bps = mean_bits_per_second(link.get("NewX_AVM-DE_DownstreamCurrentUtilization"))
+    state.used_up_bps = mean_bits_per_second(link.get("NewX_AVM-DE_UpstreamCurrentUtilization"))
+    state.bytes_received = number(box.ask(common, "GetTotalBytesReceived").get("NewTotalBytesReceived"))
+    state.bytes_sent = number(box.ask(common, "GetTotalBytesSent").get("NewTotalBytesSent"))
+
+
+def _read_classes(box: _Box, state: RouterState) -> None:
+    """Upload per priority class. AVM documents bytes per second, and they add up to the upload exactly."""
+    monitor = box.ask("WANCommonInterfaceConfig:1", "X_AVM-DE_GetOnlineMonitor", {"NewSyncGroupIndex": "0"})
+    for name in ("prio_realtime_bps", "prio_high_bps", "prio_default_bps", "prio_low_bps"):
+        setattr(state, name, mean_bits_per_second(monitor.get(f"New{name}")))
+
+
+def _read_stations(box: _Box, state: RouterState) -> None:
+    stations: list[Station] | None = None
+    if (topology := _read_topology(box)) is not None:
+        try:
+            stations, state.usage = stations_from_mesh(topology), usage_from_mesh(topology)
+        except (ValueError, TypeError, AttributeError):
+            logger.debug("%s: unexpected mesh topology", box.router.label, exc_info=True)
+    # The same file from every WLANConfiguration service, so one is enough.
+    answer = box.ask("WLANConfiguration:1", "X_AVM-DE_GetWLANDeviceListPath")
+    if body := box.file(answer.get("NewX_AVM-DE_WLANDeviceListPath", "")):
+        try:
+            items = list(fritzbox._parse_xml(box.router, body).iter("Item"))
+        except RouterError:
+            logger.debug("%s: unreadable Wi-Fi device list", box.router.label, exc_info=True)
+        else:
+            entries = [{fritzbox._local(child.tag): (child.text or "").strip() for child in item} for item in items]
+            stations = add_wifi_list(stations or [], entries)
+    state.stations = stations
+
+
+def _read_topology(box: _Box) -> dict[str, Any] | None:
+    if box.topology_read:
+        return box.topology
+    box.topology_read = True
     path = box.ask("Hosts:1", "X_AVM-DE_GetMeshListPath").get("NewX_AVM-DE_MeshListPath", "")
-    body = box.file(path)
-    if body is None:
+    if body := box.file(path):
+        try:
+            data = json.loads(body)
+        except ValueError:
+            logger.debug("%s: unreadable mesh topology", box.router.label, exc_info=True)
+        else:
+            box.topology = data if isinstance(data, dict) else None
+    return box.topology
+
+
+def _read_mesh(box: _Box) -> list[MeshNode] | None:
+    topology = _read_topology(box)
+    if topology is None:
         return None
     try:
-        return mesh_slaves(json.loads(body))
+        return mesh_slaves(topology)
     except (ValueError, TypeError, AttributeError):
         logger.debug("%s: unreadable mesh topology", box.router.label, exc_info=True)
         return None
@@ -275,14 +377,22 @@ def mesh_slaves(topology: dict[str, Any]) -> list[MeshNode] | None:
     return found
 
 
-def _read_guests(box: _Box) -> list[GuestClient] | None:
+def _read_hosts(box: _Box) -> list[Any] | None:
+    if box.hosts_read:
+        return box.host_items
+    box.hosts_read = True
     path = box.ask("Hosts:1", "X_AVM-DE_GetHostListPath").get("NewX_AVM-DE_HostListPath", "")
-    body = box.file(path)
-    if body is None:
-        return None
-    try:
-        items = list(fritzbox._parse_xml(box.router, body).iter("Item"))
-    except RouterError:
+    if (body := box.file(path)) is not None:
+        try:
+            box.host_items = list(fritzbox._parse_xml(box.router, body).iter("Item"))
+        except RouterError:
+            logger.debug("%s: unreadable host list", box.router.label, exc_info=True)
+    return box.host_items
+
+
+def _read_guests(box: _Box) -> list[GuestClient] | None:
+    items = _read_hosts(box)
+    if items is None:
         return None
     entries = [{fritzbox._local(child.tag): (child.text or "").strip() for child in item} for item in items]
     if entries and not any("X_AVM-DE_Guest" in entry for entry in entries):

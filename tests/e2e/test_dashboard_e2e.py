@@ -1496,3 +1496,67 @@ def test_saving_the_missing_settings_switches_the_alert_on(page: Page, base_url:
         expect(ports.get_by_role("switch")).to_be_checked()
     finally:
         reset()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_internet_history_and_prioritization(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, LineSample, PriorityPeriod, TrafficHour, WifiSample
+
+    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    mac, router = "02:E2:E1:00:00:07", "E2E router"
+    with get_session(_engine) as session:
+        session.add(Device(mac_address=mac, device_type="network", device_name="History <b>device</b>"))
+        for minute in range(0, 90, 5):
+            at = now - timedelta(minutes=minute)
+            session.add(
+                LineSample(
+                    router=router,
+                    at=at,
+                    online=minute not in (30, 35),
+                    rate_down_kbit=100000,
+                    crc_errors=200 - minute,
+                    prio_realtime_bps=200000,
+                    prio_high_bps=0,
+                    prio_default_bps=700000,
+                    prio_low_bps=100000,
+                )
+            )
+            session.add(WifiSample(router=router, mac_address=mac, at=at, signal_dbm=-57, speed_down_kbit=866000))
+        hour = now.replace(minute=0, second=0)
+        session.add(TrafficHour(router=router, subject=mac, hour=hour, down_bytes=5_000_000_000, up_bytes=300_000_000))
+        started = now - timedelta(hours=1)
+        session.add(PriorityPeriod(router=router, mac_address=mac, kind="active", start=started))
+    try:
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(base_url)
+        page.get_by_role("link", name="Internet", exact=True).click()
+        expect(page.locator("[data-tile=prio_default_bps] b")).to_have_text("70 %")
+        for table in ("traffic", "priority"):
+            expect(page.locator(f"[data-table={table}]")).to_contain_text("History <b>device</b>")
+        expect(page.locator("[data-table=events]")).to_contain_text("Outage")
+        chart = page.locator("[data-chart=classes]")
+        chart.locator("svg").focus()
+        expect(chart.locator(".chart-tip")).to_contain_text("Real-time")
+        chart.get_by_text("Show as table").click()
+        expect(chart.locator("table")).to_contain_text("700 kbit/s")
+        page.set_viewport_size({"width": 320, "height": 720})
+        page.wait_for_timeout(300)
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        page.select_option("[data-range]", "168")
+        expect(page.locator("[data-status]")).to_contain_text("Updated")
+        page.goto(f"{base_url}/devices/{mac}")
+        expect(page.locator("[data-tile=signal] b")).to_have_text("-57 dBm")
+        expect(page.locator("[data-chart=traffic] svg")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        assert errors == []
+    finally:
+        with get_session(_engine) as session:
+            for model in (LineSample, WifiSample, TrafficHour, PriorityPeriod):
+                session.query(model).filter_by(router=router).delete()
+            session.query(Device).filter_by(mac_address=mac).delete()
