@@ -19,7 +19,7 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from src.models import CollectorRun, Device, Notification, PresenceWatch, VisibilityWindow
@@ -260,7 +260,8 @@ def evaluate_notifications(session: Session, now: datetime | None = None) -> lis
         coverage = observation_coverage(
             [(run.started_at, run.last_heartbeat_at, run.interval_seconds) for run in runs], batch.now
         )
-        for watch in session.query(PresenceWatch).all():
+        merged = select(Device.mac_address).where(Device.merged_into.is_not(None))
+        for watch in session.query(PresenceWatch).filter(PresenceWatch.mac_address.not_in(merged)).all():
             _evaluate_watch(session, batch, watch, coverage)
     session.query(Notification).filter(
         or_(

@@ -26,6 +26,8 @@ class Ipv6Neighbor:
     interface: str = ""
     state: str = ""
     scan_time: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # Further addresses of the same MAC that de-duplication folded into this entry.
+    other_addresses: list[str] = field(default_factory=list)
 
     def __repr__(self) -> str:
         """Return string representation."""
@@ -276,11 +278,10 @@ def deduplicate_privacy_addresses(neighbors: list[Ipv6Neighbor]) -> list[Ipv6Nei
     for mac, entries in globals_by_mac.items():
         # Prefer EUI-64 derived address if any
         eui64 = [e for e in entries if not _is_privacy_address(e.ipv6_address)]
-        if eui64:
-            deduped_globals.append(eui64[0])
-        else:
-            # All are privacy addresses — keep the first one
-            deduped_globals.append(entries[0])
+        # Without a stable address, all are privacy addresses: keep the first one.
+        kept = eui64[0] if eui64 else entries[0]
+        kept.other_addresses = [e.ipv6_address for e in entries if e is not kept]
+        deduped_globals.append(kept)
 
         privacy_count = len(entries) - 1
         if privacy_count > 0:

@@ -23,6 +23,9 @@ from src.platform_utils import console_encoding
 
 logger = logging.getLogger(__name__)
 
+# A MAC with more IPv4 addresses than this is answering for others (proxy ARP), not one device.
+MAX_ADDRESSES_ONE_DEVICE = 8
+
 
 @dataclass
 class NetworkDevice:
@@ -37,6 +40,8 @@ class NetworkDevice:
     arp_type: str = "dynamic"  # "dynamic" or "static"
     network_segment: str | None = None  # Subnet/VLAN label from ping_sweep config
     scan_time: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # Further IPv4 addresses the ARP table lists for this MAC.
+    other_addresses: list[str] = field(default_factory=list)
     ping_rtt_ms: float | None = None
     ping_rtt_upper_bound: bool = False
     ping_checked_at: datetime | None = None
@@ -98,6 +103,12 @@ def scan_arp_table() -> list[NetworkDevice]:
     return devices
 
 
+def _add_address(device: NetworkDevice, ip: str) -> None:
+    """A further IPv4 address of a MAC that is already listed."""
+    if ip != device.ip_address and ip not in device.other_addresses:
+        device.other_addresses.append(ip)
+
+
 def _parse_arp_output(output: str) -> list[NetworkDevice]:
     """Parse the output of `arp -a`.
 
@@ -114,7 +125,7 @@ def _parse_arp_output(output: str) -> list[NetworkDevice]:
     """
     devices: list[NetworkDevice] = []
     current_interface = ""
-    seen_macs: set[str] = set()
+    seen_macs: dict[str, NetworkDevice] = {}
 
     for line in output.splitlines():
         line = line.strip()
@@ -142,14 +153,14 @@ def _parse_arp_output(output: str) -> list[NetworkDevice]:
 def _parse_arp_entry(
     match: re.Match[str],
     interface: str,
-    seen_macs: set[str],
+    seen_macs: dict[str, NetworkDevice],
 ) -> NetworkDevice | None:
     """Parse a single ARP table entry.
 
     Args:
         match: Regex match with groups (ip, mac, type).
         interface: Current network interface.
-        seen_macs: Set of already-seen MACs for dedup.
+        seen_macs: Devices listed so far by MAC; a repeated MAC adds its IP to that device.
 
     Returns:
         NetworkDevice if valid, None otherwise.
@@ -171,16 +182,19 @@ def _parse_arp_entry(
     if is_multicast_mac(mac):
         return None
 
-    if mac in seen_macs:
+    if first := seen_macs.get(mac):
+        if arp_type == first.arp_type:  # a static entry proves nothing about a dynamic one
+            _add_address(first, ip)
         return None
-    seen_macs.add(mac)
 
-    return NetworkDevice(
+    device = NetworkDevice(
         ip_address=ip,
         mac_address=mac,
         interface=interface,
         arp_type=arp_type,
     )
+    seen_macs[mac] = device
+    return device
 
 
 def _parse_ip_neigh_output(output: str) -> list[NetworkDevice]:
@@ -195,7 +209,7 @@ def _parse_ip_neigh_output(output: str) -> list[NetworkDevice]:
         List of NetworkDevice objects.
     """
     devices: list[NetworkDevice] = []
-    seen_macs: set[str] = set()
+    seen_macs: dict[str, NetworkDevice] = {}
 
     pattern = re.compile(
         r"^(\d+\.\d+\.\d+\.\d+)\s+dev\s+(\S+)\s+lladdr\s+"
@@ -226,20 +240,21 @@ def _parse_ip_neigh_output(output: str) -> list[NetworkDevice]:
         if is_multicast_mac(mac):
             continue
 
-        if mac in seen_macs:
+        arp_type = "dynamic" if state in ("reachable", "stale", "delay", "probe") else state
+        if first := seen_macs.get(mac):
+            if arp_type == first.arp_type:
+                _add_address(first, ip)
             continue
-        seen_macs.add(mac)
 
-        devices.append(
-            NetworkDevice(
-                ip_address=ip,
-                mac_address=mac,
-                interface=interface,
-                arp_type="dynamic" if state in ("reachable", "stale", "delay", "probe") else state,
-            )
-        )
+        seen_macs[mac] = NetworkDevice(ip_address=ip, mac_address=mac, interface=interface, arp_type=arp_type)
+        devices.append(seen_macs[mac])
 
     return devices
+
+
+def ip_to_pseudo_mac(ip: str) -> str:
+    """Public form of :func:`_ip_to_pseudo_mac`."""
+    return _ip_to_pseudo_mac(ip)
 
 
 def _ip_to_pseudo_mac(ip: str) -> str:

@@ -26,6 +26,7 @@ from src.models import (
     Base,
     CollectorRun,
     Device,
+    DeviceAddress,
     NearbyDevice,
     NearbyScan,
     RadioCapture,
@@ -573,7 +574,28 @@ def create_demo_database(dataset: dict[str, Any], path: Path, replay: bool = Fal
                         )
                     )
             session.commit()
+            _seed_demo_addresses(session, dataset)
+            session.commit()
     return engine
+
+
+def _seed_demo_addresses(session: Session, dataset: dict[str, Any]) -> None:
+    """Give half of the devices that have IPv4 some IPv6 addresses (2001:db8::/32 is for documentation)."""
+    from src.device_addresses import record_addresses
+
+    if session.query(DeviceAddress.id).filter(DeviceAddress.address.contains(":")).first() is not None:
+        return
+    found: list[tuple[str, str | None, str]] = []
+    for index, row in enumerate(dataset.get("devices", [])):
+        if not row["ip_address"]:
+            continue
+        mac = row["mac_address"]
+        found.append((mac, row["ip_address"], "arp"))
+        if index % 4 < 2:
+            found.append((mac, f"fe80::{index + 1:x}", "ndp"))
+            if index % 3:
+                found.append((mac, f"2001:db8::{index + 1:x}", "ndp"))
+    record_addresses(session, found, datetime.now(UTC))
 
 
 # Changes that only touch the throwaway demo database stay enabled so the UI can be tried out.
@@ -620,6 +642,7 @@ def simulate_step(engine: Engine, dataset: dict[str, Any], started: datetime, no
                 latest.scan_count += 1
             else:
                 session.add(VisibilityWindow(mac_address=mac, first_seen=naive_now, last_seen=naive_now, scan_count=1))
+        _seed_demo_addresses(session, dataset)
         session.commit()
 
 

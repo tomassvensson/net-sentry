@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, Index, Integer, String, Text, func
+from sqlalchemy import DateTime, Float, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -99,6 +99,22 @@ class Device(Base):
         """Return string representation of Device."""
         name = self.device_name or self.ssid or self.mac_address
         return f"<Device(mac={self.mac_address}, type={self.device_type}, name={name})>"
+
+
+class DeviceAddress(Base):
+    """An IP address seen for a device; ``Device.ip_address`` is the one used for pings and scans."""
+
+    __tablename__ = "device_addresses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    mac_address: Mapped[str] = mapped_column(String(17), nullable=False)
+    address: Mapped[str] = mapped_column(String(45), nullable=False, index=True)
+    # What reported it last: arp, dhcp, mdns, ssdp, ndp, ping, plugin, or stored (copied on upgrade).
+    source: Mapped[str] = mapped_column(String(10), nullable=False)
+    first_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+    __table_args__ = (UniqueConstraint("mac_address", "address", name="uq_device_addresses_mac_address"),)
 
 
 class VisibilityWindow(Base):

@@ -65,6 +65,7 @@ from src.auth import (
 )
 from src.categorizer import CATEGORY_LABELS, get_category_icon, get_category_label
 from src.database import get_session, init_database, purge_old_windows
+from src.device_addresses import addresses_by_mac, shown_addresses
 from src.device_status import TRUST_STATUSES, TrustStatusKey, get_trust_status
 from src.export_utils import sanitize_csv_value
 from src.identity import describe as identity_rows
@@ -178,6 +179,7 @@ NOTIFICATIONS_ENABLED = True
 # Shared string constants
 _DEVICE_NOT_FOUND = "Device not found"
 _DASHBOARD_PAGE_SIZE = 50
+_NOT_MERGED = Device.merged_into.is_(None)
 DashboardSort = Literal[
     "recent",
     "mac",
@@ -582,8 +584,7 @@ def start_port_scan(
     from src.config import load_config
 
     query = session.query(Device)
-    if mac_address is not None:
-        query = query.filter_by(mac_address=mac_address)
+    query = query.filter_by(mac_address=mac_address) if mac_address is not None else query.filter(_NOT_MERGED)
     devices = query.all()
     if mac_address is not None and not devices:
         raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
@@ -634,7 +635,7 @@ def health_check() -> dict[str, Any]:
     try:
         if _engine is not None:
             with get_session(_engine) as session:
-                count = session.query(func.count(Device.id)).scalar()
+                count = session.query(func.count(Device.id)).filter(_NOT_MERGED).scalar()
                 status["database"] = {"connected": True, "device_count": count}
         else:
             status["database"] = {"connected": False}
@@ -753,7 +754,7 @@ def list_devices(
     Returns:
         Paginated device list.
     """
-    query = session.query(Device)
+    query = session.query(Device).filter(_NOT_MERGED)
     if device_type:
         query = query.filter(Device.device_type == device_type)
 
@@ -765,7 +766,7 @@ def list_devices(
         "page": page,
         "page_size": page_size,
         "pages": (total + page_size - 1) // page_size if page_size else 0,
-        "devices": [_serialize_device(d) for d in devices],
+        "devices": _serialize_devices(session, devices),
     }
 
 
@@ -798,7 +799,7 @@ def get_device(
         .first()
     )
 
-    result = _serialize_device(device)
+    result = _serialize_devices(session, [device])[0]
     result["latest_window"] = _serialize_window(latest_window) if latest_window else None
     return result
 
@@ -1255,11 +1256,13 @@ def get_summary(
     Returns:
         Summary statistics.
     """
-    total_devices = session.query(func.count(Device.id)).scalar() or 0
+    total_devices = session.query(func.count(Device.id)).filter(_NOT_MERGED).scalar() or 0
 
     # Count by type
     type_counts: dict[str, int] = {}
-    rows = session.query(Device.device_type, func.count(Device.id)).group_by(Device.device_type).all()
+    rows = (
+        session.query(Device.device_type, func.count(Device.id)).filter(_NOT_MERGED).group_by(Device.device_type).all()
+    )
     for device_type, count in rows:
         type_counts[device_type] = count
 
@@ -1297,9 +1300,11 @@ def _ip_sorted_page(session: Session, page: int, order: str) -> list[int]:
     """
     valid: list[tuple[int, int, int]] = []
     unknown: list[int] = []
-    for device_id, text in session.query(Device.id, Device.ip_address).order_by(Device.id):
+    stored = addresses_by_mac(session)
+    devices = session.query(Device.id, Device.mac_address, Device.ip_address).filter(_NOT_MERGED).order_by(Device.id)
+    for device_id, mac, primary in devices:
         try:
-            address = ip_address(text or "")
+            address = ip_address(shown_addresses(primary, stored.get(mac, [])).first or "")
         except ValueError:
             unknown.append(device_id)
         else:
@@ -1312,7 +1317,7 @@ def _ip_sorted_page(session: Session, page: int, order: str) -> list[int]:
 
 def _dashboard_context(session: Session, page: int, sort: str, order: str) -> dict[str, Any]:
     """Share ordering and pagination between full-page and fragment rendering."""
-    total = session.query(func.count(Device.id)).scalar() or 0
+    total = session.query(func.count(Device.id)).filter(_NOT_MERGED).scalar() or 0
     latest = aliased(VisibilityWindow)
     latest_id = (
         select(VisibilityWindow.id)
@@ -1322,7 +1327,7 @@ def _dashboard_context(session: Session, page: int, sort: str, order: str) -> di
         .correlate(Device)
         .scalar_subquery()
     )
-    query = session.query(Device, latest).outerjoin(latest, latest.id == latest_id)
+    query = session.query(Device, latest).outerjoin(latest, latest.id == latest_id).filter(_NOT_MERGED)
     if sort == "ip":
         ids = _ip_sorted_page(session, page, order)
         position = {device_id: index for index, device_id in enumerate(ids)}
@@ -1335,7 +1340,15 @@ def _dashboard_context(session: Session, page: int, sort: str, order: str) -> di
         else:
             ordering = _device_column_order(latest, sort, order)
         devices = query.order_by(*ordering).offset((page - 1) * _DASHBOARD_PAGE_SIZE).limit(_DASHBOARD_PAGE_SIZE).all()
-    rows = [{"device": device, "window": window} for device, window in devices]
+    stored = addresses_by_mac(session, [device.mac_address for device, _ in devices])
+    rows = [
+        {
+            "device": device,
+            "window": window,
+            "addresses": shown_addresses(device.ip_address, stored.get(device.mac_address, [])),
+        }
+        for device, window in devices
+    ]
     return {
         "total_devices": total,
         "devices": rows,
@@ -1528,6 +1541,8 @@ def device_detail_page(
         context={
             "device": device,
             "similar_devices": similar,
+            "addresses": addresses_by_mac(session, [device.mac_address]).get(device.mac_address, []),
+            "merged_records": session.query(Device).filter_by(merged_into=device.mac_address).all(),
             "similar_last_seen": last_seen_by_mac(session, [s.mac_address for s in similar]),
             "wifi": _wifi_context(device, session),
             "watch": session.query(PresenceWatch).filter_by(mac_address=device.mac_address).first(),
@@ -1723,6 +1738,8 @@ _DEVICE_CSV_FIELDS = [
     "reconnect_count",
     "created_at",
     "updated_at",
+    "ip_addresses",
+    "merged_into",
 ]
 
 _WINDOW_CSV_FIELDS = [
@@ -1762,8 +1779,11 @@ def export_devices_csv(
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=_DEVICE_CSV_FIELDS, extrasaction="ignore")
     writer.writeheader()
+    stored = addresses_by_mac(session)
     for d in devices:
-        writer.writerow({f: sanitize_csv_value(getattr(d, f, "")) for f in _DEVICE_CSV_FIELDS})
+        row = {f: sanitize_csv_value(getattr(d, f, "")) for f in _DEVICE_CSV_FIELDS}
+        row["ip_addresses"] = sanitize_csv_value(" ".join(a.address for a in stored.get(d.mac_address, [])))
+        writer.writerow(row)
     buf.seek(0)
     return StreamingResponse(
         iter([buf.getvalue()]),
@@ -1790,7 +1810,7 @@ def export_devices_json(
         Streaming JSON response.
     """
     devices = session.query(Device).order_by(Device.updated_at.desc()).all()
-    data = [_serialize_device(d) for d in devices]
+    data = _serialize_devices(session, devices)
     content = json.dumps(data, indent=2, default=str)
     return StreamingResponse(
         iter([content]),
@@ -2010,6 +2030,27 @@ app.include_router(v1)
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+def _serialize_devices(session: Session, devices: list[Device]) -> list[dict[str, Any]]:
+    """Serialize devices with all their stored addresses."""
+    macs = [device.mac_address for device in devices]
+    stored = addresses_by_mac(session, macs if len(macs) <= 500 else None)  # avoid a huge IN list for exports
+    return [
+        {
+            **_serialize_device(device),
+            "ip_addresses": [
+                {
+                    "address": row.address,
+                    "source": row.source,
+                    "first_seen": row.first_seen.isoformat(),
+                    "last_seen": row.last_seen.isoformat(),
+                }
+                for row in stored.get(device.mac_address, [])
+            ],
+        }
+        for device in devices
+    ]
+
+
 def _serialize_device(device: Device) -> dict[str, Any]:
     """Serialize a Device to a dict."""
     return {
@@ -2025,6 +2066,7 @@ def _serialize_device(device: Device) -> dict[str, Any]:
         "ssid": device.ssid,
         "hostname": device.hostname,
         "ip_address": device.ip_address,
+        "merged_into": device.merged_into,
         "ping_rtt_ms": device.ping_rtt_ms,
         "ping_rtt_upper_bound": device.ping_rtt_upper_bound,
         "ping_checked_at": device.ping_checked_at.isoformat() if device.ping_checked_at else None,

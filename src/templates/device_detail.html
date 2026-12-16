@@ -164,6 +164,13 @@
         <p class="status-hint" id="status-hint">Shown as an icon in the device table. Changes save immediately. <span id="status-message" role="status" aria-live="polite"></span></p>
     </div>
 
+    {% if device.merged_into %}
+    <p class="card" id="merged-into">This record was merged into <a href="/devices/{{ device.merged_into }}" style="color:inherit;">{{ device.merged_into }}</a>, so the device table does not list it. Its earlier history is kept here.</p>
+    {% endif %}
+    {% if merged_records %}
+    <p class="card" id="merged-records">Records merged into this device, with their earlier history:{% for record in merged_records %} <a href="/devices/{{ record.mac_address }}" style="color:inherit;">{{ record.mac_address }}</a>{% endfor %}</p>
+    {% endif %}
+
     <!-- Presence notifications -->
     <div class="card" id="notifications">
         <h2>Notifications {% if watch %}<span class="badge" style="background:#2e7d32;color:#fff;">🔔 on</span>{% endif %}</h2>
@@ -258,6 +265,16 @@
             <div class="meta-item">
                 <span class="meta-label">Hostname</span>
                 <span>{{ device.hostname }}</span>
+            </div>
+            {% endif %}
+            {% if addresses %}
+            <div class="meta-item" style="grid-column:1/-1;">
+                <span class="meta-label">All IP addresses seen</span>
+                <ul id="device-addresses" style="list-style:none;padding:0;">
+                    {% for item in addresses %}
+                    <li style="overflow-wrap:anywhere;"><code>{{ item.address }}</code> <span style="font-size:0.8rem;">IPv{{ 6 if ':' in item.address else 4 }}, last seen {{ item.last_seen|local_time }}</span></li>
+                    {% endfor %}
+                </ul>
             </div>
             {% endif %}
             {% if device.ip_address %}

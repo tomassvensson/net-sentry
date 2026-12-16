@@ -29,6 +29,14 @@ from src.bluetooth_scanner import BLE_PLATFORMS, BluetoothDevice, scan_ble_devic
 from src.categorizer import categorize_device, get_category_label
 from src.config import AppConfig, load_config
 from src.database import get_session, init_database
+from src.device_addresses import normalise, record_addresses
+from src.device_dedup import (
+    fold_made_up_records,
+    is_live,
+    live_address_owners,
+    made_up_macs,
+    resolve_unmatched_pings,
+)
 from src.device_tracker import (
     get_all_devices_with_latest_window,
     track_bluetooth_scan,
@@ -42,7 +50,13 @@ from src.logging_setup import setup_logging
 from src.mdns_scanner import MdnsDevice
 from src.models import Device, VisibilityWindow
 from src.monitor_scanner import MonitorCapture, MonitorModeDevice
-from src.network_discovery import NetworkDevice, discover_subnets_from_routing_table, ping_sweep, scan_arp_table
+from src.network_discovery import (
+    MAX_ADDRESSES_ONE_DEVICE,
+    NetworkDevice,
+    discover_subnets_from_routing_table,
+    ping_sweep,
+    scan_arp_table,
+)
 from src.network_latency import PingResult, measure_network_latency, record_ping
 from src.oui_lookup import is_multicast_mac, is_randomized_mac, lookup_vendor, normalize_mac
 from src.platform_utils import configure_output_streams
@@ -415,6 +429,7 @@ def _run_single_scan(
                 Device.device_name,
             )
             .outerjoin(VisibilityWindow, Device.mac_address == VisibilityWindow.mac_address)
+            .filter(Device.merged_into.is_(None))
             .group_by(Device.mac_address, Device.device_type, Device.device_name)
             .all()
         )
@@ -624,7 +639,7 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
     if data.ping_sweep_devices and config.scan.arp_enabled:
         logger.info("ARP refresh started after ping sweep.")
         refreshed_arp = _run_scanner("ARP refresh", scan_arp_table)
-        data.arp_devices = _merge_network_devices_by_mac(data.arp_devices, refreshed_arp)
+        data.arp_devices = _merge_network_devices_by_mac(data.arp_devices, refreshed_arp, keep_replaced=True)
         logger.info("ARP refresh finished: %d total ARP device(s).", len(data.arp_devices))
 
     # Merge after any ARP refresh, with ARP last so a live address beats the one in a lease.
@@ -691,8 +706,13 @@ def _apply_identification(
 def _merge_network_devices_by_mac(
     existing_devices: list[NetworkDevice],
     additional_devices: list[NetworkDevice],
+    keep_replaced: bool = False,
 ) -> list[NetworkDevice]:
-    """Merge network device lists, preferring later details for same MAC."""
+    """Merge network device lists, preferring later details for same MAC.
+
+    ``keep_replaced`` is for two reads of the ARP table: both addresses are then current. An address from a
+    DHCP lease that ARP contradicts is out of date and not kept.
+    """
     merged: dict[str, NetworkDevice] = {}
     ordered: list[NetworkDevice] = []
 
@@ -702,7 +722,11 @@ def _merge_network_devices_by_mac(
             merged[device.mac_address] = device
             ordered.append(device)
             continue
+        others = [*current.other_addresses, *device.other_addresses]
+        if keep_replaced and current.ip_address:
+            others.append(current.ip_address)
         current.ip_address = device.ip_address or current.ip_address
+        current.other_addresses = [ip for ip in dict.fromkeys(others) if ip != current.ip_address]
         current.interface = device.interface or current.interface
         current.hostname = device.hostname or current.hostname
         current.vendor = device.vendor or current.vendor
@@ -718,6 +742,9 @@ def _drop_ping_sweep_devices_with_arp_match(
 ) -> list[NetworkDevice]:
     """Drop pseudo-MAC ping sweep rows when ARP has the same IP."""
     arp_ips = {device.ip_address for device in arp_devices if device.ip_address}
+    for device in arp_devices:
+        if len(device.other_addresses) < MAX_ADDRESSES_ONE_DEVICE:  # more is proxy ARP: those are other hosts
+            arp_ips.update(device.other_addresses)
     return [device for device in ping_sweep_devices if device.ip_address not in arp_ips]
 
 
@@ -937,6 +964,13 @@ def _store_scan_results(
     bt_results = track_bluetooth_scan(session, data.bt_devices, gap_seconds=gap)
     logger.info("Tracked %d Bluetooth devices.", len(bt_results))
 
+    now = datetime.now(UTC)
+    owners = live_address_owners(data.arp_devices, data.mdns_devices, data.ssdp_devices)
+    data.ping_sweep_devices = resolve_unmatched_pings(session, data.ping_sweep_devices, data.arp_devices, owners, now)
+    for result in data.plugin_results:
+        ip = result.ip_address or ""
+        if ip in owners and result.mac_address.upper() in made_up_macs(ip):
+            result.mac_address = owners[ip]
     all_network_devices = data.arp_devices + data.ping_sweep_devices
     port_targets, port_summary = _process_network_devices(
         session, all_network_devices, whitelist, alert_mgr, data, gap, config, ha_lookup, rescan_ports
@@ -972,7 +1006,38 @@ def _store_scan_results(
     for plugin_result in data.plugin_results:
         _upsert_plugin_result(session, plugin_result, whitelist, alert_mgr, gap)
 
+    record_addresses(session, _address_sightings(data), now)
+    fold_made_up_records(session, owners, now)
+
     return wifi_results, bt_results
+
+
+def _address_sightings(data: "_ScanData") -> list[tuple[str, str | None, str]]:
+    """This cycle's (MAC, address, source) evidence, the most reliable source first."""
+    found: list[tuple[str, str | None, str]] = []
+    for dev in data.arp_devices:
+        live = is_live(dev)
+        source = "arp" if live else "dhcp" if dev.arp_type == "dhcp" else "stored"
+        found.append((dev.mac_address, dev.ip_address, source))
+        if live and len(dev.other_addresses) < MAX_ADDRESSES_ONE_DEVICE:
+            found.extend((dev.mac_address, ip, source) for ip in dev.other_addresses)
+    found.extend((item.mac_address, item.ip_address, "mdns") for item in data.mdns_devices)
+    found.extend((item.mac_address, item.ip_address, "ssdp") for item in data.ssdp_devices)
+    for neighbour in data.ipv6_neighbors:
+        addresses = (neighbour.ipv6_address, *neighbour.other_addresses)
+        found.extend((neighbour.mac_address, ip, "ndp") for ip in addresses)
+    for result in data.plugin_results:
+        try:
+            found.append((normalize_mac(result.mac_address), result.ip_address, "plugin"))
+        except ValueError:
+            continue
+    # Only under a made-up MAC: a ping credited to a folded host must not renew that address's confirmation.
+    found.extend(
+        (dev.mac_address, dev.ip_address, "ping")
+        for dev in data.ping_sweep_devices
+        if dev.mac_address in made_up_macs(dev.ip_address)
+    )
+    return found
 
 
 def _process_network_devices(
@@ -1516,7 +1581,7 @@ def _upsert_ipv6_device(
         device = Device(
             mac_address=ipv6_dev.mac_address,
             device_type="network",
-            ip_address=ipv6_dev.ipv6_address,
+            ip_address=normalise(ipv6_dev.ipv6_address),
             extra_info=f"IPv6: {ipv6_dev.ipv6_address} ({ipv6_dev.state})",
         )
         session.add(device)
@@ -1536,7 +1601,7 @@ def _upsert_ipv6_device(
             existing.extra_info = ipv6_info
         # Update IP if not already set (prefer IPv4)
         if not existing.ip_address:
-            existing.ip_address = ipv6_dev.ipv6_address
+            existing.ip_address = normalise(ipv6_dev.ipv6_address)
 
     update_visibility(
         session,

@@ -104,7 +104,11 @@ class WebPortScan:
     def retry_pending(self, engine: Engine, settings: PortScanConfig, gap_seconds: int = 300) -> None:
         """Retry durable requests after each discovery cycle, even with automatic scans disabled."""
         with get_session(engine) as session:
-            pending = session.query(Device).filter(Device.port_scan_requested_at.is_not(None)).all()
+            pending = (
+                session.query(Device)
+                .filter(Device.port_scan_requested_at.is_not(None), Device.merged_into.is_(None))
+                .all()
+            )
             targets = [(d.mac_address, d.ip_address) for d in pending if d.ip_address and can_scan(d.ip_address)]
         if not targets:
             return
