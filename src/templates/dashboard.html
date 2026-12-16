@@ -86,7 +86,7 @@
         .trust-icon { color: var(--text); display: inline-flex; align-items: center; justify-content: center; width: 1.25rem; height: 1.1rem; border-radius: 4px; font-size: 0.75rem; line-height: 1; text-decoration: none; border: 1px solid transparent; vertical-align: middle; }
         button.trust-icon { font-family: inherit; padding: 0; cursor: pointer; }
         button.trust-icon:focus-visible { outline: 2px solid #ffd54f; outline-offset: 1px; }
-        .trust-tone-unset { color: var(--text-dim); border-color: var(--border); border-style: dashed; }
+        .trust-tone-unset { background: transparent; color: var(--text-dim); border-color: var(--text-dim); border-style: dashed; }
         .trust-tone-good { background: rgba(76, 175, 80, 0.18); border-color: #4caf50; }
         .trust-tone-work { background: rgba(0, 150, 136, 0.18); border-color: #009688; }
         .trust-tone-group { background: rgba(156, 39, 176, 0.18); border-color: #ab47bc; }
@@ -233,7 +233,6 @@
 
     <main>
     <div class="container">
-        <p id="port-scan-status" role="status" aria-live="polite" style="margin-bottom:0.5rem;"></p>
         <div class="table-info">
             <p>TCP scans use the configured port list. Only devices with an IP address can be scanned.</p>
             <p class="refresh-times">
@@ -292,6 +291,12 @@
         </script>
     </div>
     </main>
+    <div class="page-messages" id="page-messages">
+        <div class="page-message empty">
+            <p id="port-scan-status" role="status" aria-live="polite"></p>
+            <button type="button" id="port-scan-status-close" title="Dismiss message" aria-label="Dismiss message">×</button>
+        </div>
+    </div>
     <div class="status-menu" id="status-menu" role="dialog" aria-label="Change device status" hidden>
         <div class="status-menu-head"><span id="status-menu-title">Status</span><button type="button" class="status-menu-close" id="status-menu-close" title="Close without changing (Esc)" aria-label="Close">✕</button></div>
         <div class="status-menu-items" role="menu" aria-labelledby="status-menu-title">
