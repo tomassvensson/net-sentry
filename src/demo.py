@@ -632,6 +632,7 @@ def _is_allowed_demo_change(request: Request) -> bool:
 
 def simulate_step(engine: Engine, dataset: dict[str, Any], started: datetime, now: datetime) -> None:
     """Keep the demo collector "running" and toggle a few devices so notifications can be seen."""
+    from src.demo_history import extend_history
     from src.presence_calendar import as_naive_utc, record_collector_heartbeat
 
     naive_now = as_naive_utc(now)
@@ -654,6 +655,7 @@ def simulate_step(engine: Engine, dataset: dict[str, Any], started: datetime, no
             else:
                 session.add(VisibilityWindow(mac_address=mac, first_seen=naive_now, last_seen=naive_now, scan_count=1))
         _seed_demo_addresses(session, dataset)
+        extend_history(session, dataset, now)
         capture = _simulate_nearby(session, dataset, minutes, now)
         session.commit()
     _simulate_alerts(engine, capture, now)
