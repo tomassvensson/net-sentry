@@ -28,6 +28,8 @@ class Station:
     speed_down_kbit: int | None = None
     speed_up_kbit: int | None = None
     via: str | None = None  # the repeater, if not the box itself
+    ssid: str | None = None
+    connected_seconds: int | None = None
 
 
 @dataclass(frozen=True)

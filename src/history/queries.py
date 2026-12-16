@@ -29,6 +29,8 @@ _AVERAGE = (
     "attenuation_up_db",
     "used_down_bps",
     "used_up_bps",
+    "cpu_percent",
+    "memory_percent",
 )
 _COUNTED = ("crc_errors", "crc_exchange", "fec_errors", "errored_seconds")
 
@@ -66,7 +68,21 @@ def line_history(session: Session, router: str, hours: int, now: datetime) -> di
     start = end - timedelta(hours=hours)
     step = step_seconds(timedelta(hours=hours))
     first, times = _buckets(start, end, step)
-    names = ("at", "online", "dsl_up", "retrains", "uptime", "connection_uptime", *_LOWEST, *_AVERAGE, *_COUNTED)
+    names = (
+        "at",
+        "online",
+        "dsl_up",
+        "retrains",
+        "uptime",
+        "connection_uptime",
+        "firmware",
+        "wan_type",
+        "mesh_online",
+        "mesh_total",
+        *_LOWEST,
+        *_AVERAGE,
+        *_COUNTED,
+    )
     rows = (
         session.query(*(getattr(LineSample, name) for name in names))
         .filter(LineSample.router == router, LineSample.at >= start, LineSample.at <= end)
@@ -114,7 +130,116 @@ def line_history(session: Session, router: str, hours: int, now: datetime) -> di
         "availability_percent": 100 * online / len(watched) if watched else None,
         "totals": {name: sum(map(sum, values[name])) if name in last_count else None for name in _COUNTED},
         "events": line_events(rows, end),
+        "ethernet": _ethernet_history(session, router, start, end),
+        "wifi_clients": _router_wifi(session, router, end),
     }
+
+
+def _ethernet_history(session: Session, router: str, start: datetime, end: datetime) -> dict[str, Any]:
+    query = session.query(LineSample.at, LineSample.ethernet_ports).filter(
+        LineSample.router == router, LineSample.ethernet_ports.is_not(None), LineSample.at <= end
+    )
+    latest = query.filter(LineSample.at < start).order_by(LineSample.at.desc(), LineSample.id.desc()).first()
+    previous = latest.ethernet_ports.copy() if latest and latest.ethernet_ports else {}
+    seen = {label: latest.at for label in previous} if latest else {}
+    changed: dict[str, str] = {}
+    changes = []
+    for row in query.filter(LineSample.at >= start).order_by(LineSample.at, LineSample.id):
+        for label, link in (row.ethernet_ports or {}).items():
+            earlier = previous.get(label)
+            if earlier is not None and (earlier["up"], earlier["speed_mbps"]) != (link["up"], link["speed_mbps"]):
+                changed[label] = _iso(row.at)
+                changes.append(
+                    {
+                        "at": changed[label],
+                        "port": link.get("port", label),
+                        "node": link.get("node"),
+                        "before": earlier,
+                        "after": link,
+                    }
+                )
+            previous[label] = link
+            seen[label] = row.at
+    wired_row = (
+        session.query(LineSample.wired_clients)
+        .filter(
+            LineSample.router == router,
+            LineSample.wired_clients.is_not(None),
+            LineSample.at >= end - CURRENT_FOR,
+            LineSample.at <= end,
+        )
+        .order_by(LineSample.at.desc(), LineSample.id.desc())
+        .first()
+    )
+    wired = (wired_row.wired_clients if wired_row else None) or {}
+    macs = set(wired)
+    for label, link in previous.items():
+        if end - seen[label] <= CURRENT_FOR:
+            macs.update(link.get("client_macs", ()))
+    named = (
+        {
+            device.mac_address: table_name(device)
+            for device in session.query(Device).filter(Device.mac_address.in_(macs))
+        }
+        if macs
+        else {}
+    )
+    ports = [
+        {
+            "port": label,
+            **link,
+            "at": _iso(seen[label]),
+            "changed_at": changed.get(label),
+            "stale": end - seen[label] > CURRENT_FOR,
+            "clients": [
+                {"mac_address": mac, "name": named.get(mac), "known": mac in named}
+                for mac in link.get("client_macs", ())
+            ]
+            if end - seen[label] <= CURRENT_FOR and "client_macs" in link
+            else None,
+        }
+        for label, link in sorted(previous.items())
+    ]
+    return {
+        "ports": ports,
+        "changes": changes[-100:][::-1],
+        "wired_clients": [
+            {"mac_address": mac, "name": named.get(mac), "known": mac in named, "node": node}
+            for mac, node in sorted(wired.items(), key=lambda item: (item[1] or "", named.get(item[0]) or item[0]))
+        ],
+    }
+
+
+def _router_wifi(session: Session, router: str, end: datetime) -> list[dict[str, Any]]:
+    latest = (
+        session.query(func.max(LineSample.at))
+        .filter(
+            LineSample.router == router,
+            LineSample.wifi_sample_count.is_not(None),
+            LineSample.at >= end - CURRENT_FOR,
+            LineSample.at <= end,
+        )
+        .scalar()
+    )
+    if latest is None:
+        return []
+    samples = session.query(WifiSample).filter_by(router=router, at=latest).all()
+    probe = current_probe_signal(session, [s.mac_address for s in samples], end)
+    devices = {
+        row.mac_address: row
+        for row in session.query(Device).filter(Device.mac_address.in_([s.mac_address for s in samples]))
+    }
+    results = [
+        {
+            "mac_address": sample.mac_address,
+            "name": table_name(devices.get(sample.mac_address)),
+            "known": sample.mac_address in devices,
+            "probe": probe.get(sample.mac_address),
+            **wifi_reading(sample),
+        }
+        for sample in samples
+    ]
+    return sorted(results, key=lambda row: ((row["name"] or "").casefold(), row["mac_address"]))
 
 
 def line_events(rows: Sequence[Any], end: datetime) -> list[dict[str, Any]]:
@@ -269,6 +394,7 @@ def device_history(session: Session, mac: str, hours: int, now: datetime) -> dic
         "times": times,
         "series": series,
         "current": wifi_reading(samples[-1]) if samples and end - samples[-1].at <= CURRENT_FOR else None,
+        "probe": current_probe_signal(session, [mac], end).get(mac),
         "traffic": {
             "hourly": _hourly(per_hour, since, end),
             "down_bytes": sum(down for down, _ in per_hour.values()) if per_hour else None,
@@ -287,20 +413,40 @@ def wifi_reading(sample: WifiSample) -> dict[str, Any]:
         "speed_down_kbit": sample.speed_down_kbit,
         "speed_up_kbit": sample.speed_up_kbit,
         "via": sample.via,
+        "ssid": sample.ssid,
+        "connected_seconds": sample.connected_seconds,
     }
 
 
-def current_wifi(session: Session, macs: list[str], now: datetime) -> dict[str, WifiSample]:
+def current_wifi(session: Session, macs: list[str] | None, now: datetime) -> dict[str, WifiSample]:
     """The newest reading of each device, if recent enough to still be true."""
+    end = as_naive_utc(as_utc(now))
+    rows = session.query(WifiSample).filter(WifiSample.at >= end - CURRENT_FOR, WifiSample.at <= end)
+    if macs is not None:
+        rows = rows.filter(WifiSample.mac_address.in_(macs))
+    rows = rows.order_by(WifiSample.at, WifiSample.id)
+    return {row.mac_address: row for row in rows}
+
+
+def current_probe_signal(session: Session, macs: list[str], now: datetime) -> dict[str, dict[str, Any]]:
+    """Fresh monitor-adapter RSSI by device, including known aliases."""
     if not macs:
         return {}
     end = as_naive_utc(as_utc(now))
-    rows = (
-        session.query(WifiSample)
-        .filter(WifiSample.mac_address.in_(macs), WifiSample.at >= end - CURRENT_FOR, WifiSample.at <= end)
-        .order_by(WifiSample.at)
+    readings = (
+        session.query(Device.mac_address, Device.merged_into, Device.probe_signal_dbm, Device.probe_signal_at)
+        .filter(
+            Device.mac_address.in_(macs) | Device.merged_into.in_(macs),
+            Device.probe_signal_at >= end - CURRENT_FOR,
+            Device.probe_signal_at <= end,
+            Device.probe_signal_dbm.is_not(None),
+        )
+        .order_by(Device.probe_signal_at, Device.id)
     )
-    return {row.mac_address: row for row in rows}
+    return {
+        row.merged_into or row.mac_address: {"signal_dbm": row.probe_signal_dbm, "at": _iso(row.probe_signal_at)}
+        for row in readings
+    }
 
 
 def has_device_history(session: Session, mac: str) -> bool:

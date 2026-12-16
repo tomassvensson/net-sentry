@@ -11,7 +11,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
 
 from src.oui_lookup import normalize_mac
 from src.routers import fritzbox
@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 INTERNET, DSL, EXPOSURE, DNS, DEVICE, MESH, GUESTS = "internet", "dsl", "exposure", "dns", "device", "mesh", "guests"
 # For the history: LINE is the connection and DSL plus traffic totals, STATIONS Wi-Fi and traffic per device.
 LINE, STATIONS = "line", "stations"
+RESOURCES = "resources"
 LOGIN_BACKOFF_SECONDS = 30 * 60
 # The connection, uptime and DSL line are read every cycle (a few tiny requests). The rest changes rarely, and
 # the host and mesh lists are large, so those are read every five minutes.
@@ -70,6 +71,15 @@ class GuestClient:
     mac: str
     name: str | None
     ip: str | None
+
+
+class EthernetLink(TypedDict):
+    up: bool
+    speed_mbps: int
+    max_mbps: NotRequired[int]
+    port: NotRequired[str]
+    node: NotRequired[str]
+    client_macs: NotRequired[list[str]]
 
 
 @dataclass
@@ -116,6 +126,12 @@ class RouterState:
     prio_default_bps: int | None = None
     prio_low_bps: int | None = None
     priorities: list[DevicePriority] | None = None
+    wan_type: str | None = None
+    memory_percent: float | None = None
+    cpu_percent: float | None = None
+    cpu_ticks: dict[str, tuple[int, int]] = field(default_factory=dict, repr=False)
+    ethernet_ports: dict[str, EthernetLink] | None = None
+    wired_clients: dict[str, str | None] | None = None
 
 
 def number(value: str | None) -> int | None:
@@ -416,22 +432,34 @@ class RouterPoller:
         self._clock = clock
         self._refused: dict[str, tuple[float, str]] = {}
         self._read_at: dict[tuple[str, str], float] = {}
+        self._asus_previous: dict[str, tuple[float, RouterState]] = {}
 
     def poll(self, routers: list[RouterConfig], wanted: Iterable[str]) -> list[RouterState]:
-        """The state of every FRITZ!Box; a failure is a state with ``error``."""
+        """Return freshly polled router states, including failures."""
+        from src.routers.asus_status import ASUS_PARTS, ASUS_POLL_SECONDS
+
         parts = set(wanted)
-        boxes = [router for router in routers if router.type == "fritzbox"]
         states = []
         labels: set[str] = set()
-        for router in boxes:
+        for router in routers:
             label = router.label if router.label not in labels else f"{router.label} at {router.url}"
             labels.add(label)
-            states.append(self._poll_one(router, label, parts))
+            if router.type == "fritzbox":
+                states.append(self._poll_one(router, label, parts))
+            elif router.type == "asuswrt" and (supported := parts & ASUS_PARTS):
+                key = (router.url, "asuswrt")
+                now = self._clock()
+                if key not in self._read_at or now - self._read_at[key] >= ASUS_POLL_SECONDS:
+                    self._read_at[key] = now
+                    states.append(self._poll_one(router, label, supported))
         return states
 
     def _poll_one(self, router: RouterConfig, label: str, parts: set[str]) -> RouterState:
         # A corrected password is tried at once.
-        secret = "\0".join((router.url, router.username, router.resolved_password()))
+        password = router.resolved_password()
+        if router.type == "asuswrt" and not password:
+            return RouterState(router=label, error=f"{label}: router password is missing.")
+        secret = "\0".join((router.url, router.username, password))
         key = hashlib.sha256(secret.encode()).hexdigest()
         if (refused := self._refused.get(key)) and self._clock() < refused[0]:
             # "reachable": the box answered, it just does not let us in.
@@ -439,7 +467,13 @@ class RouterPoller:
         now = self._clock()
         due = {part for part in parts if self._is_due(key, part, now)}
         try:
-            state = fetch_state(router, label, due)
+            if router.type == "asuswrt":
+                from src.routers.asus_status import fetch_asus_state
+
+                state = fetch_asus_state(router, label, due)
+                self._asus_rates(key, now, state)
+            else:
+                state = fetch_state(router, label, due)
         except RouterError as exc:
             message = str(exc)
             answered = "login failed" in message or "UPnP error" in message
@@ -449,6 +483,28 @@ class RouterPoller:
         self._refused.pop(key, None)
         self._read_at.update({(key, part): now for part in due})
         return state
+
+    def _asus_rates(self, key: str, now: float, state: RouterState) -> None:
+        previous = self._asus_previous.get(key)
+        self._asus_previous[key] = (now, state)
+        if previous is None or not 0 < (elapsed := now - previous[0]) <= 900:
+            return
+        before = previous[1]
+        for counter, rate in (("bytes_received", "used_down_bps"), ("bytes_sent", "used_up_bps")):
+            old, new = getattr(before, counter), getattr(state, counter)
+            if old is not None and new is not None and 0 <= (bps := (new - old) * 8 / elapsed) <= 25e9:
+                setattr(state, rate, round(bps))
+        total_delta = used_delta = 0
+        if not state.cpu_ticks or state.cpu_ticks.keys() != before.cpu_ticks.keys():
+            return
+        for core, (total, used) in state.cpu_ticks.items():
+            old_total, old_used = before.cpu_ticks[core]
+            if not 0 <= used - old_used <= total - old_total:
+                return
+            total_delta += total - old_total
+            used_delta += used - old_used
+        if total_delta:
+            state.cpu_percent = round(100 * used_delta / total_delta, 1)
 
     def _is_due(self, key: str, part: str, now: float) -> bool:
         last = self._read_at.get((key, part))

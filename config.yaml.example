@@ -22,8 +22,8 @@ scan:
   gap_seconds: 300
   # Enable/disable individual scan types
   wifi_enabled: true        # Windows: netsh, Linux: nmcli/iw
-  bluetooth_enabled: true   # Classic Bluetooth (Windows PowerShell backend)
-  windows_nearby_enabled: false # Windows WCN, Wi-Fi Direct and fresh classic Bluetooth discovery (12 seconds)
+  bluetooth_enabled: false  # Opt in to Classic Bluetooth scans and the Windows nearby Bluetooth watcher
+  windows_nearby_enabled: false # Windows WCN and Wi-Fi Direct watching
   ble_enabled: true         # BLE scanning on Linux (BlueZ) and Windows via bleak
   arp_enabled: true
   network_ping_enabled: true # One ICMP echo per discovered IPv4 host per scan cycle

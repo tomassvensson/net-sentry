@@ -9,13 +9,14 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from src.history.record import TOTAL, spread_over_hours
-from src.models import LineSample, PriorityPeriod, TrafficHour, WifiSample
+from src.models import Device, LineSample, PriorityPeriod, TrafficHour, WifiSample
 from src.presence_calendar import as_naive_utc, as_utc
 
 DEMO_ROUTER = "Demo router (simulated)"
 _HISTORY = timedelta(days=30)
 _LINE_STEP = timedelta(minutes=5)
 _WIFI_STEP = timedelta(minutes=15)
+_NODES = ("Demo hub", "Demo studio", "Demo loft")
 _WIFI_HISTORY = timedelta(days=7)
 
 
@@ -48,16 +49,48 @@ def extend_history(session: Session, dataset: dict[str, Any], now: datetime) -> 
         moment += _LINE_STEP
     moments.append(at)
     epoch = datetime(2025, 1, 1)
-    session.add_all(_line(moment, int((moment - epoch).total_seconds())) for moment in moments)
+    for moment in moments:
+        line = _line(moment, int((moment - epoch).total_seconds()))
+        if at - moment <= timedelta(days=1):
+            _mesh(line, moment, macs[6:])
+        if moment == at:
+            line.wifi_sample_count = min(len(macs), 6)
+        session.add(line)
     _wifi(session, macs[:6], start, at)
+    for device in session.query(Device).filter(Device.mac_address.in_(macs[:4])):
+        device.probe_signal_dbm = _random("probe", device.mac_address, at).randint(-88, -39)
+        device.probe_signal_at = at
     _traffic(session, macs, start, at)
     if first:
         _periods(session, macs, at)
 
 
+def _mesh(line: LineSample, at: datetime, wired: list[str]) -> None:
+    ports = {}
+    clients: dict[str, str | None] = {}
+    for index, node in enumerate(_NODES):
+        speeds = (1000, 1000, 100 if index == 0 else 0)
+        if index == 1 and at.hour % 4 == 1:
+            speeds = (1000, 100, 0)
+        for number, speed in enumerate(speeds):
+            port = f"LAN {number}" if number else "WAN 0"
+            link: dict[str, Any] = {
+                "node": node,
+                "port": port,
+                "up": bool(speed),
+                "speed_mbps": speed,
+                "max_mbps": 1000 if number else 2500,
+            }
+            client = index if number == 1 else 3
+            if number and speed and client < len(wired):
+                link["client_macs"] = [wired[client]]
+                clients[wired[client]] = node
+            ports[f"{node}/{port}"] = link
+    line.ethernet_ports = ports
+    line.wired_clients = clients
+
+
 def _line(at: datetime, seconds: int) -> LineSample:
-    if _outage(at):
-        return LineSample(router=DEMO_ROUTER, at=at, online=False, dsl_up=False, uptime=seconds)
     chance = _random("line", at)
     busy = _activity(at)
     down = int(busy * chance.uniform(0.3e6, 9.3e6))
@@ -65,40 +98,49 @@ def _line(at: datetime, seconds: int) -> LineSample:
     realtime, high, low = int(up * 0.18), int(up * chance.uniform(0, 0.08)), int(up * chance.uniform(0.02, 0.2))
     drop = 2500 if at.toordinal() % 9 == 4 else 0
     resyncs = ((at - timedelta(hours=3, minutes=35)).toordinal() - 2) // 6  # each outage ends in a resync
-    return LineSample(
+    line = LineSample(
         router=DEMO_ROUTER,
         at=at,
-        online=True,
-        dsl_up=True,
-        rate_down_kbit=100_000 - drop,
-        rate_up_kbit=40_000,
-        rate_max_down_kbit=int(112_000 + chance.uniform(-1500, 1500)),
-        rate_max_up_kbit=int(43_500 + chance.uniform(-600, 600)),
-        margin_down_db=round(9 - 2.5 * busy + chance.uniform(-0.4, 0.4), 1),
-        margin_up_db=round(8 - busy + chance.uniform(-0.3, 0.3), 1),
-        attenuation_down_db=14.0,
-        attenuation_up_db=11.0,
-        crc_errors=seconds // 1700,
-        crc_exchange=seconds // 4100,
-        fec_errors=seconds // 13,
-        errored_seconds=seconds // 5200,
-        retrains=resyncs,
+        online=not _outage(at),
+        dsl_up=not _outage(at),
+        firmware="DemoOS 1.0",
+        wan_type="DHCP",
+        cpu_percent=round(8 + busy * chance.uniform(10, 65), 1),
+        memory_percent=round(42 + busy * chance.uniform(4, 17), 1),
+        mesh_online=len(_NODES),
+        mesh_total=len(_NODES),
         uptime=seconds,
-        connection_uptime=seconds % (6 * 86400),
-        used_down_bps=down,
-        used_up_bps=up,
-        prio_realtime_bps=realtime,
-        prio_high_bps=high,
-        prio_default_bps=up - realtime - high - low,
-        prio_low_bps=low,
     )
+    if not line.online:
+        return line
+    line.rate_down_kbit = 100_000 - drop
+    line.rate_up_kbit = 40_000
+    line.rate_max_down_kbit = int(112_000 + chance.uniform(-1500, 1500))
+    line.rate_max_up_kbit = int(43_500 + chance.uniform(-600, 600))
+    line.margin_down_db = round(9 - 2.5 * busy + chance.uniform(-0.4, 0.4), 1)
+    line.margin_up_db = round(8 - busy + chance.uniform(-0.3, 0.3), 1)
+    line.attenuation_down_db = 14.0
+    line.attenuation_up_db = 11.0
+    line.crc_errors = seconds // 1700
+    line.crc_exchange = seconds // 4100
+    line.fec_errors = seconds // 13
+    line.errored_seconds = seconds // 5200
+    line.retrains = resyncs
+    line.connection_uptime = seconds % (6 * 86400)
+    line.used_down_bps = down
+    line.used_up_bps = up
+    line.prio_realtime_bps = realtime
+    line.prio_high_bps = high
+    line.prio_default_bps = up - realtime - high - low
+    line.prio_low_bps = low
+    return line
 
 
 def _wifi(session: Session, macs: list[str], start: datetime, at: datetime) -> None:
     newest = session.query(func.max(WifiSample.at)).filter(WifiSample.router == DEMO_ROUTER).scalar()
-    moment = max(newest or start, at - _WIFI_HISTORY)
-    while (moment := moment + _WIFI_STEP) <= at + _WIFI_STEP / 3:  # so "now" always has a reading
-        seen = min(moment, at)
+    seen = max(newest or start, at - _WIFI_HISTORY)
+    while seen < at:
+        seen = min(seen + _WIFI_STEP, at)
         for index, mac in enumerate(macs):
             chance = _random("wifi", mac, seen)
             signal = int(-44 - 6 * index + chance.uniform(-4, 4))
@@ -112,7 +154,9 @@ def _wifi(session: Session, macs: list[str], start: datetime, at: datetime) -> N
                 band=("6 GHz", "5 GHz", "2.4 GHz")[index % 3],
                 speed_down_kbit=speed,
                 speed_up_kbit=int(speed * 0.6),
-                via="Demo Repeater (simulated)" if index == 4 else None,
+                via=_NODES[index % len(_NODES)],
+                ssid="DemoNet",
+                connected_seconds=900 + index * 913 + int((seen - datetime(2025, 1, 1)).total_seconds()) % 86400,
             )
             session.add(sample)
 

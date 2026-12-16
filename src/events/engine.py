@@ -33,6 +33,7 @@ DETECTORS: dict[str, Callable[[Alerting, CycleFacts], None]] = {
     catalogue.DNS_CHANGED: router.check_dns,
     catalogue.SECOND_DHCP: router.check_dhcp_servers,
     catalogue.ROUTER_CHANGED: router.check_router_changes,
+    catalogue.ROUTER_RESOURCES: router.check_router_resources,
     catalogue.MESH_OFFLINE: router.check_mesh,
     catalogue.GUEST_JOINS: router.check_guests,
     catalogue.IMPORTANT_OFFLINE: health.check_important_offline,
@@ -47,6 +48,7 @@ ROUTER_PARTS = {
     catalogue.PORT_OPENING: status.EXPOSURE,
     catalogue.DNS_CHANGED: status.DNS,
     catalogue.ROUTER_CHANGED: status.DEVICE,
+    catalogue.ROUTER_RESOURCES: status.RESOURCES,
     catalogue.MESH_OFFLINE: status.MESH,
     catalogue.GUEST_JOINS: status.GUESTS,
 }

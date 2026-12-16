@@ -749,6 +749,21 @@ def test_nothing_is_asked_while_router_alerts_are_off(world) -> None:
     assert wanted_router_parts(world.engine) == {status.DSL}
 
 
+def test_asus_resource_alert_waits_for_a_sustained_reading(world) -> None:
+    world.on(catalogue.ROUTER_RESOURCES, minutes=10)
+    assert wanted_router_parts(world.engine) == {status.RESOURCES}
+    router = RouterState("Test ASUS", cpu_percent=94, memory_percent=30)
+    world.cycle(0, router)
+    world.cycle(5, router)
+    assert not world.titles()
+    world.cycle(10, router)
+    world.cycle(15, router)
+    assert world.titles() == ["Test ASUS CPU usage is high"]
+    world.cycle(20, RouterState("Test ASUS", cpu_percent=30))
+    world.cycle(25, router)
+    assert len(world.titles()) == 1
+
+
 def test_all_twelve_through_the_real_cycle(world, fake_box) -> None:
     config = AppConfig()
     config.metrics.enabled = False
@@ -759,7 +774,7 @@ def test_all_twelve_through_the_real_cycle(world, fake_box) -> None:
         catalogue.IMPORTANT_OFFLINE: {"offline_minutes": 1},
         catalogue.PUBLIC_IP: {"priority": 1},  # for the digest
     }
-    later = catalogue.SPECS[9:]
+    later = tuple(spec for spec in catalogue.SPECS[9:] if spec.key != catalogue.ROUTER_RESOURCES)
     assert len(later) == 12
     for spec in later:
         world.on(spec.key, **options.get(spec.key, {}))

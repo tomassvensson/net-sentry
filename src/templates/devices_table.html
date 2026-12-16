@@ -17,7 +17,7 @@
     <td class="device-signal">
         {% if item.device.device_type == 'network' %}
             {% with device = item.device, compact = true %}{% include "ping_reading.html" %}{% endwith %}
-        {% elif item.window and item.window.signal_strength_dbm is not none %}
+        {% elif not item.probe_now and item.window and item.window.signal_strength_dbm is not none %}
             {% if item.window.signal_strength_dbm > -50 %}
             <span class="signal-good" title="{{ item.window.signal_strength_dbm }} dBm">{{ item.window.signal_strength_dbm|compact_number }} dBm</span>
             {% elif item.window.signal_strength_dbm > -70 %}
@@ -25,13 +25,16 @@
             {% else %}
             <span class="signal-weak" title="{{ item.window.signal_strength_dbm }} dBm">{{ item.window.signal_strength_dbm|compact_number }} dBm</span>
             {% endif %}
-        {% elif not item.wifi_now %}-{% endif %}
+        {% elif not item.wifi_now and not item.probe_now %}-{% endif %}
+        {% if item.probe_now %}
+        <span class="wifi-now" title="Wi-Fi monitor adapter · {{ item.probe_now.at }}"><span>Probe {{ item.probe_now.signal_dbm|compact_number }} dBm</span></span>
+        {% endif %}
         {% if item.wifi_now %}
         {% set reading = item.wifi_now %}
-        {% set measured = item.device.device_type != 'network' and item.window and item.window.signal_strength_dbm is not none %}
         <span class="wifi-now" title="From the router{% if reading.band %}: {{ reading.band }}{% endif %}{% if reading.via %}, via {{ reading.via }}{% endif %}">
-            {% if not measured and reading.signal_dbm is not none %}<span class="{% if reading.signal_dbm > -50 %}signal-good{% elif reading.signal_dbm > -70 %}signal-fair{% else %}signal-weak{% endif %}">{{ reading.signal_dbm }} dBm</span>
-            {% elif not measured and reading.strength_percent is not none %}<span>{{ reading.strength_percent }} %</span>{% endif %}
+            {% if reading.signal_dbm is not none %}<span class="{% if reading.signal_dbm > -50 %}signal-good{% elif reading.signal_dbm > -70 %}signal-fair{% else %}signal-weak{% endif %}">AP {{ reading.signal_dbm }} dBm</span>
+            {% elif reading.strength_percent is not none %}<span>AP {{ reading.strength_percent }} %</span>{% endif %}
+            {% if show_ap_names and reading.via %}<span class="wifi-ap">{{ reading.via }}</span>{% endif %}
             {% if reading.speed_down_kbit %}<span class="wifi-speed">{{ (reading.speed_down_kbit / 1000)|compact_number }} Mb/s</span>{% endif %}
         </span>
         {% endif %}

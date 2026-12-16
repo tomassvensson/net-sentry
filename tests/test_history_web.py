@@ -95,7 +95,9 @@ def test_pages(client, engine) -> None:
 
 
 def test_demo_history_is_seeded_once_and_extended(session) -> None:
-    dataset = {"devices": [{"mac_address": f"02:00:5E:00:01:{i:02X}", "ip_address": "192.0.2.1"} for i in range(5)]}
+    dataset = {"devices": [{"mac_address": f"02:00:5E:00:01:{i:02X}", "ip_address": "192.0.2.1"} for i in range(10)]}
+    session.add_all(Device(mac_address=row["mac_address"], device_type="network") for row in dataset["devices"])
+    session.flush()
     extend_history(session, dataset, NOW)
     session.flush()
     seeded = session.query(LineSample).count()
@@ -107,3 +109,25 @@ def test_demo_history_is_seeded_once_and_extended(session) -> None:
     assert queries.routers(session) == [DEMO_ROUTER]
     found = queries.priority_history(session, DEMO_ROUTER, 24, NOW)
     assert round(sum(found["share_percent"].values())) == 100
+
+    line = queries.line_history(session, DEMO_ROUTER, 24, NOW + timedelta(seconds=80))
+    assert line["current"]["mesh_online"] == 3
+    assert len(line["ethernet"]["ports"]) == 9
+    assert len(line["ethernet"]["wired_clients"]) == 4
+    assert line["ethernet"]["changes"]
+    assert len({client["via"] for client in line["wifi_clients"]}) == 3
+    assert sum(bool(client["probe"]) for client in line["wifi_clients"]) == 4
+
+
+def test_ap_label_only_for_multiple_recent_access_points(client, engine):
+    from datetime import UTC
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    with get_session(engine) as session:
+        session.add(Device(mac_address=CLIENT, device_type="network"))
+        session.add(WifiSample(router=BOX, mac_address=CLIENT, at=now, via="Demo hub", signal_dbm=-60))
+        session.add(WifiSample(router=BOX, mac_address=MASTER, at=now - timedelta(hours=1), via="Old node"))
+    assert 'class="wifi-ap"' not in client.get("/").text
+    with get_session(engine) as session:
+        session.add(WifiSample(router=BOX, mac_address=MASTER, at=now, via="Demo loft"))
+    assert 'class="wifi-ap">Demo hub</span>' in client.get("/").text

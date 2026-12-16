@@ -145,7 +145,7 @@ scan:
   continuous: false          # override with --continuous / --once
   interval_seconds: 60
   wifi_enabled: true
-  bluetooth_enabled: true
+  bluetooth_enabled: false
   ble_enabled: true
   arp_enabled: true
   snmp_enabled: false
@@ -607,13 +607,13 @@ Every chart has a tooltip (pointer or arrow keys) and a table. Collection, reten
 
 ### Windows nearby discovery
 
-Enable `scan.windows_nearby_enabled: true` on Windows to run a bounded 12-second WCN, Wi-Fi Direct and classic Bluetooth device watcher alongside each scan cycle. The **Nearby devices** link opens `/nearby`, with advertised names, manufacturers, models, reported addresses and first/last sightings, paginated at 50 rows. Windows must report an endpoint as present; cached paired devices alone are not sightings. Scan health also records successful empty scans and protocol failures.
+Enable `scan.windows_nearby_enabled: true` on Windows to watch WCN and Wi-Fi Direct endpoints. Set `scan.bluetooth_enabled: true` to also watch Classic Bluetooth and enable the periodic Classic Bluetooth device-list scan. Classic Bluetooth is off by default. BLE is controlled separately by `scan.ble_enabled`. In continuous mode, the watchers stay open between collection cycles and save sightings and diagnostics about every 12 seconds. A one-off scan listens for 12 seconds. The **Nearby devices** page shows advertised names, manufacturers, models, addresses and first/last sightings when Windows confirms an endpoint is present. Empty reports include Windows event counts to help distinguish silence from events with no confirmed presence.
 
 Discovery does not pair, provision, connect, or change adapter mode. The OS may transmit discovery queries. Phones need to expose discoverable information, so detection and names are not guaranteed. BLE and monitor-mode Wi-Fi observations remain in the main table. OS endpoints are stored separately in `nearby_devices` with hashed Windows endpoint identities; missing MACs are not invented, and observations are not proof of LAN access. Names are device-supplied. Separate protocols or changed IDs can refer to the same physical device. Historical sightings remain after a device leaves.
 
 To be notified when any nearby device becomes visible, open **Notifications** on the Nearby devices page. Choose whether first sightings, returns or both count, how long discovery must have missed a returning device, an optional rate limit, and the channels: pop-up, ntfy with its own or the default topic, webhook or MQTT. Click a device in the table to let it follow that setting, give it settings of its own (these work even with the general setting off), or never be notified about it. Devices found in the same scan share one notification per setting. A device that changes its advertised ID loses its own setting. Failed discovery rounds and time with the collector stopped do not count as missed. Delivery needs the web server running.
 
-This uses built-in Windows PowerShell, .NET and Windows Runtime metadata; there is no additional Python dependency. The PowerShell script-policy override applies only to the child process. Scanner processes have a 35-second hard timeout. See [Microsoft's protocol enumeration documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/enumerate-devices-over-a-network) and [presence property documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/device-information-properties).
+This uses built-in Windows PowerShell, .NET and Windows Runtime metadata. The PowerShell script-policy override applies only to the child process. A one-off scan times out after 35 seconds. The continuous helper restarts after 45 seconds without a report. See [Microsoft's protocol enumeration documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/enumerate-devices-over-a-network) and [presence property documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/device-information-properties).
 
 ### Production deployment
 

@@ -17,35 +17,35 @@
 {% if not routers %}
     <p>There is no router history yet.</p>
     {% if not configured %}
-    <p>Add a FRITZ!Box under <code>routers</code> in <code>config.yaml</code>. Line, Wi-Fi, traffic and prioritization history are then collected with every scan.</p>
+    <p>Add a supported ASUS or FRITZ!Box router under <code>routers</code> in <code>config.yaml</code> to collect the readings it provides.</p>
     {% elif not enabled %}
     <p>Collection is switched off: set <code>router_history.enabled</code> to <code>true</code> in <code>config.yaml</code>.</p>
     {% else %}
     <p>A router is configured, so the first values appear after the next scan. If they don't, the collector's log says why.</p>
     {% endif %}
 {% else %}
-<div class="history" data-history>
+<div class="history" data-history{% if request.scope.get("synthetic_demo") %} data-simulated{% endif %}>
     <div class="history-filters">
         <label {% if routers|length == 1 %}hidden{% endif %}>Router
-            <select data-router aria-label="Router">{% for name in routers %}<option>{{ name }}</option>{% endfor %}</select>
+            <select data-router aria-label="Router">{% for name in routers %}<option data-router-type="{{ router_types.get(name, '') }}">{{ name }}</option>{% endfor %}</select>
         </label>
         {% include "history_range.html" %}
     </div>
-    <nav class="history-jump" aria-label="Sections"><a href="#line">Line</a><a href="#traffic">Traffic per device</a><a href="#priority">Traffic prioritization</a></nav>
+    <nav class="history-jump" aria-label="Sections"><a href="#line">Line</a><a href="#router-health" data-asus-only hidden>Router health</a><a href="#ethernet" data-asus-only hidden>Ethernet</a><a href="#wifi-clients" data-asus-only hidden>Wi-Fi clients</a><a href="#traffic">Traffic</a><a href="#priority" data-fritzbox-only>Traffic prioritization</a></nav>
     <div class="history-body">
         <h2 id="line">Line</h2>
         <div class="history-tiles">
         {% for key, label in [('state', 'Connection'), ('available', 'Availability'), ('sync', 'Sync rate'), ('margin', 'Noise margin'), ('errors', 'CRC errors')] %}
-            <div class="history-tile" data-tile="{{ key }}"><span>{{ label }}</span><b></b><small></small></div>
+            <div class="history-tile" data-tile="{{ key }}"{% if key in ['sync', 'margin', 'errors'] %} data-fritzbox-only{% endif %}><span>{{ label }}</span><b></b><small></small></div>
         {% endfor %}
         </div>
         <div class="history-grid two">
             <div class="chart wide" data-chart="throughput"></div>
             {% for name in ['rate-down', 'rate-up', 'margin', 'attenuation'] %}
-            <div class="chart" data-chart="{{ name }}"></div>
+            <div class="chart" data-chart="{{ name }}" data-fritzbox-only></div>
             {% endfor %}
         </div>
-        <div class="history-grid three">
+        <div class="history-grid three" data-fritzbox-only>
             {% for name in ['crc', 'fec', 'seconds'] %}
             <div class="chart" data-chart="{{ name }}"></div>
             {% endfor %}
@@ -54,14 +54,59 @@
         <h2>What happened on the line</h2>
         <div class="history-scroll"><table class="history-table" data-table="events"><thead><tr><th>When</th><th>What</th><th>How long</th></tr></thead><tbody></tbody></table></div>
 
-        <h2 id="traffic">Traffic per device</h2>
+        <section id="router-health" data-asus-only hidden>
+            <h2>Router health</h2>
+            <div class="history-tiles">
+            {% for key, label in [('firmware', 'Firmware'), ('wan-type', 'WAN type'), ('uptime', 'Router uptime'), ('mesh', 'AiMesh nodes online'), ('cpu', 'CPU'), ('memory', 'RAM used')] %}
+                <div class="history-tile" data-tile="{{ key }}"><span>{{ label }}</span><b></b><small></small></div>
+            {% endfor %}
+            </div>
+            <div class="chart" data-chart="resources"></div>
+        </section>
+
+        <section id="ethernet" data-asus-only hidden>
+            <h2>Ethernet ports</h2>
+            <div class="history-scroll">
+                <table class="history-table" data-table="ethernet">
+                    <thead><tr><th>Node</th><th>Port</th><th>Link</th><th>Speed</th><th>Port capacity</th><th>Connected device</th><th>Last change in range</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+            <h3>Link changes</h3>
+            <div class="history-scroll">
+                <table class="history-table" data-table="ethernet-changes">
+                    <thead><tr><th>Detected</th><th>Node</th><th>Port</th><th>Previous link</th><th>New link</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+            <h3>Wired devices by node</h3>
+            <div class="history-scroll">
+                <table class="history-table" data-table="router-wired">
+                    <thead><tr><th>Device</th><th>Node</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section id="wifi-clients" data-asus-only hidden>
+            <h2>Connected Wi-Fi devices</h2>
+            <div class="history-scroll">
+                <table class="history-table" data-table="router-wifi">
+                    <thead><tr><th>Device</th><th>Access point</th><th>SSID</th><th>Band</th><th>AP signal</th><th>Probe signal</th><th>Link down / up</th><th>Connected for</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </section>
+
+        <h2 id="traffic">Traffic</h2>
         <div class="history-grid"><div class="chart wide" data-chart="traffic"></div></div>
-        <div class="history-scroll"><table class="history-table" data-table="traffic"><thead><tr><th>Name</th><th>MAC</th><th>Download</th><th>Upload</th><th>Share</th></tr></thead><tbody></tbody></table></div>
+        <div class="history-scroll" data-fritzbox-only><table class="history-table" data-table="traffic"><thead><tr><th>Name</th><th>MAC</th><th>Download</th><th>Upload</th><th>Share</th></tr></thead><tbody></tbody></table></div>
         <h2>Do the router's counters agree?</h2>
-        <p class="history-note">Three independent ways of counting the same traffic. The last is an estimate, from samples taken at each scan.</p>
+        <p class="history-note" data-fritzbox-only>Three independent ways of counting the same traffic. The last is an estimate, from samples taken at each scan.</p>
         <div class="history-scroll"><table class="history-table" data-table="check"><thead><tr><th>Counted by</th><th>Download</th><th>Upload</th></tr></thead><tbody></tbody></table></div>
 
-        <h2 id="priority">Traffic prioritization</h2>
+        <section id="priority" data-fritzbox-only>
+        <h2>Traffic prioritization</h2>
         <p class="history-note">The router queues the upload in four classes and reports no such split for the download. Periods in which it prioritized a device include the 24 hours it remembers by itself; a rule counts from when Net Sentry first saw it.</p>
         <div class="history-tiles">
         {% for key, label in [('prio_realtime_bps', 'Real-time'), ('prio_high_bps', 'Important'), ('prio_default_bps', 'Default'), ('prio_low_bps', 'Background')] %}
@@ -73,6 +118,7 @@
             <div class="chart wide short" data-chart="prioritized"></div>
         </div>
         <div class="history-scroll"><table class="history-table" data-table="priority"><thead><tr><th>Name</th><th>MAC</th><th>Priority</th><th>Time prioritized</th><th>Now</th></tr></thead><tbody></tbody></table></div>
+        </section>
     </div>
 </div>
 {% endif %}

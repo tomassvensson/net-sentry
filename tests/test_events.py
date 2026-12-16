@@ -128,7 +128,7 @@ def arp(mac: str, ip: str, **fields: Any) -> NetworkDevice:
 
 # -- catalogue and engine --------------------------------------------------------------------------------------
 def test_every_alert_has_a_detector_and_fits_the_columns() -> None:
-    assert set(DETECTORS) == set(catalogue.BY_KEY) and len(catalogue.SPECS) == 21
+    assert set(DETECTORS) == set(catalogue.BY_KEY) and len(catalogue.SPECS) == 22
     assert {spec.group for spec in catalogue.SPECS} == {group for group, _ in catalogue.GROUPS}
     for spec in catalogue.SPECS:
         assert len(spec.kind) <= 30
@@ -984,7 +984,7 @@ def client(in_memory_engine) -> Generator[TestClient]:
 
 def test_all_alerts_start_off(client) -> None:
     listed = client.get("/api/v1/alerts").json()
-    assert listed["enabled"] is True and len(listed["alerts"]) == 21
+    assert listed["enabled"] is True and len(listed["alerts"]) == len(catalogue.SPECS)
     assert not any(item["enabled"] for item in listed["alerts"])
     page = client.get("/alerts").text
     assert all(spec.title in page for spec in catalogue.SPECS)

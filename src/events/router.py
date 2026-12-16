@@ -149,6 +149,34 @@ def check_router_changes(alerting: Alerting, facts: CycleFacts) -> None:
         alerting.put(subject, state)
 
 
+def check_router_resources(alerting: Alerting, facts: CycleFacts) -> None:
+    """Alert when fresh samples stay above either resource threshold."""
+    for router in facts.routers:
+        for key, label, value in (("cpu", "CPU", router.cpu_percent), ("memory", "memory", router.memory_percent)):
+            subject = f"resources|{router.router}|{key}"
+            threshold = alerting.options[key]
+            state = alerting.get(subject)
+            if router.error or value is None or not threshold or value < threshold:
+                if state:
+                    alerting.put(subject, {})
+                continue
+            now = alerting.stamp()
+            if not state or alerting.since(state["last"]) > timedelta(minutes=11):
+                state = {"since": now, "told": False}
+            state["last"] = now
+            if not state["told"] and alerting.since(state["since"]) >= timedelta(minutes=alerting.options["minutes"]):
+                name = safe(router.router)
+                started = alerting.now - alerting.since(state["since"])
+                state["told"] = True
+                alerting.alert(
+                    f"{subject}|{state['since']}",
+                    f"{name} {label} usage is high",
+                    f"{name} reports {value:g}% {label} usage, above the {threshold}% threshold since "
+                    f"{clock_marker(started)}.",
+                )
+            alerting.put(subject, state)
+
+
 def check_mesh(alerting: Alerting, facts: CycleFacts) -> None:
     """A repeater went offline."""
     options = alerting.options

@@ -574,7 +574,10 @@ def create_demo_database(dataset: dict[str, Any], path: Path, replay: bool = Fal
                         )
                     )
             session.commit()
+            from src.demo_history import extend_history
+
             _seed_demo_addresses(session, dataset)
+            extend_history(session, dataset, datetime.fromisoformat(dataset["anchor"]))
             session.commit()
     return engine
 

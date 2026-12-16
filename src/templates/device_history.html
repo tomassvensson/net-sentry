@@ -3,7 +3,7 @@
     <div class="history-filters">{% include "history_range.html" %}</div>
     <div class="history-body">
         <div class="history-tiles">
-        {% for key, label in [('signal', 'Signal now'), ('speed', 'Speed now'), ('traffic', 'Traffic')] %}
+        {% for key, label in [('signal', 'AP signal'), ('probe', 'Probe signal'), ('speed', 'Speed now'), ('access-point', 'Access point'), ('traffic', 'Traffic')] %}
             <div class="history-tile" data-tile="{{ key }}"><span>{{ label }}</span><b></b><small></small></div>
         {% endfor %}
         </div>

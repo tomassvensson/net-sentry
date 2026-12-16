@@ -30,7 +30,7 @@ class ScanConfig:
     interval_seconds: int = 60
     gap_seconds: int = 300
     wifi_enabled: bool = True
-    bluetooth_enabled: bool = True
+    bluetooth_enabled: bool = False
     windows_nearby_enabled: bool = False
     ble_enabled: bool = True
     ble_scanning_mode: Literal["active", "passive"] = "passive"

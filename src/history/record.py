@@ -58,7 +58,15 @@ def store_state(session: Session, state: RouterState, now: datetime) -> None:
         return
     if state.error:
         return  # login refused: we know nothing
-    if state.connection is not None or state.dsl_status is not None:
+    line_values = (
+        state.connection,
+        state.dsl_status,
+        state.cpu_percent,
+        state.memory_percent,
+        state.ethernet_ports,
+        state.stations,
+    )
+    if any(value is not None for value in line_values):
         session.add(_line_sample(state, router, at))
     readings: dict[str, tuple[int, int, str | None]] = {}
     if state.bytes_received is not None and state.bytes_sent is not None:
@@ -83,6 +91,8 @@ def store_state(session: Session, state: RouterState, now: datetime) -> None:
                 speed_down_kbit=station.speed_down_kbit,
                 speed_up_kbit=station.speed_up_kbit,
                 via=station.via,
+                ssid=station.ssid,
+                connected_seconds=station.connected_seconds,
             )
         )
     for item in usage:
@@ -161,6 +171,15 @@ def _line_sample(state: RouterState, router: str, at: datetime) -> LineSample:
         prio_high_bps=state.prio_high_bps,
         prio_default_bps=state.prio_default_bps,
         prio_low_bps=state.prio_low_bps,
+        firmware=state.firmware[:120] if state.firmware else None,
+        wan_type=state.wan_type,
+        cpu_percent=state.cpu_percent,
+        memory_percent=state.memory_percent,
+        mesh_online=sum(node.connected for node in state.mesh) if state.mesh is not None else None,
+        mesh_total=len(state.mesh) if state.mesh is not None else None,
+        ethernet_ports=state.ethernet_ports,
+        wired_clients=state.wired_clients,
+        wifi_sample_count=len(state.stations) if state.stations is not None else None,
     )
 
 

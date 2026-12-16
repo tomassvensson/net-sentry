@@ -1789,19 +1789,24 @@ def _dashboard_context(session: Session, page: int, sort: str, order: str) -> di
         devices = query.order_by(*ordering).offset((page - 1) * _DASHBOARD_PAGE_SIZE).limit(_DASHBOARD_PAGE_SIZE).all()
     macs = [device.mac_address for device, _ in devices]
     stored = addresses_by_mac(session, macs)
-    wifi_now = history.current_wifi(session, macs, datetime.now(UTC))
+    now = datetime.now(UTC)
+    # Decide across the whole dashboard, so pagination cannot hide a second AP.
+    wifi_now = history.current_wifi(session, None, now)
+    probe_now = history.current_probe_signal(session, macs, now)
     rows = [
         {
             "device": device,
             "window": window,
             "addresses": shown_addresses(device.ip_address, stored.get(device.mac_address, [])),
             "wifi_now": wifi_now.get(device.mac_address),
+            "probe_now": probe_now.get(device.mac_address),
         }
         for device, window in devices
     ]
     return {
         "total_devices": total,
         "devices": rows,
+        "show_ap_names": len({sample.via for sample in wifi_now.values() if sample.via}) > 1,
         "page": page,
         "pages": (total + _DASHBOARD_PAGE_SIZE - 1) // _DASHBOARD_PAGE_SIZE,
         "sort": sort,
@@ -2502,6 +2507,9 @@ def nearby_device_page(
 
 def _alert_warnings(config: Any) -> dict[str, str]:
     """What in config.yaml stops an alert from working as expected."""
+    from src.routers.asus_status import ASUS_PARTS
+    from src.routers.status import RESOURCES
+
     warnings: dict[str, str] = {}
     if not config.port_scan.enabled:
         warnings["new_port"] = "port_scan.enabled is off, so only scans you start by hand are checked."
@@ -2512,12 +2520,21 @@ def _alert_warnings(config: Any) -> dict[str, str]:
     if not config.scan.windows_nearby_enabled:
         message = "Nearby discovery is off (scan.windows_nearby_enabled; needs Windows), so this cannot work."
         warnings["nearby_lingers"] = warnings["nearby_leaves"] = message
-    if not any(router.type == "fritzbox" for router in config.routers):
-        for key in ROUTER_PARTS:
+    router_types = {router.type for router in config.routers}
+    for key, part in ROUTER_PARTS.items():
+        fritz_ready = "fritzbox" in router_types and part != RESOURCES
+        asus_ready = "asuswrt" in router_types and part in ASUS_PARTS
+        if not (fritz_ready or asus_ready):
             if key == DNS_CHANGED:
-                warnings[key] = "No FRITZ!Box in routers: (config.yaml), so only this computer's DNS is checked."
+                warnings[key] = "Only this computer's DNS is checked until a supported router is configured."
             else:
-                warnings[key] = "Needs a FRITZ!Box under routers: in config.yaml (see docs/routers.md)."
+                if part == RESOURCES:
+                    supported = "an ASUS router"
+                elif part in ASUS_PARTS:
+                    supported = "an ASUS or FRITZ!Box router"
+                else:
+                    supported = "a FRITZ!Box router"
+                warnings[key] = f"This alert requires {supported} under routers in config.yaml."
     if not config.identification.dhcp_listen:
         warnings[SECOND_DHCP] = "identification.dhcp_listen is off, so this cannot work."
     if not config.scan.network_ping_enabled:
@@ -2592,12 +2609,17 @@ def _with_local_times(text: str) -> Markup:
 def internet_page(request: Request, session: DbSession, _user: UiAuthUser = None) -> HTMLResponse:
     """Line, traffic and traffic prioritization history."""
     config = _runtime_config
+    router_types: dict[str, str] = {}
+    for router in config.routers if config else ():
+        label = router.label if router.label not in router_types else f"{router.label} at {router.url}"
+        router_types[label[:128]] = router.type
     return templates.TemplateResponse(
         request=request,
         name="internet.html",
         context={
             "routers": history.routers(session),
-            "configured": bool(config and any(router.type == "fritzbox" for router in config.routers)),
+            "configured": bool(router_types),
+            "router_types": router_types,
             "enabled": bool(config and config.router_history.enabled),
         },
     )

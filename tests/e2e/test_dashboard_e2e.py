@@ -27,6 +27,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from src.events.catalogue import SPECS
+
 if TYPE_CHECKING:
     from collections.abc import Generator
 
@@ -276,7 +278,7 @@ class TestApiDevicesTable:
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
-@pytest.mark.parametrize("deferred", [0, 1])
+@pytest.mark.parametrize("deferred", [0, 1, 2])
 def test_manual_port_scan_controls(page: Page, base_url: str, deferred: int) -> None:
     """The bulk control submits CSRF, displays progress, then refreshes results."""
     started = False
@@ -309,8 +311,12 @@ def test_manual_port_scan_controls(page: Page, base_url: str, deferred: int) -> 
     button.click()
     expect(button).to_be_disabled()
     expect(page.locator("#port-scan-status")).to_contain_text("Scanning TCP ports")
-    expect(page.locator("#port-scan-status")).to_contain_text("Scan attempt finished: 2/2", timeout=10000)
-    expect(page.locator("#port-scan-status")).to_contain_text(f"{deferred} waiting for device")
+    status = page.locator("#port-scan-status")
+    expect(status).to_contain_text(f"{2 - deferred} of 2 devices scanned.", timeout=10000)
+    if deferred:
+        expect(status).to_contain_text(f"{deferred} waiting for device. The collector will retry automatically.")
+    else:
+        expect(status).not_to_contain_text("waiting for device")
     expect(button).to_be_enabled()
 
 
@@ -1220,7 +1226,8 @@ def test_alerts_can_be_switched_configured_and_tested(page: Page, base_url: str)
     page.goto(base_url)
     page.get_by_role("link", name="Alerts", exact=True).click()
     page.wait_for_url("**/alerts")
-    expect(page.get_by_role("switch")).to_have_count(22)
+    expect(page.get_by_role("switch")).to_have_count(len(SPECS) + 1)
+    expect(page.locator("#alert-router_resources")).to_be_visible()
     card = page.locator("#alert-new_port")
     switch = card.get_by_role("switch")
     switch.click()
@@ -1252,7 +1259,7 @@ def test_alerts_can_be_switched_configured_and_tested(page: Page, base_url: str)
     page.locator("#alerts-enabled").click()
     expect(page.locator("#alerts-active")).to_have_text("Paused")
     page.locator("#alerts-enabled").click()
-    expect(page.locator("#alerts-active")).to_have_text("2 of 21 switched on")
+    expect(page.locator("#alerts-active")).to_have_text(f"2 of {len(SPECS)} switched on")
     page.set_viewport_size({"width": 320, "height": 800})
     for other in page.locator("[data-alert] summary").all():
         if not other.evaluate("e => e.parentElement.open"):
@@ -1460,7 +1467,7 @@ def test_saving_the_missing_settings_switches_the_alert_on(page: Page, base_url:
         save.click()
         expect(message).to_have_text("Saved and switched on.")
         expect(toggle).to_be_checked()
-        expect(page.locator("#alerts-active")).to_have_text("1 of 21 switched on")
+        expect(page.locator("#alerts-active")).to_have_text(f"1 of {len(SPECS)} switched on")
         page.reload()
         expect(toggle).to_be_checked()
 

@@ -77,7 +77,7 @@ from src.web_port_scan import web_port_scan
 from src.whitelist import WhitelistManager
 from src.wifi_metadata import load_metadata, merge_metadata
 from src.wifi_scanner import WifiNetwork, scan_wifi_networks
-from src.windows_nearby import NearbyCapture, scan_windows_nearby, store_nearby_capture
+from src.windows_nearby import NearbyCapture, scan_windows_nearby, store_nearby_capture, watch_windows_nearby
 
 # Configure logging — can be overridden by run_scan() or config at startup
 logging.basicConfig(
@@ -302,9 +302,14 @@ def _run_scan_cycles(
 ) -> None:
     """Run one or more scan cycles using already-initialized resources."""
     if config.scan.continuous:
-        _run_continuous_scan(
-            engine, config, whitelist, alert_mgr, presence_monitor, mqtt_pub, rescan_ports=rescan_ports
-        )
+        with watch_windows_nearby(
+            engine,
+            enabled=config.scan.windows_nearby_enabled,
+            bluetooth_enabled=config.scan.bluetooth_enabled,
+        ):
+            _run_continuous_scan(
+                engine, config, whitelist, alert_mgr, presence_monitor, mqtt_pub, rescan_ports=rescan_ports
+            )
     else:
         _run_single_scan(engine, config, whitelist, alert_mgr, presence_monitor, mqtt_pub, rescan_ports=rescan_ports)
 
@@ -494,7 +499,7 @@ def _cycle_facts(config: AppConfig, data: "_ScanData", started: datetime) -> Cyc
 
 def _poll_routers(engine: Engine, config: AppConfig, data: "_ScanData") -> None:
     """Ask the routers what the enabled alerts need; a failure counts as that scanner failing."""
-    if not any(router.type == "fritzbox" for router in config.routers):
+    if not config.routers:
         return
     parts = wanted_router_parts(engine)
     if config.router_history.enabled:
@@ -597,8 +602,10 @@ def _build_scanner_tasks(
         tasks["WiFi"] = scan_wifi_networks
     if config.scan.bluetooth_enabled:
         tasks["Bluetooth"] = scan_bluetooth_devices
-    if config.scan.windows_nearby_enabled and platform.system() == "Windows":
-        tasks["Nearby Windows"] = scan_windows_nearby
+    if config.scan.windows_nearby_enabled and not config.scan.continuous and platform.system() == "Windows":
+        tasks["Nearby Windows"] = functools.partial(
+            scan_windows_nearby, bluetooth_enabled=config.scan.bluetooth_enabled
+        )
     if config.scan.ble_enabled and platform.system().lower() in BLE_PLATFORMS:
         tasks["BLE"] = lambda: scan_ble_devices(scanning_mode=config.scan.ble_scanning_mode)
     if config.scan.arp_enabled:
@@ -1564,6 +1571,9 @@ def _upsert_monitor_device(
     extra_info = f"Probed SSIDs: {probes}" if probes else None
     # A client's SSID is one it asked for, not one it belongs to, so only access points store it.
     ssid = monitor_dev.ssid if monitor_dev.is_access_point else None
+    signal = monitor_dev.signal_dbm
+    probe_signal = signal if signal is not None and -120 <= signal < 0 else None
+    captured_at = as_utc(monitor_dev.scan_time).replace(tzinfo=None)
 
     if existing is None:
         device_type = "wifi_ap" if monitor_dev.is_access_point else "wifi_client"
@@ -1578,6 +1588,8 @@ def _upsert_monitor_device(
                 channel=monitor_dev.channel,
                 extra_info=extra_info,
                 wifi_metadata=json.dumps(monitor_dev.metadata) if monitor_dev.metadata else None,
+                probe_signal_dbm=probe_signal,
+                probe_signal_at=captured_at if probe_signal is not None else None,
             )
         )
         # Clients rotate randomized MACs, so alerting on them would report the same phone repeatedly.
@@ -1590,6 +1602,9 @@ def _upsert_monitor_device(
                 is_whitelisted=whitelist.is_known(mac),
             )
     else:
+        if probe_signal is not None and (existing.probe_signal_at is None or captured_at >= existing.probe_signal_at):
+            existing.probe_signal_dbm = probe_signal
+            existing.probe_signal_at = captured_at
         if existing.device_type == "wifi_client" and monitor_dev.is_access_point:
             existing.device_type = "wifi_ap"
             if existing.category == "unknown":

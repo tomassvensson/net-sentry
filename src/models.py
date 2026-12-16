@@ -1,8 +1,9 @@
 """SQLAlchemy database models for device visibility tracking."""
 
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import BigInteger, DateTime, Float, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, BigInteger, DateTime, Float, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -41,6 +42,8 @@ class Device(Base):
     category: Mapped[str | None] = mapped_column(String(50), nullable=True)
     extra_info: Mapped[str | None] = mapped_column(Text, nullable=True)
     wifi_metadata: Mapped[str | None] = mapped_column(Text, nullable=True)
+    probe_signal_dbm: Mapped[float | None] = mapped_column(Float, nullable=True)
+    probe_signal_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     is_whitelisted: Mapped[bool] = mapped_column(default=False, nullable=False)
     # Operator assessment shown as an icon in the device table: see src/device_status.py.
     trust_status: Mapped[str] = mapped_column(String(20), default="not_set", server_default="not_set", nullable=False)
@@ -350,6 +353,15 @@ class LineSample(Base):
     margin_up_db: Mapped[float | None] = mapped_column(Float, nullable=True)
     attenuation_down_db: Mapped[float | None] = mapped_column(Float, nullable=True)
     attenuation_up_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+    firmware: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    wan_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    cpu_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    memory_percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    mesh_online: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    mesh_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ethernet_ports: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    wired_clients: Mapped[dict[str, str | None] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    wifi_sample_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     __table_args__ = (Index("ix_line_samples_router_at", "router", "at"),)
 
@@ -369,8 +381,13 @@ class WifiSample(Base):
     speed_down_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     speed_up_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     via: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    ssid: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    connected_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    __table_args__ = (Index("ix_wifi_samples_mac_address_at", "mac_address", "at"),)
+    __table_args__ = (
+        Index("ix_wifi_samples_mac_address_at", "mac_address", "at"),
+        Index("ix_wifi_samples_router_at", "router", "at"),
+    )
 
 
 class TrafficCounter(Base):

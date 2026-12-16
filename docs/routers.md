@@ -112,6 +112,29 @@ Only what the enabled alerts need: connection, uptime and DSL line every scan; p
 DNS, mesh and guest list every five minutes. All are read-only. With `router_history.enabled: false` and no
 router alert switched on, nothing extra is asked.
 
+## ASUS Internet and alerts
+
+When an ASUS router is configured, Net Sentry reads its status at most every five minutes. The Internet
+page shows WAN connection and traffic history, the reported WAN type, firmware and uptime, and router
+CPU and memory use. AiMesh status shows the online count among the devices reported by the router.
+Download and upload rates and CPU use need two samples because the router reports cumulative counters.
+
+The Internet page also shows Ethernet link status and negotiated speeds on the main router and on
+AiMesh nodes that report port data. Link changes are timed at the first poll that observes them.
+Wired clients are listed by node when it is reported. The port table only names a client if the
+firmware identifies it on that physical port.
+
+Connected Wi-Fi devices show AP signal, band, SSID, negotiated rates and connection duration. The
+access point is resolved against the node's reported MAC and radio addresses. If the monitor-mode
+adapter also heard the device, its RSSI is shown separately as Probe signal. The AP and probe are at
+different locations and can report different dBm values. Device pages retain the AP measurements
+over time and show the latest recent probe reading.
+
+ASUS readings support alerts for WAN outages and address changes, DNS changes, router restarts and
+firmware changes, an offline AiMesh device, and sustained high router CPU or memory use. Enable the
+alerts you want on the Alerts page. Firmware can omit individual readings, so a missing reading is left
+blank and does not trigger an alert.
+
 ## What is polled for the history (FRITZ!Box)
 
 On by default whenever a FRITZ!Box is configured, independent of alerts, and read-only:

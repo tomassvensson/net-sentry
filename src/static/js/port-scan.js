@@ -37,10 +37,14 @@
                     show('Full port scan: ' + job.ports_done.toLocaleString() + ' / ' + job.ports_total.toLocaleString()
                         + ' TCP ports checked, ' + job.open_found + ' open so far.');
                 } else {
-                    show('Scanning TCP ports: ' + job.completed + '/' + job.total + ' devices finished.');
+                    show('Scanning TCP ports: ' + job.completed + '/' + job.total + ' devices processed.');
                 }
             } else if (initiated || wasActive) {
-                let result = 'Scan attempt finished: ' + job.completed + '/' + job.total + ' devices; ' + job.failed + ' failed; ' + (job.deferred || 0) + ' waiting for device.';
+                const waiting = job.deferred || 0;
+                const scanned = Math.max(0, job.completed - job.failed - waiting);
+                let result = scanned + ' of ' + job.total + ' devices scanned.';
+                if (job.failed) result += ' ' + job.failed + ' failed.';
+                if (waiting) result += ' ' + waiting + ' waiting for device. The collector will retry automatically.';
                 if (job.full) {
                     result = job.deferred ? 'Full port scan not run: the device did not respond.'
                         : job.failed ? 'Full port scan failed.'

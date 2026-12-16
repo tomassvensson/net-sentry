@@ -26,6 +26,7 @@ DNS_CHANGED = "dns_changed"
 SECOND_DHCP = "second_dhcp"
 PUBLIC_IP = "public_ip"
 ROUTER_CHANGED = "router_changed"
+ROUTER_RESOURCES = "router_resources"
 MESH_OFFLINE = "mesh_offline"
 GUEST_JOINS = "guest_joins"
 IMPORTANT_OFFLINE = "important_offline"
@@ -427,6 +428,17 @@ SPECS: tuple[EventSpec, ...] = (
         ),
         cooldown_minutes=0,
         keeps_memory=True,
+        group="internet",
+    ),
+    EventSpec(
+        ROUTER_RESOURCES,
+        "Router CPU or memory high",
+        "An ASUS router reports sustained high CPU or memory use.",
+        (
+            Option("cpu", "number", "CPU threshold percent (0 disables)", 90, high=100),
+            Option("memory", "number", "Memory threshold percent (0 disables)", 95, high=100),
+            Option("minutes", "number", "For at least (minutes)", 10, low=5, high=1440),
+        ),
         group="internet",
     ),
     EventSpec(

@@ -138,6 +138,68 @@
         }), '');
     }
 
+    function showRouterHealth(root, line) {
+        const {render, duration, formats} = window.NetSentryCharts;
+        const now = line.current;
+        tile(root, 'firmware', now?.firmware || '–');
+        tile(root, 'wan-type', now?.wan_type || '–');
+        tile(root, 'uptime', now?.uptime != null ? duration(now.uptime) : '–');
+        tile(root, 'mesh', now?.mesh_total != null ? now.mesh_online + ' / ' + now.mesh_total : '–');
+        tile(root, 'cpu', now?.cpu_percent != null ? formats.percent(now.cpu_percent) : '–');
+        tile(root, 'memory', now?.memory_percent != null ? formats.percent(now.memory_percent) : '–');
+        render(root.querySelector('[data-chart="resources"]'), {
+            title: 'Router CPU and memory',
+            times: line.times,
+            format: 'percent',
+            zero: true,
+            series: pair(line.series.cpu_percent, line.series.memory_percent, ['CPU', 'Memory']),
+        });
+    }
+
+    function showRouterLinks(root, line) {
+        const {duration, formats, when} = window.NetSentryCharts;
+        const portSpeed = port => port.up && port.speed_mbps > 0 ? formats.kbit(port.speed_mbps * 1000) : '–';
+        const portStatus = port => port.up ? 'Up' : 'Down';
+        const describe = port => port.up && port.speed_mbps > 0 ? portSpeed(port) : portStatus(port);
+        const portClients = port => {
+            if (!port.up) return '–';
+            if (!port.clients?.length) return 'Not reported';
+            const list = element('span', '');
+            port.clients.forEach((client, index) => {
+                if (index) list.append(', ');
+                list.append(link(client));
+            });
+            return list;
+        };
+        fillTable(root, 'ethernet', line.ethernet.ports.map(port => [
+            port.node || 'Main router', port.port,
+            port.stale ? portStatus(port) + ' at last reading' : portStatus(port),
+            portSpeed(port),
+            port.max_mbps ? formats.kbit(port.max_mbps * 1000) : '–',
+            portClients(port),
+            port.changed_at ? when(port.changed_at) : '–',
+        ]), 'The router hasn’t reported Ethernet port status yet.');
+        fillTable(root, 'ethernet-changes', line.ethernet.changes.map(change => [
+            when(change.at), change.node || 'Main router', change.port, describe(change.before), describe(change.after),
+        ]), 'No Ethernet link changes detected in this period.');
+        fillTable(root, 'router-wired', line.ethernet.wired_clients.map(client => [
+            link(client), client.node || 'Not reported',
+        ]), 'No current wired client readings.');
+
+        const multipleAPs = new Set(line.wifi_clients.map(client => client.via).filter(Boolean)).size > 1;
+        const rate = value => value == null ? '–' : formats.kbit(value);
+        fillTable(root, 'router-wifi', line.wifi_clients.map(client => [
+            link(client), client.via || '–', client.ssid || '–', client.band || '–',
+            client.signal_dbm == null ? '–' : formats.dbm(client.signal_dbm),
+            client.probe == null ? '–' : formats.dbm(client.probe.signal_dbm),
+            rate(client.speed_down_kbit) + ' / ' + rate(client.speed_up_kbit),
+            client.connected_seconds == null ? '–' : duration(client.connected_seconds),
+        ]), 'No current Wi-Fi client readings.');
+        root.querySelectorAll('[data-table="router-wifi"] tr > :nth-child(2)').forEach(cell => {
+            cell.hidden = !multipleAPs;
+        });
+    }
+
     function showPriority(root, priority) {
         const {render, periods, formats, duration} = window.NetSentryCharts;
         const classes = [
@@ -173,7 +235,7 @@
     }
 
     function showDevice(root, data, hours) {
-        const {render, formats} = window.NetSentryCharts;
+        const {render, formats, duration, when} = window.NetSentryCharts;
         const chart = (name, spec) => render(root.querySelector(`[data-chart="${name}"]`), {times: data.times, ...spec});
         const now = data.current;
         const hasDbm = data.series.signal_dbm.some(value => value !== null);
@@ -181,8 +243,12 @@
         if (now && now.signal_dbm !== null) signal = formats.dbm(now.signal_dbm);
         else if (now && now.strength_percent !== null) signal = formats.percent(now.strength_percent);
         tile(root, 'signal', signal, now ? [now.band, now.via && 'via ' + now.via].filter(Boolean).join(', ') : 'not on Wi-Fi now');
+        tile(root, 'probe', data.probe ? formats.dbm(data.probe.signal_dbm) : '–',
+            data.probe ? 'heard ' + when(data.probe.at) : 'no recent capture');
         const speed = value => (now && value !== null ? formats.kbit(value) : '–');
         tile(root, 'speed', now ? speed(now.speed_down_kbit) + ' / ' + speed(now.speed_up_kbit) : '–', 'link rate, down / up');
+        const connection = now?.connected_seconds == null ? '' : 'connected for ' + duration(now.connected_seconds);
+        tile(root, 'access-point', now?.via || '–', [now?.ssid, connection].filter(Boolean).join(', '));
         const used = data.traffic;
         tile(root, 'traffic', used.down_bytes === null ? '–' : formats.bytes(used.down_bytes) + ' / ' + formats.bytes(used.up_bytes), 'down / up in this period');
         chart('signal', hasDbm ?
@@ -213,9 +279,17 @@
                     const [line, traffic, priority] = await Promise.all(
                         ['line', 'traffic', 'priority'].map(part => get(`/api/v1/history/${part}${query}`)));
                     if (mine === request) {
+                        const asus = router.selectedOptions[0]?.dataset.routerType === 'asuswrt';
+                        const showLinks = asus || root.hasAttribute('data-simulated');
+                        root.querySelectorAll('[data-fritzbox-only]').forEach(node => { node.hidden = asus; });
+                        root.querySelectorAll('[data-asus-only]').forEach(node => { node.hidden = !showLinks; });
                         showLine(root, line);
                         showTraffic(root, traffic, hours);
-                        showPriority(root, priority);
+                        if (showLinks) {
+                            showRouterHealth(root, line);
+                            showRouterLinks(root, line);
+                        }
+                        if (!asus) showPriority(root, priority);
                     }
                 }
                 if (mine === request) status.textContent = 'Updated ' + window.NetSentryTime.format(new Date(), 'minute');
