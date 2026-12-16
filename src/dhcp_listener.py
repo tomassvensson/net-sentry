@@ -45,6 +45,7 @@ _BOOTP_HEADER_LEN = 236  # fixed BOOTP header up to (not including) the magic co
 _BOOTREQUEST = 1
 _HTYPE_ETHERNET = 1
 _MAX_PACKET = 4096  # DHCP packets are normally < 600 bytes; jumbo frames are still well below this
+_MAX_SERVERS = 64
 _MAX_TEXT = 128  # cap for device-reported strings (hostnames are <= 63 per label, <= 253 total)
 
 # Option codes used here.
@@ -52,6 +53,7 @@ OPT_PAD = 0
 OPT_HOSTNAME = 12
 OPT_REQUESTED_IP = 50
 OPT_MESSAGE_TYPE = 53
+OPT_SERVER_ID = 54
 OPT_PARAM_REQUEST_LIST = 55
 OPT_VENDOR_CLASS = 60
 OPT_CLIENT_FQDN = 81
@@ -77,6 +79,7 @@ class DhcpObservation:
     param_request_list: tuple[int, ...] = ()  # option 55, in the order the client sent it
     requested_ip: str | None = None  # option 50, else ciaddr when non-zero
     seen_at: datetime | None = None  # UTC
+    server_id: str | None = None  # option 54: the DHCP server the client chose
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -195,6 +198,7 @@ def _parse(data: bytes, now: datetime | None) -> DhcpObservation | None:
         param_request_list=prl,
         requested_ip=requested_ip,
         seen_at=(now or datetime.now(UTC)).astimezone(UTC),
+        server_id=_ipv4(options.get(OPT_SERVER_ID, b"")),
     )
 
 
@@ -443,6 +447,7 @@ class DhcpListener:
         self._poll_interval = poll_interval
         self._lock = threading.Lock()
         self._entries: OrderedDict[str, DhcpObservation] = OrderedDict()
+        self._servers: OrderedDict[str, datetime] = OrderedDict()
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -534,12 +539,24 @@ class DhcpListener:
         if obs is None or (obs.message_type is not None and obs.message_type not in _USEFUL_MESSAGE_TYPES):
             return None
         with self._lock:
+            # Only a DHCPREQUEST names the server that was chosen.
+            if obs.server_id and obs.seen_at and obs.message_type == DHCPREQUEST:
+                self._servers[obs.server_id] = obs.seen_at
+                self._servers.move_to_end(obs.server_id)
+                while len(self._servers) > _MAX_SERVERS:  # forged requests must not fill the memory
+                    self._servers.popitem(last=False)
             self._entries[obs.mac] = obs
             self._entries.move_to_end(obs.mac)
             while len(self._entries) > self._max_entries:
                 self._entries.popitem(last=False)
         logger.debug("DHCP request from %s (hostname=%r, vendor=%r)", obs.mac, obs.hostname, obs.vendor_class)
         return obs
+
+    def servers(self) -> dict[str, datetime]:
+        """DHCP servers chosen by clients recently, and when."""
+        cutoff = self._clock() - self._max_age
+        with self._lock:
+            return {ip: seen for ip, seen in self._servers.items() if seen >= cutoff}
 
     def snapshot(self) -> dict[str, DhcpObservation]:
         """Latest observation per MAC (copy); expired entries are dropped first."""
