@@ -105,7 +105,18 @@
         .status-menu-message { font-size: 0.75rem; color: var(--accent); padding: 0.3rem 0.3rem 0; }
         @media (max-width: 480px) { .status-menu-items { grid-template-columns: 1fr; } }
         .os-guess { color: var(--text-dim); font-style: italic; }
+        /* Space is kept while hidden, so showing the message cannot move the rows under the pointer. */
         .refresh-paused { font-size: 0.75rem; color: var(--text-dim); }
+        .refresh-paused[hidden] { display: block; visibility: hidden; }
+        @media (max-width: 700px) { .refresh-paused { order: 1; } }
+        .device-ip { font-variant-numeric: tabular-nums; }
+        .device-ip .ipv6 { display: inline-block; width: 20ch; white-space: normal; overflow-wrap: anywhere; }
+        .table-info { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1.5rem; font-size: 0.8rem; margin-bottom: 0.5rem; }
+        .refresh-times { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; font-variant-numeric: tabular-nums; }
+        /* Fixed widths: changing text must never re-wrap this line and move the rows under the pointer. */
+        .refresh-times time { display: inline-block; white-space: nowrap; }
+        #table-refreshed { width: 20ch; }
+        #table-next-refresh { width: 22ch; }
         td.device-status { text-align: center; width: 1%; white-space: nowrap; }
         .watch-bell { font-size: 0.7rem; margin-left: 0.15rem; vertical-align: middle; }
         td .btn { padding: 0.1rem 0.35rem; font-size: 0.75rem; white-space: nowrap; }
@@ -194,7 +205,6 @@
             <a class="btn" href="/nearby" style="text-decoration:none;">Nearby devices</a>
             <button class="btn" data-port-scan="">Scan ports on all devices</button>
             <span class="refresh-indicator">Refreshing...</span>
-            <span id="refresh-paused" class="refresh-paused" role="status" title="The table updates once the pointer leaves it, or after a minute without activity" hidden>Updates paused while you use the table</span>
             <button class="btn" id="device-refresh" type="button">
                 Refresh
             </button>
@@ -208,7 +218,14 @@
     <main>
     <div class="container">
         <p id="port-scan-status" role="status" aria-live="polite" style="margin-bottom:0.5rem;"></p>
-        <p style="font-size:0.8rem;margin-bottom:0.5rem;">TCP scans use the configured port list. Only devices with an IP address can be scanned.</p>
+        <div class="table-info">
+            <p>TCP scans use the configured port list. Only devices with an IP address can be scanned.</p>
+            <p class="refresh-times">
+                <span id="refresh-paused" class="refresh-paused" role="status" title="The table updates once the pointer leaves it, or after a minute without activity" hidden>Updates paused while you use the table</span>
+                <span title="When this table was last loaded from the server, in your local time. This is not the time of the last scan.">Last refreshed: <time id="table-refreshed">…</time></span>
+                <span title="Estimate. The table refreshes every 30 seconds, but waits while you use it: until the pointer leaves it, or after a minute without activity.">Next refresh: <time id="table-next-refresh">…</time></span>
+            </p>
+        </div>
         <div class="table-scroll" role="region" aria-label="Devices">
         <table>
             <thead>
@@ -250,6 +267,7 @@
                     body.innerHTML = saved.html;
                     body.dataset.refreshUrl = saved.refreshUrl;
                     body.dataset.restored = '1';
+                    body.dataset.refreshedAt = saved.refreshedAt || saved.at;
                     window.scrollTo(0, saved.scrollY);
                 } catch (_) { /* storage unavailable: show the fresh table */ }
             })();

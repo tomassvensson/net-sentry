@@ -552,6 +552,10 @@ Wi-Fi details retain bounded header evidence: observed frame types, BSSIDs, requ
 
 All main-table headings toggle ascending/descending sorting over the complete device list. Text sorts ignore case, times sort by the underlying timestamp, scan counts use answered pings or sightings, and open ports sort by their count. Missing measurements stay last. The Signal sort groups ping times and dBm readings by unit, and Port scan sorts by availability/pending status. Pagination and both refresh modes retain the selected column and direction.
 
+Above the device table, **Last refreshed** shows the local date and time the listed rows were loaded from the server (not the last scan), and **Next refresh** estimates the next automatic update. The estimate moves back while the table is in use, and waits for an open status menu to close. A failed refresh, or returning to the rows as they were left with Back, keeps the earlier time.
+
+The **IP address** column shows the last known address, or `-` if none is known. One address is stored per device (MAC address), normally the IPv4 one; IPv6 is shown only when no IPv4 address was recorded. It sorts numerically, with IPv4 before IPv6 and missing addresses last.
+
 Web request errors include the local date/time, the operation, HTTP method and API path, and HTTP status when available. Query strings and submitted form data are omitted. Progress-poll failures keep their initial failure time until recovery; refresh errors clear after a successful retry. Notes/photo failures remain visible long enough to copy for troubleshooting.
 
 ### Windows nearby discovery

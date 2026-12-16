@@ -21,6 +21,7 @@ import re
 import socket
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -894,6 +895,115 @@ def test_automatic_refresh_waits_while_the_table_is_in_use(page: Page, base_url:
     expect(paused).to_be_visible()
     page.clock.fast_forward(35_000)
     expect(first).to_have_text("Idle refresh device")
+
+
+def _shown_time(page: Page, element_id: str) -> datetime:
+    return datetime.fromisoformat(page.locator(f"#{element_id}").get_attribute("datetime"))
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_refresh_times_follow_timer_button_and_failures(page: Page, base_url: str) -> None:
+    page.clock.install()
+    page.goto(base_url)
+    last, next_ = page.locator("#table-refreshed"), page.locator("#table-next-refresh")
+    expect(last).to_have_text(re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$"))
+    expect(next_).to_have_text(re.compile(r"^~\d\d:\d\d:\d\d \(in \d+ s\)$"))
+    loaded, due = _shown_time(page, "table-refreshed"), _shown_time(page, "table-next-refresh")
+    assert 28 <= (due - loaded).total_seconds() <= 31
+
+    page.clock.fast_forward(10_000)
+    page.get_by_role("button", name="Refresh", exact=True).click()
+    expect(last).not_to_have_attribute("datetime", re.compile(re.escape(loaded.isoformat()[:19])))
+    clicked = _shown_time(page, "table-refreshed")
+    assert (clicked - loaded).total_seconds() >= 9
+    assert abs((_shown_time(page, "table-next-refresh") - due).total_seconds()) < 1  # the timer does not restart
+
+    shown = last.inner_text()
+    page.route("**/api/v1/devices-table*", lambda route: route.fulfill(status=503, body="down"))
+    page.clock.fast_forward(21_000)
+    expect(page.locator("#request-error")).to_be_visible()
+    expect(last).to_have_text(shown)
+    assert _shown_time(page, "table-next-refresh") > due
+    page.unroute("**/api/v1/devices-table*")
+    page.clock.fast_forward(31_000)
+    expect(last).not_to_have_text(shown)
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_next_refresh_estimate_allows_for_table_use(page: Page, base_url: str) -> None:
+    _seed_presence("02:E2:E1:00:00:01", "Estimate device")
+    page.clock.install()
+    page.goto(base_url)
+    next_ = page.locator("#table-next-refresh")
+    idle_due = _shown_time(page, "table-next-refresh")
+    page.locator("#device-table-body tr").first.hover()
+    page.clock.run_for(1000)
+    held_due = _shown_time(page, "table-next-refresh")
+    assert 25 <= (held_due - idle_due).total_seconds() <= 40  # a minute after the activity
+
+    page.locator("button.trust-icon[data-status-mac]").first.click()
+    expect(next_).to_have_text("after the menu closes")
+    page.keyboard.press("Escape")
+    expect(next_).to_contain_text("(in ")
+    page.mouse.move(5, 5)  # off the table: back to the timer
+    expect(next_).to_have_attribute("datetime", re.compile(r".+"))
+    assert abs((_shown_time(page, "table-next-refresh") - idle_due).total_seconds()) < 1
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_back_keeps_the_time_the_rows_were_refreshed(page: Page, base_url: str) -> None:
+    mac = "02:E2:E1:00:00:02"
+    _seed_presence(mac, "Refresh time device")
+    page.goto(base_url)
+    shown = page.locator("#table-refreshed").inner_text()
+    time.sleep(1.1)  # so a newly taken time would differ
+    page.locator(f"#device-table-body a[href='/devices/{mac}']").click()
+    page.wait_for_url(f"**/devices/{mac}")
+    page.go_back()
+    expect(page.locator("#table-refreshed")).to_have_text(shown)
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("width", [320, 390, 900, 1024, 1280, 1440, 1920])
+def test_paused_message_does_not_move_the_table(page: Page, base_url: str, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.clock.install()
+    page.goto(base_url)
+    paused = page.locator("#refresh-paused")
+    expect(paused).to_be_hidden()
+    top = "document.querySelector('.table-scroll').getBoundingClientRect().top + scrollY"
+    page.locator("#device-table-body tr").first.hover()
+    before = page.evaluate(top)
+    page.clock.fast_forward(31_000)
+    expect(paused).to_be_visible()
+    assert page.evaluate(top) == before
+    page.mouse.move(5, 5)
+    expect(paused).to_be_hidden()
+    assert page.evaluate(top) == before
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_back_ignores_saved_rows_with_other_columns(page: Page, base_url: str) -> None:
+    mac = "02:E2:E1:00:00:03"
+    _seed_presence(mac, "Column change device")
+    page.goto(base_url)
+    page.locator(f"#device-table-body a[href='/devices/{mac}']").click()
+    page.wait_for_url(f"**/devices/{mac}")
+    page.evaluate(
+        """() => {
+            const saved = JSON.parse(sessionStorage.getItem('ns-device-table'));
+            saved.columns = 13;
+            saved.html = '<tr><td>rows from an older version</td></tr>';
+            sessionStorage.setItem('ns-device-table', JSON.stringify(saved));
+        }"""
+    )
+    page.go_back()
+    expect(page.locator("#device-table-body")).to_contain_text("Column change device")
 
 
 @pytest.mark.e2e
