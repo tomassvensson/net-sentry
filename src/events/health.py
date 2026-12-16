@@ -1,14 +1,16 @@
 """Alerts about health: failing scanners and worsening ping."""
 
+from datetime import datetime
 from statistics import median
 from typing import Any
 
 from src.device_dedup import made_up_macs
 from src.events.facts import CycleFacts
 from src.events.store import Alerting, safe
-from src.models import Device, PresenceWatch
+from src.models import Device, PresenceWatch, VisibilityWindow
 from src.notifications import clock_marker
 from src.number_format import compact_number
+from src.presence_calendar import as_naive_utc, as_utc, run_tolerance
 
 _HISTORY = 120
 _MIN_HISTORY = 5
@@ -139,3 +141,62 @@ def _judge(alerting: Alerting, subject: str, rtt: float | None, name: str, mac: 
                     priority=2,
                 )
     alerting.put(subject, state)
+
+
+def check_important_offline(alerting: Alerting, facts: CycleFacts) -> None:
+    """A server, NAS or printer went offline."""
+    options = alerting.options
+    categories = [name for name, wanted in (("nas", options["nas"]), ("printer", options["printers"])) if wanted]
+    devices = (
+        alerting.session.query(Device)
+        .filter(
+            Device.merged_into.is_(None),
+            Device.trust_status.in_(options["statuses"]) | Device.category.in_(categories),
+            Device.trust_status.not_in(("retired",)),
+        )
+        .all()
+    )
+    wanted = {device.mac_address: device for device in devices}
+    for subject in alerting.subjects():
+        if subject not in wanted:
+            alerting.drop(subject)
+    if not wanted:
+        return
+    started = as_naive_utc(as_utc(facts.started))
+    seen = {
+        mac
+        for (mac,) in alerting.session.query(VisibilityWindow.mac_address)
+        .filter(VisibilityWindow.mac_address.in_(list(wanted)), VisibilityWindow.last_seen >= started)
+        .distinct()
+    }
+    longest = run_tolerance(facts.config.scan.interval_seconds)
+    lan_scan_failed = "ARP" in facts.scanner_failures
+    for mac, device in wanted.items():
+        state = alerting.get(mac)
+        if mac in seen:
+            if state and state["told"] and options["recovered"]:
+                alerting.alert(
+                    f"online|{mac}",
+                    f"{alerting.title_name(mac)} is online again",
+                    f"{alerting.who(mac)} was seen again at {clock_marker(alerting.now)}.",
+                    mac=mac,
+                    priority=2,
+                )
+            fresh = {"seen": alerting.stamp(), "round": alerting.stamp(), "missed": 0.0, "told": False}
+            alerting.put(mac, fresh)
+            continue
+        if state is None or state["told"]:
+            continue  # never seen since switching on, or already reported
+        if not lan_scan_failed:  # a pause of the collector counts as one interval, a failed scan not at all
+            state["missed"] += min(alerting.since(state["round"]), longest).total_seconds()
+        state["round"] = alerting.stamp()
+        if state["missed"] >= options["offline_minutes"] * 60:
+            state["told"] = True
+            where = f" at {safe(device.ip_address)}" if device.ip_address else ""
+            alerting.alert(
+                f"offline|{mac}",
+                f"{alerting.title_name(mac)} is offline",
+                f"{alerting.who(mac)}{where} was last seen {clock_marker(datetime.fromisoformat(state['seen']))}.",
+                mac=mac,
+            )
+        alerting.put(mac, state)

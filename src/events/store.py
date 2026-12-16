@@ -8,10 +8,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from src.events.catalogue import BY_KEY, GENERAL, EventSpec
+from src.events.catalogue import BY_KEY, DAILY_DIGEST, GENERAL, EventSpec
 from src.events.catalogue import EVIL_TWIN as _EVIL_TWIN
 from src.models import Device, EventSetting, EventState, Notification
-from src.notification_channels import TOAST, decode_channels
+from src.notification_channels import HELD_FOR_DIGEST, TOAST, decode_channels
 from src.notifications import NotificationBatch
 from src.presence_calendar import as_naive_utc, as_utc
 
@@ -143,6 +143,12 @@ class Alerting:
         self.now = as_naive_utc(as_utc(now))
         self._rows = {row.subject: row for row in session.query(EventState).filter_by(key=setting.spec.key)}
         self._batch = NotificationBatch(session, as_utc(now))
+        # Priorities up to this wait for the digest; 0 = none do.
+        self._hold_up_to, self._hold_popups = 0, True
+        if setting.spec.key != DAILY_DIGEST and general_setting(session)[0]:
+            digest = resolve(session, DAILY_DIGEST)
+            if digest.enabled:
+                self._hold_up_to, self._hold_popups = digest.options["up_to"], digest.options["popups"]
 
     @property
     def created(self) -> list[Notification]:
@@ -233,6 +239,11 @@ class Alerting:
                 return False
             self.put(key, {"at": self.stamp()})
         chosen = channels or self.setting.channels
+        level = priority or self.options["priority"]
+        held = level <= self._hold_up_to
+        if held:
+            popup = self._hold_popups and TOAST in decode_channels(chosen)[0]
+            chosen = TOAST if popup else "history"  # no such channel: kept in the history only
         self._batch.add(
             self.setting.spec.kind,
             title[:255],
@@ -241,8 +252,10 @@ class Alerting:
             event_at=as_utc(self.now),
             channels=chosen,
             timezone=self.setting.timezone,
-            priority=priority or self.options["priority"],
+            priority=level,
         )
+        if held:
+            self.created[-1].delivery = HELD_FOR_DIGEST
         return True
 
 

@@ -579,8 +579,20 @@ The **Alerts** page (button above the device table) has a switch for each event,
 | Nearby device leaves | discovery misses a device for the chosen time | Windows nearby discovery |
 | Scanner keeps failing | an enabled scanner fails several times in a row or goes silent | – |
 | Ping loss or latency jumps | the router or a watched device gets much worse than its usual | `scan.network_ping_enabled` |
+| Internet down and back | the router has no internet connection or does not answer; "back" gives the duration | FRITZ!Box |
+| DSL resync or lower rate | the line syncs again, or slower than usual | FRITZ!Box with DSL |
+| DSL line quality | CRC errors rise or the noise margin falls | FRITZ!Box with DSL |
+| New opening to the internet | a new port forwarding (also via UPnP or PCP; IPv4 only) or remote access switched on | FRITZ!Box |
+| DNS server changed | DNS of the router, of what it hands out, or of this computer changes | FRITZ!Box or just this computer |
+| Second DHCP server | a client chooses a DHCP server that is not the known one | `identification.dhcp_listen` |
+| Public IP changed | the router gets another public IPv4 address | FRITZ!Box |
+| Router restarted or updated | uptime drops or the firmware changes | FRITZ!Box |
+| Mesh repeater offline | a mesh slave has no connected link | FRITZ!Box mesh |
+| Device joins the guest network | a guest host becomes active | FRITZ!Box |
+| Server, NAS or printer offline | a device of that status or category is missed | LAN scanners |
+| Daily digest | low-priority alerts arrive as one message a day | – |
 
-Alerts are evaluated by the collector after each scan and delivered by the web server, so both must run. While **New open port** is on and automatic port scanning is enabled, devices are scanned again every 24 hours (configurable); such a rescan keeps ports it does not probe and changes nothing if no port answers. These alerts are hints: ARP spoofing can look like a replaced router, and an evil twin that copies BSSID and encryption exactly is not detectable this way.
+Alerts are evaluated by the collector after each scan and delivered by the web server, so both must run. While **New open port** is on and automatic port scanning is enabled, devices are scanned again every 24 hours (configurable); such a rescan keeps ports it does not probe and changes nothing if no port answers. The FRITZ!Box is asked once per scan, and only what the enabled alerts need (see docs/routers.md for access). After a refused login it is left alone for 30 minutes. A failed alert push is retried for 10 minutes. These alerts are hints: ARP spoofing can look like a replaced router, and an evil twin that copies BSSID and encryption exactly is not detectable this way.
 
 ### Windows nearby discovery
 

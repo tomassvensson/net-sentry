@@ -16,6 +16,7 @@
 .ns-toast a:hover, .ns-toast a:focus-visible { text-decoration: underline; }
 .ns-toast.ns-test, .ns-toast.ns-nearby_test { border-left-color: #8d6e63; }
 .ns-toast.ns-alert { border-left-color: #fbc02d; }
+.ns-toast[class*="ns-alert"] .ns-body { white-space: pre-line; }  /* the digest has one alert per line */
 .ns-toast.ns-alert-high { border-left-color: #d32f2f; }
 .ns-toast.ns-nearby_visible { border-left-color: #8e24aa; }
 .ns-time { font-size: 0.75rem; opacity: 0.65; margin-top: 0.3rem; }

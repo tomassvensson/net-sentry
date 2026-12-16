@@ -682,6 +682,8 @@ def _simulate_alerts(engine: Engine, capture: Any, now: datetime) -> None:
     from src.events.facts import CycleFacts
 
     facts = CycleFacts(started=now, finished=now, config=AppConfig(), nearby=capture)
+    facts.dns_servers = None
+    facts.dhcp_servers = None
     facts.gateways = []  # never read this computer's routing table
     evaluate_events(engine, facts)
 

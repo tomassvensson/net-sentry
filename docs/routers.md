@@ -106,6 +106,11 @@ through the file before sharing it. The event log is left out; with `--include-l
 apart from addresses. `--unmasked` keeps everything, for local use only; `--out DIR` chooses the directory. A
 failed login stops the dump at once, so a typo does not get the user blocked.
 
+## What is polled for the alerts
+
+Only what the enabled alerts need: connection, uptime and DSL line every scan; port forwardings, remote access,
+DNS, mesh and guest list every five minutes. All are read-only. Without router alerts, nothing extra is asked.
+
 ## Adding another router type (contributors)
 
 1. Create `src/routers/<type>.py` with `fetch_clients(router: RouterConfig) -> list[RouterClient]`. Use

@@ -80,7 +80,18 @@ from src.categorizer import CATEGORY_LABELS, get_category_icon, get_category_lab
 from src.database import get_session, init_database, purge_old_windows
 from src.device_addresses import addresses_by_mac, shown_addresses
 from src.device_status import TRUST_STATUSES, TrustStatusKey, get_trust_status
-from src.events.catalogue import ARP_SPOOFING, BY_KEY, EVIL_TWIN, KIND_PREFIX, SPECS, is_hidden_ssid
+from src.events.catalogue import (
+    ARP_SPOOFING,
+    BY_KEY,
+    DNS_CHANGED,
+    EVIL_TWIN,
+    GROUPS,
+    KIND_PREFIX,
+    SECOND_DHCP,
+    SPECS,
+    is_hidden_ssid,
+)
+from src.events.engine import ROUTER_PARTS
 from src.events.store import forget, general_setting, resolve, save_event, save_general
 from src.events.wifi import LEVEL_NAMES, security_level
 from src.export_utils import sanitize_csv_value
@@ -2458,6 +2469,14 @@ def _alert_warnings(config: Any) -> dict[str, str]:
     if not config.scan.windows_nearby_enabled:
         message = "Nearby discovery is off (scan.windows_nearby_enabled; needs Windows), so this cannot work."
         warnings["nearby_lingers"] = warnings["nearby_leaves"] = message
+    if not any(router.type == "fritzbox" for router in config.routers):
+        for key in ROUTER_PARTS:
+            if key == DNS_CHANGED:
+                warnings[key] = "No FRITZ!Box in routers: (config.yaml), so only this computer's DNS is checked."
+            else:
+                warnings[key] = "Needs a FRITZ!Box under routers: in config.yaml (see docs/routers.md)."
+    if not config.identification.dhcp_listen:
+        warnings[SECOND_DHCP] = "identification.dhcp_listen is off, so this cannot work."
     if not config.scan.network_ping_enabled:
         warnings["ping_degraded"] = "scan.network_ping_enabled is off, so this cannot work."
     return warnings
@@ -2465,13 +2484,17 @@ def _alert_warnings(config: Any) -> dict[str, str]:
 
 def _alert_learned(session: Session) -> dict[str, list[str]]:
     """What the alerts with a list of trusted addresses have learned, for showing on the Alerts page."""
-    learned: dict[str, list[str]] = {ARP_SPOOFING: [], EVIL_TWIN: []}
+    learned: dict[str, list[str]] = {ARP_SPOOFING: [], EVIL_TWIN: [], DNS_CHANGED: [], SECOND_DHCP: []}
     for row in session.query(EventState).filter(EventState.key.in_(list(learned))).order_by(EventState.subject):
         data = json.loads(row.data)
         if row.key == ARP_SPOOFING and row.subject.startswith("gateway|"):
             learned[row.key].append(f"Gateway {row.subject.partition('|')[2]}: {data['mac']}")
         elif row.key == EVIL_TWIN and row.subject.startswith("ssid|"):
             learned[row.key].append(f"{data['ssid']}: {', '.join(sorted(data['aps'])) or 'none'}")
+        elif row.key == DNS_CHANGED and "servers" in data:
+            learned[row.key].append(f"{data['what']}: {', '.join(data['servers'])}")
+        elif row.key == SECOND_DHCP and row.subject == "servers" and data["known"]:
+            learned[row.key].append(f"DHCP server: {', '.join(data['known'])}")
     return learned
 
 
@@ -2495,6 +2518,7 @@ def alerts_page(request: Request, session: DbSession, _user: UiAuthUser = None) 
             "general_enabled": enabled,
             "default_channels": decode_channels(channels),
             "settings": settings,
+            "groups": [(title, [s for s in settings if s.spec.group == group]) for group, title in GROUPS],
             "active": sum(setting.enabled for setting in settings) if enabled else 0,
             "own": {s.spec.key: decode_channels(s.own_channels) for s in settings if s.own_channels},
             "learned": _alert_learned(session),

@@ -7,10 +7,11 @@ from datetime import datetime
 from sqlalchemy import Engine
 
 from src.database import get_session
-from src.events import catalogue, health, lan, nearby, ports, wifi
+from src.events import catalogue, digest, health, internet, lan, nearby, ports, router, wifi
 from src.events.facts import CycleFacts, PortScanObservation
 from src.events.store import Alerting, general_setting, resolve
 from src.models import EventSetting
+from src.routers import status
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,30 @@ DETECTORS: dict[str, Callable[[Alerting, CycleFacts], None]] = {
     catalogue.NEARBY_LEAVES: nearby.check_nearby_leaves,
     catalogue.SCANNER_FAILING: health.check_scanners,
     catalogue.PING_DEGRADED: health.check_ping,
+    catalogue.INTERNET_DOWN: internet.check_internet,
+    catalogue.DSL_SYNC: internet.check_dsl_sync,
+    catalogue.DSL_QUALITY: internet.check_dsl_quality,
+    catalogue.PUBLIC_IP: internet.check_public_ip,
+    catalogue.PORT_OPENING: router.check_exposure,
+    catalogue.DNS_CHANGED: router.check_dns,
+    catalogue.SECOND_DHCP: router.check_dhcp_servers,
+    catalogue.ROUTER_CHANGED: router.check_router_changes,
+    catalogue.MESH_OFFLINE: router.check_mesh,
+    catalogue.GUEST_JOINS: router.check_guests,
+    catalogue.IMPORTANT_OFFLINE: health.check_important_offline,
+    catalogue.DAILY_DIGEST: digest.check_digest,
+}
+# The part of the router's state that each alert needs.
+ROUTER_PARTS = {
+    catalogue.INTERNET_DOWN: status.INTERNET,
+    catalogue.PUBLIC_IP: status.INTERNET,
+    catalogue.DSL_SYNC: status.DSL,
+    catalogue.DSL_QUALITY: status.DSL,
+    catalogue.PORT_OPENING: status.EXPOSURE,
+    catalogue.DNS_CHANGED: status.DNS,
+    catalogue.ROUTER_CHANGED: status.DEVICE,
+    catalogue.MESH_OFFLINE: status.MESH,
+    catalogue.GUEST_JOINS: status.GUESTS,
 }
 
 
@@ -39,6 +64,7 @@ def evaluate_events(engine: Engine, facts: CycleFacts, only: str | None = None) 
         logger.exception("Could not read the alert settings.")
         return 0
     count = 0
+    keys.sort(key=lambda key: key == catalogue.DAILY_DIGEST)  # last, to include what this cycle held back
     for key in keys:
         try:
             with get_session(engine) as session:
@@ -50,6 +76,19 @@ def evaluate_events(engine: Engine, facts: CycleFacts, only: str | None = None) 
         except Exception:
             logger.exception("The %s alert could not be evaluated.", key)
     return count
+
+
+def wanted_router_parts(engine: Engine) -> set[str]:
+    """What to ask the routers this cycle; nothing while no router alert is on."""
+    try:
+        with get_session(engine) as session:
+            if not general_setting(session)[0]:
+                return set()
+            rows = session.query(EventSetting).filter(EventSetting.enabled, EventSetting.key.in_(list(ROUTER_PARTS)))
+            return {ROUTER_PARTS[row.key] for row in rows}
+    except Exception:
+        logger.exception("Could not read which router alerts are on.")
+        return set()
 
 
 def evaluate_port_scan(engine: Engine, observation: PortScanObservation, finished: datetime) -> int:

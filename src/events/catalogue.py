@@ -18,7 +18,27 @@ NEARBY_LINGERS = "nearby_lingers"
 NEARBY_LEAVES = "nearby_leaves"
 SCANNER_FAILING = "scanner_failing"
 PING_DEGRADED = "ping_degraded"
+INTERNET_DOWN = "internet_down"
+DSL_SYNC = "dsl_sync"
+DSL_QUALITY = "dsl_quality"
+PORT_OPENING = "port_opening"
+DNS_CHANGED = "dns_changed"
+SECOND_DHCP = "second_dhcp"
+PUBLIC_IP = "public_ip"
+ROUTER_CHANGED = "router_changed"
+MESH_OFFLINE = "mesh_offline"
+GUEST_JOINS = "guest_joins"
+IMPORTANT_OFFLINE = "important_offline"
+DAILY_DIGEST = "daily_digest"
 KIND_PREFIX = "alert_"
+
+GROUPS = (
+    ("internet", "Internet and router"),
+    ("network", "Network and security"),
+    ("nearby", "Nearby"),
+    ("health", "Availability and health"),
+    ("summary", "Summary"),
+)
 
 PRIORITIES = ((1, "Lowest"), (2, "Low"), (3, "Normal"), (4, "High"), (5, "Urgent"))
 _MAX_ITEMS = 100
@@ -116,6 +136,7 @@ class EventSpec:
     # quietly accept what changed meanwhile.
     keeps_memory: bool = False
     note: str = ""
+    group: str = "network"
 
     @property
     def kind(self) -> str:
@@ -262,6 +283,7 @@ SPECS: tuple[EventSpec, ...] = (
         ),
         cooldown_minutes=1440,
         note="Devices with their own setting on the Nearby devices page, including Never, count as known.",
+        group="nearby",
     ),
     EventSpec(
         NEARBY_LEAVES,
@@ -280,6 +302,7 @@ SPECS: tuple[EventSpec, ...] = (
         ),
         cooldown_minutes=0,
         note="Devices set to Never are skipped. Failed discovery and a stopped collector do not count as missed.",
+        group="nearby",
     ),
     EventSpec(
         SCANNER_FAILING,
@@ -294,6 +317,7 @@ SPECS: tuple[EventSpec, ...] = (
         priority=4,
         cooldown_minutes=0,
         note="Finding nothing only counts for a scanner that has found something before.",
+        group="health",
     ),
     EventSpec(
         PING_DEGRADED,
@@ -311,6 +335,161 @@ SPECS: tuple[EventSpec, ...] = (
         ),
         cooldown_minutes=30,
         note="One ping per scan, so it first needs some minutes of history. Sleeping phones lose pings normally.",
+        group="health",
+    ),
+    EventSpec(
+        INTERNET_DOWN,
+        "Internet down and back",
+        "The router loses the internet connection, and how long it was down when it returns.",
+        (
+            Option("down_minutes", "number", "Report after (minutes down)", 2, high=1440),
+            Option("back", "flag", "Tell me when it is back, with the duration", True),
+            Option("router_silent", "flag", "Also when the router does not answer at all", True),
+            Option("short_drops", "flag", "Also short reconnects (includes a daily forced reconnect)", False),
+        ),
+        priority=5,
+        cooldown_minutes=0,
+        note="A push cannot leave while the internet is down. It is retried for 10 minutes; after a longer outage "
+        "the message that it is back gives the duration.",
+        group="internet",
+    ),
+    EventSpec(
+        DSL_SYNC,
+        "DSL resync or lower rate",
+        "The DSL line synchronises again, or syncs slower than usual.",
+        (
+            Option("resync", "flag", "The line resynchronises", True),
+            Option("drop_percent", "number", "The rate is lower than usual by (percent, 0 = off)", 10, high=90),
+        ),
+        priority=4,
+        cooldown_minutes=15,
+        group="internet",
+    ),
+    EventSpec(
+        DSL_QUALITY,
+        "DSL line quality",
+        "CRC errors rise or the noise margin falls, which often comes before dropouts.",
+        (
+            Option("crc_errors", "number", "CRC errors within the period (0 = off)", 100, high=1000000),
+            Option("window_minutes", "number", "Period (minutes)", 15, low=1, high=1440),
+            Option("margin_low", "number", "Noise margin below (dB, 0 = off)", 3, high=40),
+            Option("margin_drop", "number", "Noise margin below usual by (dB, 0 = off)", 3, high=40),
+            Option("recovered", "flag", "Also tell me when it is back to normal", True),
+        ),
+        priority=4,
+        group="internet",
+    ),
+    EventSpec(
+        PORT_OPENING,
+        "New opening to the internet",
+        "The router forwards a new port, or its remote access is switched on.",
+        (
+            Option("forwardings", "flag", "New port forwardings, also those devices open via UPnP or PCP", True),
+            Option("remote_access", "flag", "Remote access to the router is switched on", True),
+        ),
+        priority=5,
+        cooldown_minutes=0,
+        keeps_memory=True,
+        note="The router's interface does not list IPv6 openings, so those are not seen.",
+        group="internet",
+    ),
+    EventSpec(
+        DNS_CHANGED,
+        "DNS server changed",
+        "The DNS servers of the router or of this computer change, as in a DNS hijack.",
+        (
+            Option("internet_dns", "flag", "The router's internet DNS", True),
+            Option("lan_dns", "flag", "The DNS the router gives to devices", True),
+            Option("host_dns", "flag", "This computer's DNS", True),
+            Option("expected", "words", "DNS servers that are fine", [], hint="IP addresses."),
+        ),
+        priority=5,
+        keeps_memory=True,
+        note="A VPN or another network also changes this computer's DNS.",
+        group="internet",
+    ),
+    EventSpec(
+        PUBLIC_IP,
+        "Public IP changed",
+        "The router gets a different public IPv4 address, which can break remote access.",
+        (Option("show_address", "flag", "Put the addresses in the message", False),),
+        cooldown_minutes=0,
+        keeps_memory=True,
+        group="internet",
+    ),
+    EventSpec(
+        ROUTER_CHANGED,
+        "Router restarted or updated",
+        "The router restarts or its firmware changes.",
+        (
+            Option("reboot", "flag", "It restarted", True),
+            Option("firmware", "flag", "Its firmware changed", True),
+        ),
+        cooldown_minutes=0,
+        keeps_memory=True,
+        group="internet",
+    ),
+    EventSpec(
+        MESH_OFFLINE,
+        "Mesh repeater offline",
+        "A repeater loses its connection to the mesh.",
+        (
+            Option("offline_minutes", "number", "After (minutes)", 5, high=1440),
+            Option("recovered", "flag", "Also tell me when it is back", True),
+        ),
+        priority=4,
+        cooldown_minutes=10,
+        group="internet",
+    ),
+    EventSpec(
+        GUEST_JOINS,
+        "Device joins the guest network",
+        "A device connects to the router's guest network.",
+        (
+            Option("away_minutes", "number", "Again after it was gone for (minutes)", 60),
+            _statuses("ignore_statuses", "Not for devices with these statuses", []),
+        ),
+        cooldown_minutes=10,
+        group="internet",
+    ),
+    EventSpec(
+        SECOND_DHCP,
+        "Second DHCP server",
+        "A device takes its address from a DHCP server that is not yours.",
+        (Option("expected", "words", "Your DHCP servers", [], hint="IP addresses. Empty = learn the first one."),),
+        priority=5,
+        keeps_memory=True,
+        note="Listens only, so it sees a server once a device chooses it.",
+    ),
+    EventSpec(
+        IMPORTANT_OFFLINE,
+        "Server, NAS or printer offline",
+        "An important device disappears, without setting up notifications for each one.",
+        (
+            _statuses("statuses", "Devices with these statuses", ["server", "printer"]),
+            Option("nas", "flag", "Devices in the category NAS", True),
+            Option("printers", "flag", "Devices in the category Printer", True),
+            Option("offline_minutes", "number", "After being missed for (minutes)", 15, low=1, high=1440),
+            Option("recovered", "flag", "Also tell me when it is back", True),
+        ),
+        priority=4,
+        cooldown_minutes=0,
+        note="Only devices seen since switching on are followed. Printers that sleep deeply may look offline.",
+        group="health",
+    ),
+    EventSpec(
+        DAILY_DIGEST,
+        "Daily digest",
+        "Collects low-priority alerts into one message a day instead of sending each one.",
+        (
+            Option("hour", "number", "Send from (hour, 0-23, your time zone)", 8, high=23),
+            Option("up_to", "choice", "Collect alerts up to priority", 2, choices=PRIORITIES[:4]),
+            Option("popups", "flag", "Still show those alerts as pop-ups", True),
+        ),
+        cooldown_minutes=0,
+        keeps_memory=True,
+        note="Device and nearby notifications are not collected, only alerts from this page.",
+        group="summary",
     ),
 )
 BY_KEY = {spec.key: spec for spec in SPECS}

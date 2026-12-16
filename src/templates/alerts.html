@@ -30,7 +30,7 @@
         .statuses { display: flex; flex-wrap: wrap; gap: 0.2rem 0.7rem; }
         .warning { color: #ffb74d; } [data-theme="light"] .warning { color: #8a4b00; }
         .learned { overflow-wrap: anywhere; }
-        .recent li { margin: 0.4rem 0; overflow-wrap: anywhere; }
+        .recent li { margin: 0.4rem 0; overflow-wrap: anywhere; white-space: pre-line; }
         .networks { min-width: 0; width: 100%; }
         .network { border: 1px solid var(--border); border-radius: 4px; padding: 0.4rem 0.5rem; margin: 0.4rem 0; }
         .network .line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; margin: 0.2rem 0; }
@@ -65,8 +65,9 @@
         <div class="row full"><button type="button" id="alerts-save">Save channels</button> <span class="message" role="status" aria-live="polite"></span></div>
     </section>
 
-    <h2>Events</h2>
-    {% for setting in settings %}{% set spec = setting.spec %}
+    {% for title, members in groups %}
+    <h2>{{ title }}</h2>
+    {% for setting in members %}{% set spec = setting.spec %}
     <section class="notify alert-card" id="alert-{{ spec.key }}" data-alert="{{ spec.key }}">
         <input class="switch" type="checkbox" role="switch" data-enabled aria-label="{{ spec.title }}" {% if setting.enabled %}checked{% endif %}>
         <div>
@@ -135,6 +136,7 @@
         </details>
         <span class="message full" role="status" aria-live="polite"></span>
     </section>
+    {% endfor %}
     {% endfor %}
 
     <h2>Recent alerts</h2>

@@ -128,7 +128,8 @@ def arp(mac: str, ip: str, **fields: Any) -> NetworkDevice:
 
 # -- catalogue and engine --------------------------------------------------------------------------------------
 def test_every_alert_has_a_detector_and_fits_the_columns() -> None:
-    assert set(DETECTORS) == set(catalogue.BY_KEY) and len(catalogue.SPECS) == 9
+    assert set(DETECTORS) == set(catalogue.BY_KEY) and len(catalogue.SPECS) == 21
+    assert {spec.group for spec in catalogue.SPECS} == {group for group, _ in catalogue.GROUPS}
     for spec in catalogue.SPECS:
         assert len(spec.kind) <= 30
         assert spec.clean(spec.defaults(), {}) == spec.defaults()
@@ -887,7 +888,8 @@ def test_all_nine_through_the_real_cycle_to_a_fake_ntfy_server(world) -> None:
         catalogue.SCANNER_FAILING: {"failures": 2},
         catalogue.PING_DEGRADED: {"window": 5},
     }
-    for spec in catalogue.SPECS:
+    first_nine = catalogue.SPECS[:9]  # the router's are tested in test_events_router.py
+    for spec in first_nine:
         world.on(spec.key, **options.get(spec.key, {}))
 
     start = datetime.now(UTC)
@@ -953,7 +955,7 @@ def test_all_nine_through_the_real_cycle_to_a_fake_ntfy_server(world) -> None:
     with get_session(world.engine) as session:
         kinds = {row.kind for row in session.query(Notification).filter(Notification.kind.startswith("alert_"))}
         count = session.query(Notification).filter(Notification.kind.startswith("alert_")).count()
-    assert kinds == {spec.kind for spec in catalogue.SPECS}
+    assert kinds == {spec.kind for spec in first_nine}
     assert len(received) == count
     assert {item["topic"] for item in received} == {"test-only"}
     assert max(item["priority"] for item in received) == 5
@@ -982,7 +984,7 @@ def client(in_memory_engine) -> Generator[TestClient]:
 
 def test_all_alerts_start_off(client) -> None:
     listed = client.get("/api/v1/alerts").json()
-    assert listed["enabled"] is True and len(listed["alerts"]) == 9
+    assert listed["enabled"] is True and len(listed["alerts"]) == 21
     assert not any(item["enabled"] for item in listed["alerts"])
     page = client.get("/alerts").text
     assert all(spec.title in page for spec in catalogue.SPECS)

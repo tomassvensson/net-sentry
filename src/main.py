@@ -44,7 +44,7 @@ from src.device_tracker import (
     update_visibility,
 )
 from src.events.catalogue import NEW_PORT
-from src.events.engine import evaluate_events
+from src.events.engine import evaluate_events, wanted_router_parts
 from src.events.facts import CycleFacts, PortScanObservation
 from src.events.store import active_option
 from src.export_utils import sanitize_csv_value
@@ -67,6 +67,7 @@ from src.platform_utils import configure_output_streams
 from src.port_scanner import OpenPort, decode_open_ports, encode_open_ports, scan_host_ports
 from src.presence_calendar import as_utc, record_collector_heartbeat
 from src.presence_monitor import PresenceMonitor
+from src.routers.status import RouterState, poller
 from src.scan_health import collect_failures
 from src.scanner_plugin import ScannerPlugin, ScanResult, load_scanner_plugins
 from src.ssdp_scanner import SsdpDevice
@@ -409,6 +410,7 @@ def _run_single_scan(
         session.flush()
         _display_results(session, whitelist)
 
+    _poll_routers(engine, config, scan_data)
     evaluate_events(engine, _cycle_facts(config, scan_data, datetime.fromtimestamp(scan_start, UTC)))
     web_port_scan.retry_pending(engine, config.port_scan, gap_seconds=gap)
 
@@ -485,7 +487,27 @@ def _cycle_facts(config: AppConfig, data: "_ScanData", started: datetime) -> Cyc
         port_scans=data.port_scans,
         scanner_results=data.scanner_results,
         scanner_failures=data.scanner_failures,
+        routers=data.router_states,
     )
+
+
+def _poll_routers(engine: Engine, config: AppConfig, data: "_ScanData") -> None:
+    """Ask the routers what the enabled alerts need; a failure counts as that scanner failing."""
+    if not any(router.type == "fritzbox" for router in config.routers):
+        return
+    if not (parts := wanted_router_parts(engine)):
+        return
+    try:
+        data.router_states = poller.poll(config.routers, parts)
+    except Exception:
+        logger.exception("Router polling failed.")
+        return
+    for state in data.router_states:
+        name = f"Router {state.router}"
+        if state.error:
+            data.scanner_failures[name] = state.error
+        else:
+            data.scanner_results[name] = 1
 
 
 class _ScanData:
@@ -505,6 +527,7 @@ class _ScanData:
         "plugin_results",
         "nearby_devices",
         "port_scans",
+        "router_states",
         "scanner_results",
         "scanner_failures",
     )
@@ -523,6 +546,7 @@ class _ScanData:
         self.plugin_results: list[ScanResult] = []
         self.nearby_devices: NearbyCapture | None = None
         self.port_scans: list[PortScanObservation] = []
+        self.router_states: list[RouterState] = []
         self.scanner_results: dict[str, int] = {}
         self.scanner_failures: dict[str, str] = {}
 
