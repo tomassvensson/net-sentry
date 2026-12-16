@@ -39,6 +39,7 @@ from itertools import islice
 from typing import Any
 
 from src.platform_utils import console_encoding
+from src.scan_health import report_failure
 from src.scanner_plugin import ScannerPlugin, ScanResult
 
 logger = logging.getLogger(__name__)
@@ -322,9 +323,11 @@ class SnmpScanner(ScannerPlugin):
                 hosts += [str(ip) for ip in islice(IPv4Network(subnet, strict=False).hosts(), max_hosts - len(hosts))]
             except ValueError:
                 logger.error("SNMP scanner: invalid subnet %r", subnet)
+                report_failure("snmp.subnet is not a valid subnet")
                 return []
         if not hosts:
             logger.info("SNMP scanner: no subnet or target_hosts configured — skipping")
+            report_failure("no snmp.subnet or snmp.target_hosts configured")
             return []
 
         infos = scan_snmp_devices(

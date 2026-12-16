@@ -31,6 +31,7 @@ from typing import Any
 
 from src.models import RadioCapture
 from src.radio_diagnostics import CaptureDiagnostics
+from src.scan_health import report_failure
 from src.wifi_metadata import merge_metadata, observe_wifi_packet
 
 logger = logging.getLogger(__name__)
@@ -249,20 +250,24 @@ def scan_monitor_mode(
         logger.warning(
             "scapy not installed. Install with: pip install net-sentry[monitor]. Monitor mode scanning disabled."
         )
+        report_failure("scapy is not installed")
         return []
 
     problem = _interface_problem(interface)
     if problem:
         logger.warning("Monitor mode scanning skipped: %s.", problem)
+        report_failure(problem)
         return []
 
     try:
         return _capture_frames(interface, duration_seconds, channel_hop, hop_interval_seconds, should_stop)
     except PermissionError:
         logger.error("Monitor mode requires Npcap permissions on Windows, or root/CAP_NET_RAW on Linux.")
+        report_failure("no permission to capture")
         return []
     except Exception:
         logger.exception("Monitor mode capture failed on interface %s", interface)
+        report_failure(f"capture failed on {interface}")
         return []
 
 
@@ -450,6 +455,7 @@ def _capture_frames(
             )
     except OSError:
         logger.exception("Cannot open interface %s", interface)
+        report_failure(f"cannot open interface {interface}")
         return MonitorCapture([], diagnostics.finish(failed=True))
 
     logger.info("Monitor mode capture complete: %d unique devices", len(devices))

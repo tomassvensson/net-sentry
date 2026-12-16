@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 
 from src.oui_lookup import is_multicast_mac, is_randomized_mac, lookup_vendor, normalize_mac
 from src.platform_utils import console_encoding
+from src.scan_health import report_failure
 
 logger = logging.getLogger(__name__)
 
@@ -85,13 +86,16 @@ def scan_arp_table() -> list[NetworkDevice]:
         )
     except FileNotFoundError:
         logger.error("%s command not found.", cmd[0])
+        report_failure(f"{cmd[0]} command not found")
         return []
     except subprocess.TimeoutExpired:
         logger.error("ARP table query timed out.")
+        report_failure("the ARP table query timed out")
         return []
 
     if result.returncode != 0:
         logger.warning("ARP command failed (rc=%d)", result.returncode)
+        report_failure(f"the ARP command failed (exit code {result.returncode})")
         return []
 
     devices = parser(result.stdout)

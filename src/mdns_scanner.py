@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 
 from src.oui_lookup import is_randomized_mac, lookup_vendor
 from src.platform_utils import console_encoding, multicast_interface_addresses, open_multicast_socket
+from src.scan_health import report_failure
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +147,7 @@ def scan_mdns_services(
     sockets = _create_mdns_sockets()
     if not sockets:
         logger.warning("Cannot start mDNS scanner: failed to create socket")
+        report_failure("could not open a multicast socket")
         return []
 
     try:

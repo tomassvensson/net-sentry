@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 
 from src.oui_lookup import is_multicast_mac, normalize_mac
 from src.platform_utils import console_encoding
+from src.scan_health import report_failure
 
 logger = logging.getLogger(__name__)
 
@@ -49,9 +50,11 @@ def scan_ipv6_neighbors() -> list[Ipv6Neighbor]:
         neighbors = _scan_windows() if system == "windows" else _scan_linux()
     except FileNotFoundError:
         logger.warning("IPv6 neighbor scan command not available on this platform")
+        report_failure("the IPv6 neighbor command is not available")
         return []
     except subprocess.SubprocessError:
         logger.exception("IPv6 neighbor scan failed")
+        report_failure("the IPv6 neighbor command failed or timed out")
         return []
     return deduplicate_privacy_addresses(neighbors)
 
@@ -69,6 +72,7 @@ def _scan_windows() -> list[Ipv6Neighbor]:
 
     if result.returncode != 0:
         logger.warning("netsh ipv6 neighbors failed: %s", result.stderr.strip())
+        report_failure(f"netsh failed (exit code {result.returncode})")
         return []
 
     return _parse_windows_output(result.stdout)
@@ -149,6 +153,7 @@ def _scan_linux() -> list[Ipv6Neighbor]:
 
     if result.returncode != 0:
         logger.warning("ip -6 neigh failed: %s", result.stderr.strip())
+        report_failure(f"ip -6 neigh failed (exit code {result.returncode})")
         return []
 
     return _parse_linux_output(result.stdout)
