@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, or_
 
 from src.config import AppConfig
 from src.database import get_session
@@ -41,6 +41,9 @@ CHANNEL_LABELS = {
 NTFY_TOPIC_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # Notifications older than this are not sent to external channels (e.g. after downtime).
 MAX_DELIVERY_AGE = timedelta(minutes=10)
+HELD_FOR_DIGEST = "held for the daily digest"
+DIGESTED = "sent in the daily digest"
+RETRYING = "retrying; "
 _NTFY_TAGS = {
     "left": "door",
     "arrived": "house",
@@ -289,17 +292,28 @@ def deliver_pending(engine: Engine, config: AppConfig, now: datetime | None = No
     now = now or datetime.now(UTC)
     cutoff = (now - MAX_DELIVERY_AGE).replace(tzinfo=None)
     with get_session(engine) as session:
-        pending = session.query(Notification).filter(Notification.delivery.is_(None)).all()
+        unsent = or_(Notification.delivery.is_(None), Notification.delivery.startswith(RETRYING))
+        pending = session.query(Notification).filter(unsent).all()
         todo: list[Outgoing] = []
         for notification in pending:
             channels, _ = decode_channels(notification.channels)
             if channels == [TOAST]:
                 notification.delivery = "toast only"
             elif notification.created_at < cutoff:
-                notification.delivery = "skipped: too old when the notifier ran"
+                if notification.delivery:  # retried until now
+                    notification.delivery = notification.delivery.removeprefix(RETRYING)
+                else:
+                    notification.delivery = "skipped: too old when the notifier ran"
             else:
                 todo.append(outgoing(notification))
-    results = {item.id: format_results(deliver(item, config)) for item in todo}  # network, outside the session
+    results = {}
+    for item in todo:  # network, outside the session
+        outcomes = deliver(item, config)
+        # Alerts are retried, as "internet down" cannot leave while it is true. Only if every channel failed,
+        # so that nothing arrives twice.
+        failed = bool(outcomes) and all(text.startswith("failed:") for text in outcomes.values())
+        again = RETRYING if failed and item.kind.startswith("alert_") else ""
+        results[item.id] = again + format_results(outcomes)
     if results:
         with get_session(engine) as session:
             for notification in session.query(Notification).filter(Notification.id.in_(list(results))):
