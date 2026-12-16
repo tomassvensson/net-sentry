@@ -7,6 +7,7 @@
     <link rel="icon" href="data:,">
     {% include "page_assets.html" %}
     <script src="/static/js/request-errors.js" defer></script>
+    <script src="/static/js/network-picker.js" defer></script>
     <script src="/static/js/alerts.js" defer></script>
     {% include "nearby_styles.html" %}
     <style>
@@ -30,6 +31,18 @@
         .warning { color: #ffb74d; } [data-theme="light"] .warning { color: #8a4b00; }
         .learned { overflow-wrap: anywhere; }
         .recent li { margin: 0.4rem 0; overflow-wrap: anywhere; }
+        .networks { min-width: 0; width: 100%; }
+        .network { border: 1px solid var(--border); border-radius: 4px; padding: 0.4rem 0.5rem; margin: 0.4rem 0; }
+        .network .line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; margin: 0.2rem 0; }
+        .network input[data-ssid] { width: 18rem; max-width: 100%; }
+        .network input[data-ap] { width: 11.5rem; max-width: 100%; font-family: monospace; }
+        .notify .network button.remove { padding: 0.1rem 0.45rem; }
+        .network .mac-list { margin-left: 1rem; }
+        .seen-networks { max-height: 22rem; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; padding: 0.2rem 0.5rem; }
+        .seen-network { padding: 0.3rem 0; border-bottom: 1px solid var(--border); }
+        .seen-network label { display: block; padding: 0.1rem 0; overflow-wrap: anywhere; }
+        .seen-network .ap { padding-left: 1.4rem; }
+        .seen-network code { font-size: 0.85rem; }
         [hidden] { display: none !important; }
     </style>
 </head>
@@ -65,7 +78,28 @@
             <summary>Options</summary>
             {% for option in spec.all_options %}{% set value = setting.options[option.name] %}
             <div class="row" data-option="{{ option.name }}" data-kind="{{ option.kind }}">
-                {% if option.kind == 'flag' %}
+                {% if option.kind == 'networks' %}
+                <fieldset class="networks" data-networks>
+                    <legend>{{ option.label }}</legend>
+                    <div data-chosen>
+                        {% for network in value %}
+                        <div class="network" data-network>
+                            <div class="line"><input type="text" data-ssid list="known-ssids" maxlength="32" value="{{ network.ssid }}" aria-label="Network name (SSID)"><button type="button" class="remove" data-remove-network>Remove network</button></div>
+                            <div class="mac-list">
+                                {% for mac in network.aps %}<div class="line"><input type="text" data-ap list="known-aps" maxlength="17" value="{{ mac }}" aria-label="MAC address (BSSID)"><button type="button" class="remove" data-remove-ap title="Remove this MAC address" aria-label="Remove {{ mac }}">×</button></div>{% endfor %}
+                            </div>
+                            <div class="line"><button type="button" class="remove" data-add-ap>Add MAC address</button><span class="hint" data-learns {% if network.aps %}hidden{% endif %}>No MAC: trusts the access points seen first.</span></div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    <div class="row"><button type="button" data-add-network>Type a network (also hidden ones)</button></div>
+                    <p class="hint">Or tick your own access points among those Net Sentry has seen. You can tick several, then edit or remove them above. Tick only those you are sure are yours.</p>
+                    <div class="row"><label>Filter <input type="text" data-filter autocomplete="off" placeholder="name, MAC or vendor"></label><button type="button" data-reload>Reload list</button></div>
+                    <div class="seen-networks" data-seen aria-live="polite"><p class="hint">Loading…</p></div>
+                    <datalist id="known-ssids"></datalist>
+                    <datalist id="known-aps"></datalist>
+                </fieldset>
+                {% elif option.kind == 'flag' %}
                 <label><input type="checkbox" {% if value %}checked{% endif %}> {{ option.label }}</label>
                 {% elif option.kind == 'number' %}
                 <label>{{ option.label }} <input type="number" min="{{ option.low }}" max="{{ option.high }}" step="1" value="{{ value }}"></label>

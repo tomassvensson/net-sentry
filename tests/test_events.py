@@ -440,6 +440,10 @@ def test_proxy_arp_is_not_a_conflict(world) -> None:
 
 
 # -- 4 evil twin -----------------------------------------------------------------------------------------------
+def home(*macs: str) -> list[dict[str, Any]]:
+    return [{"ssid": "Home", "aps": list(macs)}]
+
+
 def network(bssid: str, auth: str = "WPA2-Personal", ssid: str = "Home") -> WifiNetwork:
     cipher = "None" if auth == "Open" else "CCMP"
     return WifiNetwork(ssid, bssid, "Infrastructure", auth, cipher, 80, -60.0, "", 6)
@@ -468,8 +472,47 @@ def test_security_level(auth, cipher, level) -> None:
     assert security_level(auth, cipher) == level
 
 
+def test_several_networks_each_with_their_own_access_points(world) -> None:
+    world.on(catalogue.EVIL_TWIN, networks=[{"ssid": "Home", "aps": [A]}, {"ssid": "Guests", "aps": [B]}])
+    world.cycle(0, wifi=[network(A), network(B, ssid="Guests")])
+    assert world.alerts() == []
+    world.cycle(1, wifi=[network(A, ssid="Guests")])  # trusted for Home only
+    assert world.alerts() == ["Possible evil twin of Guests"]
+
+
+@pytest.mark.parametrize("reported", ["<Hidden>", "", "\x00\x00\x00", "\\x00\\x00"])
+def test_hidden_network_is_recognised_by_its_mac(world, reported) -> None:
+    world.on(catalogue.EVIL_TWIN, networks=home(A))
+    world.cycle(0, wifi=[network(A, ssid=reported), network(C, ssid=reported)])  # C is someone else's hidden one
+    assert world.alerts() == []
+    world.cycle(1, wifi=[network(B)])  # the hidden name announced openly by another access point
+    assert world.alerts() == ["Possible evil twin of Home"]
+
+
+def test_hidden_network_with_weaker_encryption(world) -> None:
+    world.on(catalogue.EVIL_TWIN, networks=home(A))
+    world.cycle(0, wifi=[network(A, ssid="<Hidden>")])
+    world.cycle(1, wifi=[network(A, "Open", ssid="<Hidden>")])
+    assert world.alerts() == ["Home appeared with weaker encryption"]
+
+
+def test_emptying_the_mac_list_learns_again(world) -> None:
+    world.on(catalogue.EVIL_TWIN, networks=home(A))
+    world.cycle(0, wifi=[network(A)])
+    world.on(catalogue.EVIL_TWIN, networks=home())
+    world.cycle(1, wifi=[network(A), network(B)])
+    world.cycle(2, wifi=[network(B)])
+    assert world.alerts() == []
+
+
+def test_same_name_twice_is_combined() -> None:
+    option = next(o for o in catalogue.BY_KEY[catalogue.EVIL_TWIN].options if o.name == "networks")
+    value = [{"ssid": "Home", "aps": [A.lower().replace(":", "-")]}, {"ssid": "Home", "aps": [A, B]}]
+    assert option.clean(value) == [{"ssid": "Home", "aps": [A, B]}]
+
+
 def test_unknown_access_point_with_my_name(world) -> None:
-    world.on(catalogue.EVIL_TWIN, ssids=["Home"])
+    world.on(catalogue.EVIL_TWIN, networks=home())
     world.cycle(0, wifi=[network(A)])
     world.cycle(1, wifi=[network(A), network(C, ssid="Neighbour")])
     assert world.alerts() == []
@@ -480,7 +523,7 @@ def test_unknown_access_point_with_my_name(world) -> None:
 
 @pytest.mark.parametrize(("status", "count"), [("known", 0), ("network", 0), ("not_set", 1), ("suspicious", 1)])
 def test_status_decides_about_a_second_access_point(world, status, count) -> None:
-    world.on(catalogue.EVIL_TWIN, ssids=["Home"])
+    world.on(catalogue.EVIL_TWIN, networks=home())
     world.cycle(0, wifi=[network(A)])
     world.device(B, device_type="wifi_ap", trust_status=status)
     world.cycle(1, wifi=[network(B)])
@@ -488,7 +531,7 @@ def test_status_decides_about_a_second_access_point(world, status, count) -> Non
 
 
 def test_copied_bssid_with_weaker_encryption(world) -> None:
-    world.on(catalogue.EVIL_TWIN, ssids=["Home"], cooldown_minutes=0)
+    world.on(catalogue.EVIL_TWIN, networks=home(), cooldown_minutes=0)
     world.cycle(0, wifi=[network(A)])
     world.cycle(1, wifi=[network(A), network(A, "Open")])
     world.cycle(2, wifi=[network(A), network(A, "Open")])
@@ -496,7 +539,7 @@ def test_copied_bssid_with_weaker_encryption(world) -> None:
 
 
 def test_configured_access_points_replace_learning(world) -> None:
-    world.on(catalogue.EVIL_TWIN, ssids=["Home"], trusted_aps=[A])
+    world.on(catalogue.EVIL_TWIN, networks=home(A))
     world.cycle(0, wifi=[network(A), network(B)])
     assert world.alerts() == ["Possible evil twin of Home"]
 
@@ -504,14 +547,14 @@ def test_configured_access_points_replace_learning(world) -> None:
 def test_access_points_known_from_before_are_learned(world) -> None:
     world.device(B, device_type="wifi_ap", ssid="Home", authentication="WPA2-Personal", encryption="CCMP")
     world.seen(B, -600)
-    world.on(catalogue.EVIL_TWIN, ssids=["Home"])
+    world.on(catalogue.EVIL_TWIN, networks=home())
     world.cycle(0, wifi=[network(A)])
     world.cycle(1, wifi=[network(B)])
     assert world.alerts() == []
 
 
 def test_network_name_is_required(world) -> None:
-    with pytest.raises(ValueError, match="network name"):
+    with pytest.raises(ValueError, match="at least one network"):
         world.on(catalogue.EVIL_TWIN)
 
 
@@ -838,7 +881,7 @@ def test_all_nine_through_the_real_cycle_to_a_fake_ntfy_server(world) -> None:
     with get_session(world.engine) as session:
         save_general(session, True, "ntfy:test-only", None)
     options: dict[str, dict[str, Any]] = {
-        catalogue.EVIL_TWIN: {"ssids": ["Home"]},
+        catalogue.EVIL_TWIN: {"networks": home()},
         catalogue.NEARBY_LINGERS: {"linger_minutes": 0, "visits": 1},
         catalogue.NEARBY_LEAVES: {"scope": "any", "leave_minutes": 1},
         catalogue.SCANNER_FAILING: {"failures": 2},
@@ -948,7 +991,7 @@ def test_all_alerts_start_off(client) -> None:
 @pytest.mark.parametrize("key", list(catalogue.BY_KEY))
 def test_each_alert_switches_on_and_off(client, key) -> None:
     url = f"/api/v1/alerts/events/{key}"
-    options = {"ssids": ["Home"]} if key == catalogue.EVIL_TWIN else {}
+    options = {"networks": home()} if key == catalogue.EVIL_TWIN else {}
     assert client.put(url, json={"enabled": True, "options": options}).json()["enabled"] is True
     assert client.put(url, json={"enabled": False}).json()["enabled"] is False
 
@@ -978,11 +1021,29 @@ def test_options_and_own_channels(client) -> None:
         ("arp_spoofing", {"options": {"expected_macs": ["not a mac"]}}),
         ("unknown_joins", {"options": {"statuses": ["nonsense"]}}),
         ("evil_twin", {"enabled": True}),
-        ("evil_twin", {"options": {"ssids": ["x" * 65]}}),
+        ("evil_twin", {"options": {"networks": [{"ssid": "x" * 33, "aps": []}]}}),
+        ("evil_twin", {"options": {"networks": [{"ssid": "", "aps": [A]}]}}),
+        ("evil_twin", {"options": {"networks": [{"ssid": "<Hidden>", "aps": [A]}]}}),
+        ("evil_twin", {"options": {"networks": [{"ssid": "Home", "aps": ["nonsense"]}]}}),
+        ("evil_twin", {"options": {"networks": ["Home"]}}),
     ],
 )
 def test_invalid_alert_settings(client, key, body) -> None:
     assert client.put(f"/api/v1/alerts/events/{key}", json=body).status_code == 422
+
+
+def test_access_points_to_choose_from(client, in_memory_engine) -> None:
+    world = World(in_memory_engine)
+    secured = {"authentication": "WPA2-Personal", "encryption": "CCMP"}
+    world.device(A, device_type="wifi_ap", ssid="Home", vendor="AVM", channel=6, **secured)
+    world.device(B, device_type="wifi_ap", ssid="<Hidden>")
+    world.device(C, device_type="wifi_client", ssid="Home")
+    world.seen(A, 0)
+    found = client.get("/api/v1/wifi/access-points").json()["access_points"]
+    assert [item["mac_address"] for item in found] == [A, B]
+    assert (found[0]["ssid"], found[0]["security"], found[0]["hidden"]) == ("Home", "WPA2", False)
+    assert found[0]["last_seen"].startswith("2026-12-16T08:00:00")
+    assert (found[1]["ssid"], found[1]["hidden"], found[1]["last_seen"]) == (None, True, None)
 
 
 def test_unknown_alert(client) -> None:

@@ -43,7 +43,9 @@
             const input = row.querySelector('input, select, textarea');
             const kind = row.dataset.kind;
             let value;
-            if (kind === 'flag') {
+            if (kind === 'networks') {
+                value = window.NetSentryNetworks.read(row);
+            } else if (kind === 'flag') {
                 value = input.checked;
             } else if (kind === 'number') {
                 value = input.value.trim() === '' ? null : Number(input.value);

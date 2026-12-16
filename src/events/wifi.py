@@ -1,14 +1,14 @@
 """Possible evil twin: your network name from an unknown access point or with weaker encryption."""
 
-import hashlib
 import re
 from collections import defaultdict
 from datetime import timedelta
 
 from sqlalchemy import func
 
+from src.events.catalogue import is_hidden_ssid
 from src.events.facts import CycleFacts
-from src.events.store import Alerting, safe
+from src.events.store import Alerting, network_subject, safe
 from src.models import Device, VisibilityWindow
 from src.notifications import clock_marker
 
@@ -39,26 +39,27 @@ def security_level(authentication: str | None, encryption: str | None) -> int | 
     return 0 if auth.strip().startswith(_OPEN_WORDS) else None
 
 
-def state_subject(ssid: str) -> str:
-    """Where the trusted access points of a network name are remembered."""
-    return "ssid|" + hashlib.sha256(ssid.encode()).hexdigest()
-
-
 def check_evil_twin(alerting: Alerting, facts: CycleFacts) -> None:
     """Compare this cycle's access points with those known for the operator's network names."""
-    names = set(alerting.options["ssids"])
+    networks = {item["ssid"]: item["aps"] for item in alerting.options["networks"]}
+    # A hidden network is recognised by its access points' MACs, as scans do not show its name.
+    owner = {mac: ssid for ssid, macs in networks.items() for mac in macs}
     seen: dict[str, dict[str, set[int | None]]] = defaultdict(lambda: defaultdict(set))
     for network in facts.wifi:
-        if network.ssid in names:
-            seen[network.ssid][network.bssid].add(security_level(network.authentication, network.encryption))
+        name = owner.get(network.bssid) if is_hidden_ssid(network.ssid) else network.ssid
+        if name is not None and name in networks:
+            seen[name][network.bssid].add(security_level(network.authentication, network.encryption))
     for captured in facts.monitor:
-        if captured.is_access_point and captured.ssid in names:
-            seen[captured.ssid][captured.mac_address].add(None)  # frames say who, not how well protected
-    for ssid in sorted(names):
-        _check_name(alerting, ssid, seen.get(ssid, {}))
+        if not captured.is_access_point:
+            continue
+        name = owner.get(captured.mac_address) if is_hidden_ssid(captured.ssid) else captured.ssid
+        if name is not None and name in networks:
+            seen[name][captured.mac_address].add(None)  # frames say who, not how well protected
+    for ssid, chosen in sorted(networks.items()):
+        _check_name(alerting, ssid, set(chosen), seen.get(ssid, {}))
 
 
-def _learn(alerting: Alerting, ssid: str, seen: dict[str, set[int | None]]) -> dict[str, int | None]:
+def _learn(alerting: Alerting, ssid: str, chosen: set[str], seen: dict[str, set[int | None]]) -> dict[str, int | None]:
     cutoff = alerting.now - _LEARN_FROM
     rows = (
         alerting.session.query(Device, func.max(VisibilityWindow.last_seen))
@@ -69,7 +70,12 @@ def _learn(alerting: Alerting, ssid: str, seen: dict[str, set[int | None]]) -> d
         .all()
     )
     learned = {device.mac_address: security_level(device.authentication, device.encryption) for device, _ in rows}
+    if chosen:
+        stored = alerting.session.query(Device).filter(Device.mac_address.in_(chosen)).all()
+        learned = {device.mac_address: security_level(device.authentication, device.encryption) for device in stored}
     for mac, levels in seen.items():
+        if chosen and mac not in chosen:
+            continue
         device = alerting.device(mac)
         if device is None or device.trust_status not in _NOT_LEARNED:
             # This scan beats the stored row, which keeps only the last of several sightings.
@@ -78,23 +84,22 @@ def _learn(alerting: Alerting, ssid: str, seen: dict[str, set[int | None]]) -> d
     return learned
 
 
-def _check_name(alerting: Alerting, ssid: str, seen: dict[str, set[int | None]]) -> None:
+def _check_name(alerting: Alerting, ssid: str, chosen: set[str], seen: dict[str, set[int | None]]) -> None:
     options = alerting.options
-    subject = state_subject(ssid)
+    subject = network_subject(ssid)
     state = alerting.get(subject)
     if state is None:
-        learned = _learn(alerting, ssid, seen)
-        if not learned and not options["trusted_aps"]:
+        learned = _learn(alerting, ssid, chosen, seen)
+        if not learned and not chosen:
             return  # nothing to compare with yet
         state = {"ssid": ssid, "aps": learned, "weak": {}}
         alerting.put(subject, state)
     usual: dict[str, int | None] = state["aps"]
-    configured = set(options["trusted_aps"])
     shown = safe(ssid, 40)
     for mac, levels in seen.items():
         device = alerting.device(mac)
         status = device.trust_status if device else "not_set"
-        trusted = status not in _NOT_LEARNED and (mac in (configured or set(usual)) or status in _RECOGNISED)
+        trusted = status not in _NOT_LEARNED and (mac in (chosen or set(usual)) or status in _RECOGNISED)
         found = [level for level in levels if level is not None]
         level = min(found) if found else None
         if not trusted:

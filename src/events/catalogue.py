@@ -23,11 +23,12 @@ KIND_PREFIX = "alert_"
 PRIORITIES = ((1, "Lowest"), (2, "Low"), (3, "Normal"), (4, "High"), (5, "Urgent"))
 _MAX_ITEMS = 100
 _MAX_ITEM_LENGTH = 64
+_MAX_SSID_BYTES = 32
 
 
 @dataclass(frozen=True)
 class Option:
-    """One setting of an alert; ``kind`` is flag, number, choice, statuses, ports, macs or words."""
+    """One setting of an alert; ``kind`` is flag, number, choice, statuses, ports, macs, words or networks."""
 
     name: str
     kind: str
@@ -51,9 +52,30 @@ class Option:
             for choice, _ in self.choices:
                 if type(choice) is type(value) and choice == value:
                     return choice
+        elif self.kind == "networks":
+            if isinstance(value, list) and len(value) <= _MAX_ITEMS:
+                return self._clean_networks(value)
         elif isinstance(value, list) and len(value) <= _MAX_ITEMS:
             return list(dict.fromkeys(self._clean_item(item) for item in value))
         raise ValueError(f"{self.label}: invalid value")
+
+    def _clean_networks(self, items: list[object]) -> list[dict[str, Any]]:
+        """``[{"ssid": name, "aps": [MAC, ...]}]``; entries with the same name are combined."""
+        merged: dict[str, list[str]] = {}
+        check = Option(self.name, "macs", self.label, [])
+        for item in items:
+            if not isinstance(item, dict) or set(item) - {"ssid", "aps"}:
+                raise ValueError(f"{self.label}: invalid value")
+            name, macs = item.get("ssid"), item.get("aps", [])
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("Enter the network name (SSID), also for a hidden network")
+            if is_hidden_ssid(name):
+                raise ValueError("A hidden network needs its real name, so that a copy of it can be recognised")
+            if len(name.encode()) > _MAX_SSID_BYTES:
+                raise ValueError(f"A network name (SSID) has at most {_MAX_SSID_BYTES} bytes: {name[:40]!r} is longer")
+            cleaned = check.clean(macs)
+            merged[name] = list(dict.fromkeys([*merged.get(name, []), *cleaned]))
+        return [{"ssid": name, "aps": macs} for name, macs in merged.items()]
 
     def _clean_item(self, item: object) -> Any:
         text = str(item).strip()
@@ -72,6 +94,12 @@ class Option:
         if not text or len(text) > _MAX_ITEM_LENGTH:
             raise ValueError(f"{self.label}: each entry needs 1-{_MAX_ITEM_LENGTH} characters")
         return text
+
+
+def is_hidden_ssid(name: str | None) -> bool:
+    """Whether a scanner reported a network without its name (empty, zero bytes or its placeholder)."""
+    text = (name or "").replace("\\x00", "").replace("\x00", "").strip()
+    return text in ("", "<Hidden>")
 
 
 @dataclass(frozen=True)
@@ -194,16 +222,15 @@ SPECS: tuple[EventSpec, ...] = (
         "Possible evil twin",
         "Your network name appears from an unknown access point, or with weaker encryption.",
         (
-            Option("ssids", "words", "Your network names (SSIDs)", [], hint="Required. Upper and lower case matter."),
+            Option(
+                "networks",
+                "networks",
+                "Your networks",
+                [],
+                hint="Required. A network without MAC addresses trusts the access points seen when first checked.",
+            ),
             Option("unknown_ap", "flag", "An unknown access point uses the name", True),
             Option("weaker_security", "flag", "The name appears with weaker encryption", True),
-            Option(
-                "trusted_aps",
-                "macs",
-                "Your access points' MACs (BSSIDs)",
-                [],
-                hint="Empty = trust those known when the alert first runs. Check that list below.",
-            ),
         ),
         priority=5,
         keeps_memory=True,

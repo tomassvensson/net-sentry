@@ -80,8 +80,9 @@ from src.categorizer import CATEGORY_LABELS, get_category_icon, get_category_lab
 from src.database import get_session, init_database, purge_old_windows
 from src.device_addresses import addresses_by_mac, shown_addresses
 from src.device_status import TRUST_STATUSES, TrustStatusKey, get_trust_status
-from src.events.catalogue import ARP_SPOOFING, BY_KEY, EVIL_TWIN, KIND_PREFIX, SPECS
+from src.events.catalogue import ARP_SPOOFING, BY_KEY, EVIL_TWIN, KIND_PREFIX, SPECS, is_hidden_ssid
 from src.events.store import forget, general_setting, resolve, save_event, save_general
+from src.events.wifi import LEVEL_NAMES, security_level
 from src.export_utils import sanitize_csv_value
 from src.identity import describe as identity_rows
 from src.models import (
@@ -203,6 +204,7 @@ NOTIFICATIONS_ENABLED = True
 _DEVICE_NOT_FOUND = "Device not found"
 _NEARBY_NOT_FOUND = "Nearby device not found"
 _ALERT_NOT_FOUND = "Unknown alert"
+_MAX_LISTED_ACCESS_POINTS = 1000
 _DASHBOARD_PAGE_SIZE = 50
 _NOT_MERGED = Device.merged_into.is_(None)
 DashboardSort = Literal[
@@ -1307,6 +1309,41 @@ def _serialize_alert(session: Session, key: str) -> dict[str, Any]:
         "options": setting.options,
         "own_channels": _channels_value(setting.own_channels),
     }
+
+
+@v1.get("/wifi/access-points")
+def list_access_points(
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Access points seen so far, most recent first, for choosing your own networks on the Alerts page."""
+    last_seen = func.max(VisibilityWindow.last_seen)
+    rows = (
+        session.query(Device, last_seen)
+        .outerjoin(VisibilityWindow, VisibilityWindow.mac_address == Device.mac_address)
+        .filter(_NOT_MERGED, Device.device_type == "wifi_ap")
+        .group_by(Device.id)
+        .order_by(last_seen.is_(None), last_seen.desc(), Device.id)
+        .limit(_MAX_LISTED_ACCESS_POINTS)
+        .all()
+    )
+    found = []
+    for device, seen in rows:
+        level = security_level(device.authentication, device.encryption)
+        hidden = is_hidden_ssid(device.ssid)
+        found.append(
+            {
+                "mac_address": device.mac_address,
+                "ssid": None if hidden else device.ssid,
+                "hidden": hidden,
+                "vendor": device.vendor,
+                "channel": device.channel,
+                "security": LEVEL_NAMES[level] if level is not None else None,
+                "status": get_trust_status(device.trust_status).label if device.trust_status != "not_set" else None,
+                "last_seen": _utc_value(seen).isoformat() if seen else None,
+            }
+        )
+    return {"access_points": found}
 
 
 @v1.get("/alerts")

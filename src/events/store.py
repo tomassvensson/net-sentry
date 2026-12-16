@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from src.events.catalogue import BY_KEY, GENERAL, EventSpec
+from src.events.catalogue import EVIL_TWIN as _EVIL_TWIN
 from src.models import Device, EventSetting, EventState, Notification
 from src.notification_channels import TOAST, decode_channels
 from src.notifications import NotificationBatch
@@ -95,8 +96,10 @@ def save_event(
     """Validate and save one alert. ``channels`` None = the default channels."""
     current = resolve(session, key)
     values = current.spec.clean(options, current.options)
-    if enabled and "ssids" in values and not values["ssids"]:
-        raise ValueError("Enter at least one network name (SSID)")
+    if enabled and "networks" in values and not values["networks"]:
+        raise ValueError("Choose or type at least one network")
+    if key == _EVIL_TWIN:
+        _forget_changed_networks(session, current.options["networks"], values["networks"])
     row = session.get(EventSetting, key)
     if row is None:
         row = EventSetting(key=key)
@@ -107,6 +110,22 @@ def save_event(
     row.timezone = timezone or row.timezone
     session.flush()
     return resolve(session, key)
+
+
+def network_subject(ssid: str) -> str:
+    """Where the trusted access points of a network name are remembered."""
+    return "ssid|" + hashlib.sha256(ssid.encode()).hexdigest()
+
+
+def _forget_changed_networks(session: Session, before: list[dict[str, Any]], after: list[dict[str, Any]]) -> None:
+    """A removed network, or one whose MAC list was emptied, must learn again instead of reusing old trust."""
+    kept = {item["ssid"]: item["aps"] for item in after}
+    for item in before:
+        ssid = item["ssid"]
+        if ssid not in kept or (item["aps"] and not kept[ssid]):
+            session.query(EventState).filter_by(key=_EVIL_TWIN, subject=network_subject(ssid)).delete(
+                synchronize_session=False
+            )
 
 
 def table_name(device: Device | None) -> str | None:

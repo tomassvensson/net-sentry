@@ -1135,6 +1135,66 @@ def test_type_icons_are_centred_like_status_icons(page: Page, base_url: str, sch
     assert measured["offset"] <= 0.5 and measured["size"] <= 0.5 and measured["drawing"] <= 0.1, measured
 
 
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_networks_are_picked_typed_edited_and_removed(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    _dismiss_notifications()
+    first, second, hidden = "02:E2:E2:00:00:01", "02:E2:E2:00:00:02", "02:E2:E2:00:00:03"
+    with get_session(_engine) as session:
+        for mac, name in ((first, "Picker Home"), (second, "Picker Home"), (hidden, "<Hidden>")):
+            if session.query(Device).filter_by(mac_address=mac).first() is None:
+                session.add(Device(mac_address=mac, device_type="wifi_ap", ssid=name))
+    page.goto(f"{base_url}/alerts")
+    card = page.locator("#alert-evil_twin")
+    card.locator("summary").click()
+    for button in card.get_by_role("button", name="Remove network").all()[::-1]:
+        button.click()
+    names = card.locator("[data-ssid]")
+
+    group = card.locator(".seen-network", has_text="Picker Home")
+    group.locator("input[data-all]").check()
+    expect(names).to_have_count(1)
+    expect(names.first).to_have_value("Picker Home")
+    expect(card.locator("[data-ap]")).to_have_count(2)
+
+    card.locator(f"input[data-mac='{hidden}']").check()
+    expect(names).to_have_count(2)
+    expect(names.nth(1)).to_be_focused()
+    names.nth(1).fill("Picker Secret")
+
+    card.get_by_role("button", name="Type a network (also hidden ones)").click()
+    names.nth(2).fill("Picker Typed")
+    card.locator("[data-network]").nth(2).get_by_role("button", name="Add MAC address").click()
+    card.locator("[data-network]").nth(2).locator("[data-ap]").fill("02-e2-e2-00-00-09")
+
+    card.locator(f"input[data-mac='{second}']").uncheck()
+    expect(card.locator("[data-ap]")).to_have_count(3)
+    assert group.locator("input[data-all]").evaluate("box => box.indeterminate")
+
+    card.get_by_role("button", name="Save options").click()
+    expect(card.locator(".message")).to_have_text("Saved.")
+    saved = page.evaluate("fetch('/api/v1/alerts').then(response => response.json())")
+    options = next(item["options"] for item in saved["alerts"] if item["key"] == "evil_twin")
+    assert options["networks"] == [
+        {"ssid": "Picker Home", "aps": [first]},
+        {"ssid": "Picker Secret", "aps": [hidden]},
+        {"ssid": "Picker Typed", "aps": ["02:E2:E2:00:00:09"]},
+    ]
+    page.reload()
+    card.locator("summary").click()
+    expect(card.locator(f"input[data-mac='{hidden}']")).to_be_checked()
+    card.locator("[data-network]").nth(2).get_by_role("button", name="Remove network").click()
+    expect(names).to_have_count(2)
+    card.locator("[data-filter]").fill("no such network")
+    expect(group).to_be_hidden()
+    page.set_viewport_size({"width": 320, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
 def _dismiss_notifications() -> None:
     from datetime import UTC, datetime
 
@@ -1150,7 +1210,13 @@ def _dismiss_notifications() -> None:
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
 def test_alerts_can_be_switched_configured_and_tested(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import EventSetting
+
     _dismiss_notifications()
+    with get_session(_engine) as session:
+        session.query(EventSetting).delete()  # the browser tests share one database
     page.goto(base_url)
     page.get_by_role("link", name="Alerts", exact=True).click()
     page.wait_for_url("**/alerts")
@@ -1175,10 +1241,11 @@ def test_alerts_can_be_switched_configured_and_tested(page: Page, base_url: str)
 
     twin = page.locator("#alert-evil_twin")
     twin.get_by_role("switch").click()  # needs a network name first
-    expect(twin.locator(".message")).to_contain_text("network name")
+    expect(twin.locator(".message")).to_contain_text("at least one network")
     expect(twin.get_by_role("switch")).not_to_be_checked()
     expect(twin.locator("details")).to_have_attribute("open", "")
-    twin.locator("[data-option='ssids'] textarea").fill("My Home, upstairs")
+    twin.get_by_role("button", name="Type a network (also hidden ones)").click()
+    twin.locator("[data-ssid]").fill("My Home, upstairs")
     twin.get_by_role("switch").click()
     expect(twin.locator(".message")).to_have_text("Switched on.")
 
