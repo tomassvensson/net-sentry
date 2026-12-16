@@ -50,6 +50,8 @@ FRITZBOX_QUERIES: tuple[tuple[str, str, dict[str, str]], ...] = (
     ("WANDSLInterfaceConfig:1", "GetInfo", {}),
     ("WANDSLInterfaceConfig:1", "GetStatisticsTotal", {}),
     ("WANDSLInterfaceConfig:1", "X_AVM-DE_GetDSLInfo", {}),
+    ("WANDSLInterfaceConfig:1", "X_AVM-DE_GetDSLDiagnoseInfo", {}),
+    ("WANCommonInterfaceConfig:1", "X_AVM-DE_GetAddonInfos", {}),
     ("WANDSLLinkConfig:1", "GetInfo", {}),
     ("WANDSLLinkConfig:1", "GetDSLLinkInfo", {}),
     ("WANDSLLinkConfig:1", "GetStatistics", {}),
@@ -160,6 +162,7 @@ _TECHNICAL_KEYS = _PRODUCT_KEYS | {
     "version",
     "firmwareversion",
     "firmware",
+    "devicefirmwareversion",
     "model",
     "manufacturer",
     "devicemanufacturer",
@@ -171,6 +174,8 @@ _TECHNICAL_KEYS = _PRODUCT_KEYS | {
     "extendno",
     "datapath",
     "profile",
+    "currentprofile",
+    "statuscode",
     "atucvendor",
     "aturvendor",
     "atuccountry",
@@ -220,7 +225,7 @@ _PLAIN_RE = re.compile(r"[A-Za-z0-9 ._+/!(),-]{1,40}")
 _NUMBERS_RE = re.compile(r"[-+]?\d+(?:\.\d+)?(?:(?:, ?|;|/| )[-+]?\d+(?:\.\d+)?)*")
 _LONG_NUMBER_RE = re.compile(r"\d{9,}")
 _COUNTER_KEY_RE = re.compile(
-    r"bytes|packets|octets|total|time|stamp|count|bps|rate|speed|received|sent|upload|download|connect|change|"
+    r"bytes|packets|octets|blocks|update$|total|time|stamp|count|bps|rate|speed|received|sent|upload|download|connect|change|"
     r"^rx|^tx|rx$|tx$"
 )
 _DATE_RE = re.compile(r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?(?:Z|[+-]\d\d:?\d\d)?)?|\d\d:\d\d(?::\d\d)?")
