@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from src.network_discovery import NetworkDevice
+from src.scan_health import report_failure
 
 logger = logging.getLogger(__name__)
 
@@ -61,12 +62,14 @@ def parse_dhcp_leases(
     path = Path(lease_file)
     if not path.exists():
         logger.warning("DHCP lease file not found: %s", lease_file)
+        report_failure("the DHCP lease file does not exist")
         return []
 
     try:
         raw = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         logger.exception("Could not read DHCP lease file: %s", lease_file)
+        report_failure("the DHCP lease file cannot be read")
         return []
 
     return _parse_lease_text(raw, active_only=active_only)

@@ -1,0 +1,109 @@
+"""The history pages, their API and the demo's history. All values are invented."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from src.api import app, get_db, set_engine
+from src.database import get_session
+from src.demo_history import DEMO_ROUTER, extend_history
+from src.history import queries
+from src.models import Base, Device, LineSample, WifiSample
+from tests.test_events_router import BOX
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+NOW = datetime(2030, 3, 4, 12, 0)
+MASTER, CLIENT, LINK_MAC, REPEATER = "02:00:5E:00:00:10", "02:00:5E:00:00:11", "02:00:5E:00:00:12", "02:00:5E:00:00:13"
+
+
+@pytest.fixture
+def engine():
+    made = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(made)
+    yield made
+    made.dispose()
+
+
+@pytest.fixture
+def session(engine) -> Generator[Session]:
+    with Session(engine) as opened:
+        yield opened
+
+
+# -- web ---------------------------------------------------------------------------------------------------------
+@pytest.fixture
+def client(engine) -> Generator[TestClient]:
+    from src.api import limiter
+
+    def override() -> Generator[Session]:
+        with get_session(engine) as opened:
+            yield opened
+
+    limiter.reset()
+    set_engine(engine)
+    app.dependency_overrides[get_db] = override
+    with TestClient(app, base_url="http://localhost") as made:
+        yield made
+    app.dependency_overrides.clear()
+    set_engine(None)
+
+
+@pytest.mark.parametrize("part", ["line", "traffic", "priority"])
+def test_history_api(client, part) -> None:
+    answer = client.get(f"/api/v1/history/{part}", params={"router": BOX, "hours": 24})
+    assert answer.status_code == 200
+    assert answer.json()["router"] == BOX
+    assert client.get(f"/api/v1/history/{part}", params={"router": BOX, "hours": 9999}).status_code == 422
+    assert client.get(f"/api/v1/history/{part}").status_code == 422
+
+
+def test_history_needs_a_login(client) -> None:
+    with patch("src.auth._auth_enabled", True):
+        for path in ("line", "traffic", "priority", f"devices/{CLIENT}"):
+            assert client.get(f"/api/v1/history/{path}", params={"router": BOX}).status_code == 401
+        page = client.get("/internet", follow_redirects=False)
+        assert page.status_code in (302, 303, 307, 401)
+        assert "data-history" not in page.text
+
+
+def test_pages(client, engine) -> None:
+    assert "There is no router history yet" in client.get("/internet").text
+    from src.api import _safe_local_redirect
+
+    assert _safe_local_redirect("/internet") == "/internet"
+    hostile = "<script>alert(1)</script>"
+    with get_session(engine) as session:
+        session.add(LineSample(router=hostile, at=NOW))
+        session.add(Device(mac_address=CLIENT, device_type="network"))
+    page = client.get("/internet").text
+    assert hostile not in page
+    assert "Traffic prioritization" in page
+    assert 'id="history"' not in client.get(f"/devices/{CLIENT}").text
+    with get_session(engine) as session:
+        session.add(WifiSample(router=BOX, mac_address=CLIENT, at=NOW, signal_dbm=-60))
+    assert 'id="history"' in client.get(f"/devices/{CLIENT}").text
+
+
+def test_demo_history_is_seeded_once_and_extended(session) -> None:
+    dataset = {"devices": [{"mac_address": f"02:00:5E:00:01:{i:02X}", "ip_address": "192.0.2.1"} for i in range(5)]}
+    extend_history(session, dataset, NOW)
+    session.flush()
+    seeded = session.query(LineSample).count()
+    extend_history(session, dataset, NOW + timedelta(seconds=20))
+    assert session.query(LineSample).count() == seeded
+    extend_history(session, dataset, NOW + timedelta(seconds=80))
+    session.flush()
+    assert session.query(LineSample).count() == seeded + 1
+    assert queries.routers(session) == [DEMO_ROUTER]
+    found = queries.priority_history(session, DEMO_ROUTER, 24, NOW)
+    assert round(sum(found["share_percent"].values())) == 100

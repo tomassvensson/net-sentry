@@ -161,7 +161,7 @@ def test_asus_dump_logs_in_once_masks_and_logs_out(net):
         "192.168.50.151",
     )
     assert clients["maclist"] == ["DC:E5:5B:00:00:01"]
-    assert "public-ip-1" in calls["wanlink()"]["data"] and "84.12.34.56" not in calls["wanlink()"]["data"]
+    assert calls["wanlink()"]["data"] == {"wanlink_status": "1", "wanlink_ipaddr": "public-ip-1"}
     assert calls["nvram_get(productid)"]["data"] == {"productid": "XT8"}
     assert calls["uptime()"]["ok"] is False
     paths = [urlparse(c.url).path for c in sent_net.calls]
@@ -198,6 +198,159 @@ def test_masker_keeps_private_addresses_and_product_names():
     assert data["IPAddress"] == "192.168.178.20" and data["link"] == "fe80::1" and data["time"] == "12:24:44"
     assert data["NewExternalIPv6Address"] == "public-ip-1"
     assert data["macs"] == ["AA:BB:CC:00:00:01", "AA:BB:CC:00:00:01", "11:22:33:00:00:02"]
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "secret"),
+    [
+        ("NewX_AVM-DE_HostListPath", "/devicehostlist.lua?sid=9c977765016899f8", "9c977765016899f8"),
+        ("sid", "9c977765016899f8", "9c977765016899f8"),
+        ("HostName", "Brians-Laptop", "Brians"),
+        ("HostName", "Rachels-iPhone", "Rachels"),
+        ("HostName", "brian", "brian"),
+        ("device_name", "Athena", "Athena"),
+        ("HostName", "Lanas-iPad", "Lanas"),
+        ("NewSSID", "WLAN-Mueller", "Mueller"),
+        ("NewSSID", "DSL", "DSL"),
+        ("ip", "fe80::3e22:fbff:fe10:2030", "fe10:2030"),
+        ("ip", "fd00::3e22:fbff:fe10:2030", "fe10:2030"),
+        ("NewMACAddress", "3C22FB102030", "102030"),
+        ("NewMACAddress", "442233105566", "105566"),
+        ("UDN", "uuid:75802409-bccb-40e7-8e6c-3C22FB102030", "102030"),
+        ("DeviceType", "Phone-3C22FB102030", "102030"),
+        ("NewProvisioningCode", "000.044.004.000-CUST4711", "CUST4711"),
+        ("NewX_AVM-DE_URL", "https://q7x2kfake9.myfritz.net:47001", "q7x2kfake9"),
+        ("X_AVM-DE_InfoURL", "http://muellers-nas.fritz.box/", "muellers"),
+        ("NewLastAuthErrorInfo", "login 0012345678@t-online.de rejected", "0012345678"),
+        ("SomeNewField", "Familie Mueller", "Mueller"),
+        ("SomeNewField", "004915112345678", "15112345678"),
+        ("SomeNewField", 4915112345678, "15112345678"),
+        ("NewSerialNumber", 12345678, "12345678"),
+        ("NewExternalIPAddress", "84.12.34.56", "84.12.34.56"),
+        ("NewIPv6Prefix", "2a02:8070:1234:5600::/56", "1234:5600"),
+        ("", "<List><HostName>Annas-iPhone</HostName>", "Annas"),
+    ],
+)
+def test_masker_hides_what_identifies_people(key, value, secret):
+    assert secret not in json.dumps(Masker().data({key: value} if key else value))
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("NewDownstreamCurrRate", "292032"),
+        ("NewDownstreamNoiseMargin", "70"),
+        ("NewFECErrors", "1234567"),
+        ("NewX_AVM-DE_TotalBytesSent64", "123456789012"),
+        ("Newds_current_bps", "125000000,98000000,1200"),
+        ("NewLATNds", "7.1,11.9,19.4"),
+        ("NewATUCVendor", "BDCM"),
+        ("NewDataPath", "Fast"),
+        ("NewProfile", "35b"),
+        ("NewDSLDiagnoseState", "DONE_CABLE_OK"),
+        ("NewStatus", "Up"),
+        ("NewWANAccessType", "X_AVM-DE_DSL"),
+        ("NewLastConnectionError", "ERROR_NONE"),
+        ("NewDefaultConnectionService", "1.1.WANPPPConnection.1"),
+        ("NewSoftwareVersion", "268.08.20"),
+        ("NewStandard", "be"),
+        ("NewBeaconType", "11iandWPA3"),
+        ("NewInterfaceType", "802.11"),
+        ("NewIPAddress", "192.168.178.20"),
+        ("NewCurrentLocalTime", "2026-12-16T09:40:00+01:00"),
+        ("name", "AP:5G:0"),
+        ("node_1_uid", "n-12"),
+        ("last_connected", 1797400000),
+        ("cur_data_rate_rx", 866000),
+        ("is_meshed", True),
+        ("NewProtocol", "TCP"),
+        ("NewReceiveBlocks", "1234567890"),
+        ("NewCurrentProfile", "17a"),
+        ("status_code", "SUCCESS"),
+        ("last_update", 1797400000000),
+        ("NewExternalPort", "51820"),
+        ("NewInternalClient", "192.168.178.20"),
+    ],
+)
+def test_masker_keeps_what_line_quality_needs(key, value):
+    assert Masker().data({key: value}) == {key: value}
+
+
+def test_the_configured_router_name_and_host_stay_out_of_the_file(net):
+    from dataclasses import replace
+
+    net(_fritz)
+    router = replace(FRITZ, name="Familie Mueller")
+    assert "Mueller" not in json.dumps(dump_router(router))
+
+
+def test_wrong_password_is_tried_once(net):
+    sent_net = net(lambda call: (200, TR64DESC) if call.url.endswith("tr64desc.xml") else (401, b""))
+    with pytest.raises(RouterError, match="login failed"):
+        dump_router(FRITZ)
+    assert sum(1 for call in sent_net.calls if not call.url.endswith("tr64desc.xml")) <= 2  # one query
+
+
+def test_dump_queries_for_exposure_and_dns_only_read():
+    actions = {f"{service}#{action}" for service, action, _ in FRITZBOX_QUERIES}
+    for wanted in (
+        "WANPPPConnection:1#GetGenericPortMappingEntry",
+        "WANIPConnection:1#GetGenericPortMappingEntry",
+        "X_AVM-DE_UPnP:1#GetInfo",
+        "X_AVM-DE_RemoteAccess:1#GetInfo",
+        "WANPPPConnection:1#X_GetDNSServers",
+    ):
+        assert wanted in actions
+    assert all(re.fullmatch(r"(?:X_(?:AVM-DE_)?)?Get\w+", action) for _, action, _ in FRITZBOX_QUERIES)
+
+
+def test_port_mapping_description_is_masked():
+    assert "Anna" not in json.dumps(Masker().data({"NewPortMappingDescription": "Annas WireGuard"}))
+
+
+def test_digest_login_sends_a_wrong_password_once():
+    import threading
+    from dataclasses import replace
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from src.routers import fritzbox
+
+    attempts = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802 - name required by http.server
+            self.rfile.read(int(self.headers["Content-Length"]))
+            if self.headers.get("Authorization"):
+                attempts.append(1)
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Digest realm="HTTPS Access", nonce="n", qop="auth"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        router = replace(FRITZ, url=f"http://127.0.0.1:{server.server_port}")
+        with pytest.raises(RouterError, match="login failed"):
+            fritzbox._soap(router, router.url, "GetInfo")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert attempts == [1]
+
+
+def test_cli_works_without_a_config_file(net, tmp_path, monkeypatch, capsys):
+    net(_fritz)
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: "secret-password")
+    monkeypatch.setattr(cli, "load_config", lambda path=None: pytest.fail("no config file is needed"))
+    arguments = ["--fritzbox", "http://fritz.box:49000", "--user", "someone", "--dump", "--out", str(tmp_path)]
+    assert cli.main(arguments) == 0
+    (path,) = tmp_path.glob("router-dump-fritz-box-*.json")
+    saved = path.read_text(encoding="utf-8")
+    assert "secret-password" not in saved and "someone" not in saved and "sid=abc" not in saved
 
 
 def test_cli_writes_a_dump_file(net, tmp_path, monkeypatch, capsys):

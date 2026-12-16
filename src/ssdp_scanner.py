@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 
 from src.oui_lookup import is_randomized_mac, lookup_vendor, normalize_mac
 from src.platform_utils import console_encoding, multicast_interface_addresses, open_multicast_socket
+from src.scan_health import report_failure
 
 logger = logging.getLogger(__name__)
 
@@ -62,12 +63,18 @@ def scan_ssdp_devices(timeout: float = _SSDP_TIMEOUT) -> list[SsdpDevice]:
 
     interfaces: list[str | None] = list(multicast_interface_addresses()) or [None]
     sockets = [sock for sock in (open_multicast_socket(interface, ttl=2) for interface in interfaces) if sock]
+    if not sockets:
+        report_failure("could not open a multicast socket")
+    sent = 0
     try:
         for sock in sockets:
             try:
                 sock.sendto(_MSEARCH_MSG.encode("utf-8"), (_SSDP_ADDR, _SSDP_PORT))
+                sent += 1
             except OSError:
                 logger.debug("Failed to send SSDP M-SEARCH", exc_info=True)
+        if sockets and not sent:
+            report_failure("could not send the SSDP search on any interface")
         # Replies queue up on each socket, so only the first needs the full wait.
         for index, sock in enumerate(sockets):
             sock.settimeout(timeout if index == 0 else _DRAIN_TIMEOUT)

@@ -21,6 +21,7 @@ from typing import Any, Literal
 
 from src.oui_lookup import is_randomized_mac, lookup_vendor, normalize_mac
 from src.platform_utils import console_encoding
+from src.scan_health import report_failure
 
 logger = logging.getLogger(__name__)
 
@@ -163,6 +164,8 @@ def _scan_windows_bluetooth_devices() -> list[BluetoothDevice]:
     if result.returncode != 0:
         stderr = result.stderr.strip() if result.stderr else ""
         logger.warning("Bluetooth scan had warnings: %s", stderr)
+        if not result.stdout.strip():
+            report_failure(f"PowerShell failed (exit code {result.returncode}): {stderr}")
 
     return _parse_bt_output(result.stdout)
 
@@ -197,9 +200,11 @@ def scan_ble_devices(
         discovered_devices = _run_ble_discovery(timeout_seconds, scanning_mode=scanning_mode)
     except ImportError:
         logger.info("Skipping BLE scan: bleak is not installed")
+        report_failure("bleak is not installed")
         return []
     except Exception as exc:
         logger.warning("Skipping BLE scan: %s", exc)
+        report_failure(f"BLE scan failed: {exc}")
         return []
 
     devices = _parse_ble_discovery_results(discovered_devices)
@@ -338,6 +343,7 @@ def _parse_bt_output(output: str) -> list[BluetoothDevice]:
     except json.JSONDecodeError:
         logger.warning("Failed to parse Bluetooth scan output as JSON.")
         logger.debug("Raw output: %s", output[:500])
+        report_failure("the Bluetooth scan returned unreadable output")
         return []
 
     # Ensure we have a list

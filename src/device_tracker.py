@@ -123,6 +123,11 @@ def update_visibility(
     """
     cutoff = scan_time - timedelta(seconds=gap_seconds)
 
+    # A merged record that is seen by itself again must not stay hidden.
+    merged = session.query(Device).filter(Device.mac_address == mac_address, Device.merged_into.is_not(None)).first()
+    if merged is not None:
+        merged.merged_into = None
+
     # Find the most recent open window for this device
     window = (
         session.query(VisibilityWindow)
@@ -248,7 +253,12 @@ def get_all_devices_with_latest_window(
     Returns:
         List of (Device, VisibilityWindow or None) tuples.
     """
-    devices = session.query(Device).order_by(Device.device_type, Device.mac_address).all()
+    devices = (
+        session.query(Device)
+        .filter(Device.merged_into.is_(None))
+        .order_by(Device.device_type, Device.mac_address)
+        .all()
+    )
     results: list[tuple[Device, VisibilityWindow | None]] = []
 
     for device in devices:

@@ -21,6 +21,7 @@ import re
 import socket
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -396,6 +397,7 @@ def test_every_main_heading_toggles_sort_direction(page: Page, base_url: str):
     page.goto(base_url)
     columns = [
         "mac",
+        "ip",
         "type",
         "category",
         "name",
@@ -896,6 +898,443 @@ def test_automatic_refresh_waits_while_the_table_is_in_use(page: Page, base_url:
     expect(first).to_have_text("Idle refresh device")
 
 
+def _shown_time(page: Page, element_id: str) -> datetime:
+    return datetime.fromisoformat(page.locator(f"#{element_id}").get_attribute("datetime"))
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_refresh_times_follow_timer_button_and_failures(page: Page, base_url: str) -> None:
+    page.clock.install()
+    page.goto(base_url)
+    last, next_ = page.locator("#table-refreshed"), page.locator("#table-next-refresh")
+    expect(last).to_have_text(re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$"))
+    expect(next_).to_have_text(re.compile(r"^~\d\d:\d\d:\d\d \(in \d+ s\)$"))
+    loaded, due = _shown_time(page, "table-refreshed"), _shown_time(page, "table-next-refresh")
+    assert 28 <= (due - loaded).total_seconds() <= 31
+
+    page.clock.fast_forward(10_000)
+    page.get_by_role("button", name="Refresh", exact=True).click()
+    expect(last).not_to_have_attribute("datetime", re.compile(re.escape(loaded.isoformat()[:19])))
+    clicked = _shown_time(page, "table-refreshed")
+    assert (clicked - loaded).total_seconds() >= 9
+    assert abs((_shown_time(page, "table-next-refresh") - due).total_seconds()) < 1  # the timer does not restart
+
+    shown = last.inner_text()
+    page.route("**/api/v1/devices-table*", lambda route: route.fulfill(status=503, body="down"))
+    page.clock.fast_forward(21_000)
+    expect(page.locator("#request-error")).to_be_visible()
+    expect(last).to_have_text(shown)
+    assert _shown_time(page, "table-next-refresh") > due
+    page.unroute("**/api/v1/devices-table*")
+    page.clock.fast_forward(31_000)
+    expect(last).not_to_have_text(shown)
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_next_refresh_estimate_allows_for_table_use(page: Page, base_url: str) -> None:
+    _seed_presence("02:E2:E1:00:00:01", "Estimate device")
+    page.clock.install()
+    page.goto(base_url)
+    next_ = page.locator("#table-next-refresh")
+    idle_due = _shown_time(page, "table-next-refresh")
+    page.locator("#device-table-body tr").first.hover()
+    page.clock.run_for(1000)
+    held_due = _shown_time(page, "table-next-refresh")
+    assert 25 <= (held_due - idle_due).total_seconds() <= 40  # a minute after the activity
+
+    page.locator("button.trust-icon[data-status-mac]").first.click()
+    expect(next_).to_have_text("after the menu closes")
+    page.keyboard.press("Escape")
+    expect(next_).to_contain_text("(in ")
+    page.mouse.move(5, 5)  # off the table: back to the timer
+    expect(next_).to_have_attribute("datetime", re.compile(r".+"))
+    assert abs((_shown_time(page, "table-next-refresh") - idle_due).total_seconds()) < 1
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_back_keeps_the_time_the_rows_were_refreshed(page: Page, base_url: str) -> None:
+    mac = "02:E2:E1:00:00:02"
+    _seed_presence(mac, "Refresh time device")
+    page.goto(base_url)
+    shown = page.locator("#table-refreshed").inner_text()
+    time.sleep(1.1)  # so a newly taken time would differ
+    page.locator(f"#device-table-body a[href='/devices/{mac}']").click()
+    page.wait_for_url(f"**/devices/{mac}")
+    page.go_back()
+    expect(page.locator("#table-refreshed")).to_have_text(shown)
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("width", [320, 390, 900, 1024, 1280, 1440, 1920])
+def test_paused_message_does_not_move_the_table(page: Page, base_url: str, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 900})
+    page.clock.install()
+    page.goto(base_url)
+    paused = page.locator("#refresh-paused")
+    expect(paused).to_be_hidden()
+    top = "document.querySelector('.table-scroll').getBoundingClientRect().top + scrollY"
+    page.locator("#device-table-body tr").first.hover()
+    before = page.evaluate(top)
+    page.clock.fast_forward(31_000)
+    expect(paused).to_be_visible()
+    assert page.evaluate(top) == before
+    page.mouse.move(5, 5)
+    expect(paused).to_be_hidden()
+    assert page.evaluate(top) == before
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_back_ignores_saved_rows_with_other_columns(page: Page, base_url: str) -> None:
+    mac = "02:E2:E1:00:00:03"
+    _seed_presence(mac, "Column change device")
+    page.goto(base_url)
+    page.locator(f"#device-table-body a[href='/devices/{mac}']").click()
+    page.wait_for_url(f"**/devices/{mac}")
+    page.evaluate(
+        """() => {
+            const saved = JSON.parse(sessionStorage.getItem('ns-device-table'));
+            saved.columns = 13;
+            saved.html = '<tr><td>rows from an older version</td></tr>';
+            sessionStorage.setItem('ns-device-table', JSON.stringify(saved));
+        }"""
+    )
+    page.go_back()
+    expect(page.locator("#device-table-body")).to_contain_text("Column change device")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_nearby_notifications_can_be_set_up_tested_and_switched_off(page: Page, base_url: str) -> None:
+    page.goto(f"{base_url}/nearby")
+    state = page.locator("#nearby-notify-state")
+    expect(state).to_have_text("off")
+    page.get_by_role("button", name="Send test notification").click()
+    expect(page.locator("#nearby-notify-message")).to_contain_text("pop-up: shown")
+    toast = page.locator(".ns-toast.ns-nearby_test")
+    expect(toast).to_contain_text("Test notification for nearby devices")
+    expect(toast.locator("a")).to_have_attribute("href", "/nearby")
+    toast.locator(".ns-close").click()
+
+    page.locator("input[name='ntfy_topic']").fill("example-topic")  # saved only: nothing is sent to it
+    expect(page.locator("input[value='ntfy']")).to_be_checked()
+    page.locator("input[name='away_minutes']").fill("9")
+    page.get_by_role("button", name="Turn on notifications").click()
+    expect(state).to_have_text("🔔 on")
+    expect(page.locator("input[name='away_minutes']")).to_have_value("9")
+    expect(page.locator("input[name='ntfy_topic']")).to_have_value("example-topic")
+    page.set_viewport_size({"width": 320, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+    page.get_by_role("button", name="Turn off").click()
+    expect(state).to_have_text("off")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_one_nearby_device_can_have_its_own_settings_or_none(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import NearbyDevice
+
+    identity, now = "f" * 64, datetime.now(UTC)
+    with get_session(_engine) as session:
+        details = {"source": "Bluetooth", "name": "Own settings speaker", "scan_count": 1}
+        session.add(NearbyDevice(identity=identity, first_seen=now, last_seen=now, **details))
+    page.goto(f"{base_url}/nearby")
+    page.get_by_role("link", name="Own settings speaker").click()
+    page.wait_for_url(f"**/nearby/{identity}")
+    expect(page.locator("#nearby-own input[name='away_minutes']")).to_be_disabled()
+    page.get_by_role("radio", name="Own settings for this device").check()
+    expect(page.locator("#nearby-own input[name='away_minutes']")).to_be_enabled()
+    page.locator("input[name='away_minutes']").fill("17")
+    page.get_by_role("button", name="Send test notification").click()
+    expect(page.locator(".ns-toast.ns-nearby_test")).to_contain_text("Own settings speaker")
+    page.locator(".ns-toast.ns-nearby_test .ns-close").click()
+    with page.expect_navigation():
+        page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.get_by_role("radio", name="Own settings for this device")).to_be_checked()
+    expect(page.locator("input[name='away_minutes']")).to_have_value("17")
+
+    page.get_by_role("radio", name="Never notify about this device").check()
+    with page.expect_navigation():
+        page.get_by_role("button", name="Save", exact=True).click()
+    expect(page.locator("#nearby-own input[name='away_minutes']")).to_be_disabled()
+    page.set_viewport_size({"width": 320, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.get_by_role("link", name="Back to nearby devices").click()
+    expect(page.locator("tr", has_text="Own settings speaker").locator(".notify-mode")).to_have_text("🔕 Never")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_compact_columns(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    long_ip = "2001:db8:1234:5678:3e22:fbff:fe10:2030"
+    with get_session(_engine) as session:
+        session.add(Device(mac_address="02:E2:E1:00:00:04", device_type="network", ip_address=long_ip))
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"{base_url}/?sort=last_seen&order=desc")
+    heading = "thead th:has(a[href*='sort={}&'])"
+    expect(page.get_by_role("link", name="ST: status")).to_have_text("ST")
+    limits = {"status": 60, "type": 70, "ip": 165, "last_seen": 75, "first_seen": 75, "ping_loss": 80}
+    for key, limit in limits.items():
+        assert page.locator(heading.format(key)).bounding_box()["width"] <= limit, key
+    icon = page.locator("#device-table-body .type-icon").first
+    expect(icon).to_have_attribute("title", re.compile(r".+"))
+    assert icon.locator("svg").bounding_box()["width"] > 8
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_type_icons_are_centred_like_status_icons(page: Page, base_url: str, scheme: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    mac = "02:E2:E1:00:00:05"
+    with get_session(_engine) as session:
+        if session.query(Device).filter_by(mac_address=mac).first() is None:
+            session.add(Device(mac_address=mac, device_type="network"))
+    page.emulate_media(color_scheme=scheme)
+    page.goto(base_url)
+    measured = page.evaluate(
+        """() => {
+            const box = e => e.getBoundingClientRect();
+            const middle = r => [r.x + r.width / 2, r.y + r.height / 2];
+            const status = box(document.querySelector('#device-table-body button.trust-icon'));
+            const offsets = [], sizes = [];
+            for (const icon of document.querySelectorAll('#device-table-body .type-icon')) {
+                const outer = middle(box(icon)), inner = middle(box(icon.querySelector('svg')));
+                offsets.push(Math.abs(outer[0] - inner[0]), Math.abs(outer[1] - inner[1]));
+                sizes.push(Math.abs(box(icon).width - status.width), Math.abs(box(icon).height - status.height));
+            }
+            const drawings = [...document.querySelectorAll('symbol[id^="type-"] path')].map(path => {
+                const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+                const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+                group.append(path.cloneNode());
+                svg.append(group);
+                document.body.append(svg);
+                const b = group.getBBox();
+                svg.remove();
+                return Math.max(Math.abs(b.x + b.width / 2 - 8), Math.abs(b.y + b.height / 2 - 8));
+            });
+            return {offset: Math.max(...offsets), size: Math.max(...sizes), drawing: Math.max(...drawings)};
+        }"""
+    )
+    assert measured["offset"] <= 0.5 and measured["size"] <= 0.5 and measured["drawing"] <= 0.1, measured
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_networks_are_picked_typed_edited_and_removed(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    _dismiss_notifications()
+    first, second, hidden = "02:E2:E2:00:00:01", "02:E2:E2:00:00:02", "02:E2:E2:00:00:03"
+    with get_session(_engine) as session:
+        for mac, name in ((first, "Picker Home"), (second, "Picker Home"), (hidden, "<Hidden>")):
+            if session.query(Device).filter_by(mac_address=mac).first() is None:
+                session.add(Device(mac_address=mac, device_type="wifi_ap", ssid=name))
+    page.goto(f"{base_url}/alerts")
+    card = page.locator("#alert-evil_twin")
+    card.locator("summary").click()
+    for button in card.get_by_role("button", name="Remove network").all()[::-1]:
+        button.click()
+    names = card.locator("[data-ssid]")
+
+    group = card.locator(".seen-network", has_text="Picker Home")
+    group.locator("input[data-all]").check()
+    expect(names).to_have_count(1)
+    expect(names.first).to_have_value("Picker Home")
+    expect(card.locator("[data-ap]")).to_have_count(2)
+
+    card.locator(f"input[data-mac='{hidden}']").check()
+    expect(names).to_have_count(2)
+    expect(names.nth(1)).to_be_focused()
+    names.nth(1).fill("Picker Secret")
+
+    card.get_by_role("button", name="Type a network (also hidden ones)").click()
+    names.nth(2).fill("Picker Typed")
+    card.locator("[data-network]").nth(2).get_by_role("button", name="Add MAC address").click()
+    card.locator("[data-network]").nth(2).locator("[data-ap]").fill("02-e2-e2-00-00-09")
+
+    card.locator(f"input[data-mac='{second}']").uncheck()
+    expect(card.locator("[data-ap]")).to_have_count(3)
+    assert group.locator("input[data-all]").evaluate("box => box.indeterminate")
+
+    card.get_by_role("button", name="Save options").click()
+    expect(card.locator(".message")).to_contain_text("Saved")
+    saved = page.evaluate("fetch('/api/v1/alerts').then(response => response.json())")
+    options = next(item["options"] for item in saved["alerts"] if item["key"] == "evil_twin")
+    assert options["networks"] == [
+        {"ssid": "Picker Home", "aps": [first]},
+        {"ssid": "Picker Secret", "aps": [hidden]},
+        {"ssid": "Picker Typed", "aps": ["02:E2:E2:00:00:09"]},
+    ]
+    page.reload()
+    card.locator("summary").click()
+    expect(card.locator(f"input[data-mac='{hidden}']")).to_be_checked()
+    card.locator("[data-network]").nth(2).get_by_role("button", name="Remove network").click()
+    expect(names).to_have_count(2)
+    card.locator("[data-filter]").fill("no such network")
+    expect(group).to_be_hidden()
+    page.set_viewport_size({"width": 320, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def _dismiss_notifications() -> None:
+    from datetime import UTC, datetime
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Notification
+
+    with get_session(_engine) as session:
+        unread = session.query(Notification).filter(Notification.read_at.is_(None))
+        unread.update({Notification.read_at: datetime.now(UTC).replace(tzinfo=None)}, synchronize_session=False)
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_alerts_can_be_switched_configured_and_tested(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import EventSetting
+
+    _dismiss_notifications()
+    with get_session(_engine) as session:
+        session.query(EventSetting).delete()  # the browser tests share one database
+    page.goto(base_url)
+    page.get_by_role("link", name="Alerts", exact=True).click()
+    page.wait_for_url("**/alerts")
+    expect(page.get_by_role("switch")).to_have_count(22)
+    card = page.locator("#alert-new_port")
+    switch = card.get_by_role("switch")
+    switch.click()
+    expect(card.locator(".message")).to_have_text("Switched on.")
+    card.locator("summary").click()
+    card.locator("[data-option='rescan_hours'] input").fill("12")
+    card.locator("[data-option='priority'] select").select_option(label="Urgent")
+    card.get_by_role("button", name="Save options").click()
+    expect(card.locator(".message")).to_have_text("Saved.")
+    card.get_by_role("button", name="Send test").click()
+    toast = page.locator(".ns-toast.ns-alert_new_port")
+    expect(toast).to_contain_text("Test: New open port")
+    toast.locator(".ns-close").click()
+    page.reload()
+    expect(switch).to_be_checked()
+    card.locator("summary").click()
+    expect(card.locator("[data-option='rescan_hours'] input")).to_have_value("12")
+
+    twin = page.locator("#alert-evil_twin")
+    twin.get_by_role("switch").click()  # needs a network name first
+    expect(twin.locator(".message")).to_contain_text("at least one network")
+    expect(twin.get_by_role("switch")).not_to_be_checked()
+    expect(twin.locator("details")).to_have_attribute("open", "")
+    twin.get_by_role("button", name="Type a network (also hidden ones)").click()
+    twin.locator("[data-ssid]").fill("My Home, upstairs")
+    twin.get_by_role("switch").click()
+    expect(twin.locator(".message")).to_have_text("Switched on.")
+
+    page.locator("#alerts-enabled").click()
+    expect(page.locator("#alerts-active")).to_have_text("Paused")
+    page.locator("#alerts-enabled").click()
+    expect(page.locator("#alerts-active")).to_have_text("2 of 21 switched on")
+    page.set_viewport_size({"width": 320, "height": 800})
+    for other in page.locator("[data-alert] summary").all():
+        if not other.evaluate("e => e.parentElement.open"):
+            other.click()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    for changed, box in ((card, switch), (twin, twin.get_by_role("switch"))):
+        box.click()
+        expect(changed.locator(".message")).to_have_text("Switched off.")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("width", [320, 390, 900, 1280, 1440])
+@pytest.mark.parametrize("cause", ["scan", "refresh"])
+def test_page_messages_do_not_move_the_table(page: Page, base_url: str, width: int, cause: str) -> None:
+    if width < 700:
+        _dismiss_notifications()  # on a phone the pop-ups use the whole width; wider screens must cope with them
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(base_url)
+    top = "document.querySelector('.table-scroll').getBoundingClientRect().top + scrollY"
+    before = page.evaluate(top)
+    failed = {"status": 503, "content_type": "application/json", "body": '{"detail": "Try later"}'}
+    if cause == "scan":
+        page.route("**/api/v1/port-scan?*", lambda route: route.fulfill(**failed))
+        page.route(
+            "**/api/v1/port-scan",
+            lambda route: (
+                route.fulfill(**failed)
+                if route.request.method == "POST"
+                else route.fulfill(content_type="application/json", body='{"state": "idle"}')
+            ),
+        )
+        page.evaluate("document.querySelector('[data-port-scan]').click()")
+        message = page.locator("#port-scan-status")
+        expect(message).to_contain_text("Try later")
+    else:
+        page.route("**/api/v1/devices-table*", lambda route: route.fulfill(**failed))
+        page.locator("#device-refresh").click()
+        message = page.locator("#request-error")
+        expect(message).to_be_visible()
+    assert page.evaluate(top) == before
+    message.locator("xpath=..").get_by_role("button").click()
+    if cause == "scan":
+        expect(message).to_have_text("")
+    else:
+        expect(message).to_have_count(0)
+    assert page.evaluate(top) == before
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_toasts_keep_their_coloured_edge_in_the_light_theme(page: Page, base_url: str) -> None:
+    page.emulate_media(color_scheme="light")
+    page.goto(base_url)
+    edge = page.evaluate(
+        """() => ['ns-left', 'ns-arrived', 'ns-nearby_visible', 'ns-alert', 'ns-alert-high'].map(kind => {
+            const toast = document.createElement('div');
+            toast.className = 'ns-toast ' + kind;
+            document.body.append(toast);
+            const colour = getComputedStyle(toast).borderLeftColor;
+            toast.remove();
+            return colour;
+        })"""
+    )
+    assert len(set(edge)) == 5 and "rgb(221, 221, 221)" not in edge
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_not_set_status_has_no_white_box_in_the_dark_theme(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    with get_session(_engine) as session:
+        session.add(Device(mac_address="02:E2:E1:00:00:06", device_type="network"))
+    page.emulate_media(color_scheme="dark")
+    page.goto(base_url)
+    box = page.locator("button.trust-tone-unset").first
+    assert box.evaluate("e => getComputedStyle(e).backgroundColor") == "rgba(0, 0, 0, 0)"
+
+
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
 def test_device_page_shows_identification_sources(page: Page, base_url: str) -> None:
@@ -989,3 +1428,135 @@ def test_device_page_suggests_the_same_device_under_an_older_mac(page: Page, bas
     expect(card.get_by_role("link", name="Old private address")).to_have_attribute("href", f"/devices/{old}")
     expect(card).to_contain_text("same ping TTL (17)")
     expect(card).to_contain_text("stopped being seen 60 min before")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_saving_the_missing_settings_switches_the_alert_on(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import EventSetting
+
+    def reset() -> None:
+        with get_session(_engine) as session:
+            session.query(EventSetting).delete()  # the browser tests share one database
+
+    def add_network(name: str) -> None:
+        twin.get_by_role("button", name="Type a network (also hidden ones)").click()
+        twin.locator("[data-ssid]").last.fill(name)
+
+    reset()
+    try:
+        page.goto(f"{base_url}/alerts")
+        twin = page.locator("#alert-evil_twin")
+        toggle = twin.get_by_role("switch")
+        message = twin.locator(".message")
+        save = twin.get_by_role("button", name="Save options")
+
+        toggle.click()
+        expect(message).to_contain_text("at least one network")
+        expect(toggle).not_to_be_checked()
+        add_network("Auto Home")
+        save.click()
+        expect(message).to_have_text("Saved and switched on.")
+        expect(toggle).to_be_checked()
+        expect(page.locator("#alerts-active")).to_have_text("1 of 21 switched on")
+        page.reload()
+        expect(toggle).to_be_checked()
+
+        # Switched off on purpose: saving must not switch it on again, also not after a reload.
+        toggle.click()
+        expect(message).to_have_text("Switched off.")
+        twin.locator("summary").click()
+        add_network("Auto Other")
+        save.click()
+        expect(message).to_have_text("Saved. This alert is switched off.")
+        page.reload()
+        expect(toggle).not_to_be_checked()
+
+        # Filling in what was missing is enough, without touching the switch first.
+        reset()
+        page.reload()
+        twin.locator("summary").click()
+        add_network("Auto First")
+        save.click()
+        expect(message).to_have_text("Saved and switched on.")
+        expect(toggle).to_be_checked()
+
+        # Any alert whose switching-on failed on its options finishes it on Save.
+        ports = page.locator("#alert-new_port")
+        ports.locator("summary").click()
+        hours = ports.locator("[data-option='rescan_hours'] input")
+        hours.fill("999999")
+        ports.get_by_role("switch").click()
+        expect(ports.get_by_role("switch")).not_to_be_checked()
+        hours.fill("12")
+        ports.get_by_role("button", name="Save options").click()
+        expect(ports.locator(".message")).to_have_text("Saved and switched on.")
+        expect(ports.get_by_role("switch")).to_be_checked()
+    finally:
+        reset()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_internet_history_and_prioritization(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, LineSample, PriorityPeriod, TrafficHour, WifiSample
+
+    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    mac, router = "02:E2:E1:00:00:07", "E2E router"
+    with get_session(_engine) as session:
+        session.add(Device(mac_address=mac, device_type="network", device_name="History <b>device</b>"))
+        for minute in range(0, 90, 5):
+            at = now - timedelta(minutes=minute)
+            session.add(
+                LineSample(
+                    router=router,
+                    at=at,
+                    online=minute not in (30, 35),
+                    rate_down_kbit=100000,
+                    crc_errors=200 - minute,
+                    prio_realtime_bps=200000,
+                    prio_high_bps=0,
+                    prio_default_bps=700000,
+                    prio_low_bps=100000,
+                )
+            )
+            session.add(WifiSample(router=router, mac_address=mac, at=at, signal_dbm=-57, speed_down_kbit=866000))
+        hour = now.replace(minute=0, second=0)
+        session.add(TrafficHour(router=router, subject=mac, hour=hour, down_bytes=5_000_000_000, up_bytes=300_000_000))
+        started = now - timedelta(hours=1)
+        session.add(PriorityPeriod(router=router, mac_address=mac, kind="active", start=started))
+    try:
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(base_url)
+        page.get_by_role("link", name="Internet", exact=True).click()
+        expect(page.locator("[data-tile=prio_default_bps] b")).to_have_text("70 %")
+        for table in ("traffic", "priority"):
+            expect(page.locator(f"[data-table={table}]")).to_contain_text("History <b>device</b>")
+        expect(page.locator("[data-table=events]")).to_contain_text("Outage")
+        chart = page.locator("[data-chart=classes]")
+        chart.locator("svg").focus()
+        expect(chart.locator(".chart-tip")).to_contain_text("Real-time")
+        chart.get_by_text("Show as table").click()
+        expect(chart.locator("table")).to_contain_text("700 kbit/s")
+        page.set_viewport_size({"width": 320, "height": 720})
+        page.wait_for_timeout(300)
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        page.select_option("[data-range]", "168")
+        expect(page.locator("[data-status]")).to_contain_text("Updated")
+        page.goto(f"{base_url}/devices/{mac}")
+        expect(page.locator("[data-tile=signal] b")).to_have_text("-57 dBm")
+        expect(page.locator("[data-chart=traffic] svg")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        assert errors == []
+    finally:
+        with get_session(_engine) as session:
+            for model in (LineSample, WifiSample, TrafficHour, PriorityPeriod):
+                session.query(model).filter_by(router=router).delete()
+            session.query(Device).filter_by(mac_address=mac).delete()

@@ -90,11 +90,60 @@ topology; ASUS: client lists, AiMesh nodes, WAN, load, firmware). Queries the mo
 as failed, which is useful too. It never asks for Wi-Fi passwords, configuration exports, phone books, call lists
 or user accounts. On ASUS it logs in once for the whole dump.
 
-Personal data is masked: MAC addresses keep their manufacturer half and get a running number
-(`DC:E5:5B:00:00:07`), names, SSIDs, serial numbers and user names become `name-01` etc. (the same value always
-gets the same placeholder), public IP addresses become `public-ip-1`; private addresses are kept. The FRITZ!Box
-event log is left out unless you add `--include-log` (it is free text and may contain names). Look through the
-file before sharing it. `--unmasked` keeps everything, for local use only; `--out DIR` chooses the directory.
+Without a config file, for one FRITZ!Box (asks for the password):
+
+```sh
+python -m src.routers --fritzbox http://fritz.box:49000 --user NAME --dump --out ~/fritzbox-dump
+```
+
+Masking works by allow-list: numbers (long ones only in counter, rate and time fields), dates, private IPv4
+addresses and short values of technical fields (status, type, standard, model, firmware) are kept. Everything
+else is replaced: MAC addresses keep their manufacturer half (`DC:E5:5B:00:00:07`), names, SSIDs, serial numbers
+and user names become `name-01`, other text `text-01` (the same value always gets the same placeholder), public
+IP addresses `public-ip-1`, unique-local and link-local IPv6 addresses with a device part `local-ip-1` and
+`link-local-ip-1`. Session ids are removed. Private IPv4 addresses and manufacturer prefixes stay, so still look
+through the file before sharing it. The event log is left out; with `--include-log` its text is **not** masked
+apart from addresses. `--unmasked` keeps everything, for local use only; `--out DIR` chooses the directory. A
+failed login stops the dump at once, so a typo does not get the user blocked.
+
+## What is polled for the alerts
+
+Only what the enabled alerts need: connection, uptime and DSL line every scan; port forwardings, remote access,
+DNS, mesh and guest list every five minutes. All are read-only. With `router_history.enabled: false` and no
+router alert switched on, nothing extra is asked.
+
+## What is polled for the history (FRITZ!Box)
+
+On by default whenever a FRITZ!Box is configured, independent of alerts, and read-only:
+
+| How often | What | TR-064 |
+|---|---|---|
+| Every scan | connection, uptimes, DSL rates, margins, attenuation and error counters | `GetStatusInfo`, `WANDSLInterfaceConfig` |
+| Every scan | measured throughput, byte totals | `GetCommonLinkProperties`, `GetTotalBytesReceived/Sent` |
+| Every scan | upload in four priority classes | `X_AVM-DE_GetOnlineMonitor` |
+| Every 5 minutes | Wi-Fi signal and link rate, byte counters per device | `X_AVM-DE_GetMeshListPath`, `X_AVM-DE_GetWLANDeviceListPath` |
+| Every 5 minutes | prioritized devices | `X_AVM-DE_GetHostListPath` |
+
+```yaml
+router_history:
+  enabled: true
+  line_days: 90      # 0 = forever
+  wifi_days: 30
+  traffic_days: 400  # also prioritization periods
+```
+
+What to know when reading the charts:
+
+- The first reading of a byte counter is only a starting point, so traffic starts one poll (5 minutes) after the
+  first. A counter that went down was reset and adds nothing.
+- Traffic per device is internet traffic as the router counts it, not traffic inside the LAN.
+- The link rate is what Wi-Fi negotiated, not a measured speed. A Wi-Fi 7 device with several links at once is
+  shown with all bands and the rate of its fastest link, not their sum.
+- Priority classes exist for the upload only; the router reports no split for the download. Which devices were
+  prioritized needs firmware that reports `X_AVM-DE_Priority` or `X_AVM-DE_TrafficPrioritization...` (AVM documented
+  the latter in June 2026). Its last 24 hours are backfilled on the first poll.
+- The public IP address is not stored. The history does hold when devices were online and how much they transferred:
+  treat the database accordingly.
 
 ## Adding another router type (contributors)
 

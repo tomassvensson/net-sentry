@@ -1,6 +1,6 @@
 /* Presence notification toasts: polls unread notifications and shows one toast per device.
  * A device's toast shows its newest change; earlier unread changes for it are in an expandable list.
- * Collector stop/start messages share one toast. Nothing is hidden: the stack scrolls when long. */
+ * Collector stop/start messages share one toast, and so do nearby-device messages. Each alert has its own. Nothing is hidden: the stack scrolls when long. */
 (() => {
     const POLL_MS = 15000;
     const FETCH_LIMIT = 200;
@@ -38,15 +38,21 @@
         return fmt(new Date(item.event_at || item.created_at));
     }
     function deviceLink(item, text) {
-        if (!item.mac_address) return el('span', '', text);
+        const nearby = item.kind.startsWith('nearby_') || item.kind.startsWith('alert_nearby_');
+        const alert = item.kind.startsWith('alert_');
+        if (!item.mac_address && !nearby && !alert) return el('span', '', text);
         const link = el('a', '', text);
-        link.href = '/devices/' + encodeURIComponent(item.mac_address) + '/timeline';
+        if (nearby) link.href = '/nearby';
+        else if (item.mac_address) link.href = '/devices/' + encodeURIComponent(item.mac_address) + '/timeline';
+        else link.href = '/alerts';
         return link;
     }
     function buildToast(key, items, keepOpen) {
         // items are oldest first; the newest is shown in full, earlier ones in an expandable list.
         const latest = items[items.length - 1];
-        const toast = el('div', 'ns-toast ns-' + latest.kind);
+        let classes = 'ns-toast ns-' + latest.kind;
+        if (latest.kind.startsWith('alert_')) classes += latest.priority >= 4 ? ' ns-alert-high' : ' ns-alert';
+        const toast = el('div', classes);
         const head = el('div', 'ns-head');
         const close = el('button', 'ns-close', '\u00d7');
         close.type = 'button';
@@ -107,7 +113,9 @@
         } catch (_) { return; }
         const groups = new Map();
         body.notifications.slice().reverse().forEach(item => {
-            const key = item.mac_address || 'collector';
+            // Alerts get their own toast, so a later "has left" cannot hide one under "earlier changes".
+            const key = item.kind.startsWith('alert_') ? item.kind + '|' + (item.mac_address || '')
+                : item.mac_address || (item.kind.startsWith('nearby_') ? 'nearby' : 'collector');
             if (!groups.has(key)) groups.set(key, []);
             groups.get(key).push(item);
         });

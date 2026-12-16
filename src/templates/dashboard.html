@@ -86,7 +86,7 @@
         .trust-icon { color: var(--text); display: inline-flex; align-items: center; justify-content: center; width: 1.25rem; height: 1.1rem; border-radius: 4px; font-size: 0.75rem; line-height: 1; text-decoration: none; border: 1px solid transparent; vertical-align: middle; }
         button.trust-icon { font-family: inherit; padding: 0; cursor: pointer; }
         button.trust-icon:focus-visible { outline: 2px solid #ffd54f; outline-offset: 1px; }
-        .trust-tone-unset { color: var(--text-dim); border-color: var(--border); border-style: dashed; }
+        .trust-tone-unset { background: transparent; color: var(--text-dim); border-color: var(--text-dim); border-style: dashed; }
         .trust-tone-good { background: rgba(76, 175, 80, 0.18); border-color: #4caf50; }
         .trust-tone-work { background: rgba(0, 150, 136, 0.18); border-color: #009688; }
         .trust-tone-group { background: rgba(156, 39, 176, 0.18); border-color: #ab47bc; }
@@ -105,7 +105,33 @@
         .status-menu-message { font-size: 0.75rem; color: var(--accent); padding: 0.3rem 0.3rem 0; }
         @media (max-width: 480px) { .status-menu-items { grid-template-columns: 1fr; } }
         .os-guess { color: var(--text-dim); font-style: italic; }
+        /* Space is kept while hidden, so showing the message cannot move the rows under the pointer. */
         .refresh-paused { font-size: 0.75rem; color: var(--text-dim); }
+        .refresh-paused[hidden] { display: block; visibility: hidden; }
+        @media (max-width: 700px) { .refresh-paused { order: 1; } }
+        .device-ip { font-variant-numeric: tabular-nums; }
+        .device-ip .ipv4 { display: block; }
+        .device-ip .ip-more { display: block; color: var(--text-dim); font-size: 0.75rem; }
+        /* As wide as the address, up to 16 characters: long ones wrap, preferably after a colon (<wbr>). */
+        .device-ip .ipv6 { display: block; width: max-content; max-width: 16ch; white-space: normal; overflow-wrap: anywhere; }
+        /* No wider than their content: these headings wrap between words. */
+        th.narrow { width: 1%; white-space: normal; vertical-align: middle; }
+        td.device-type { text-align: center; }
+        /* The same box as the Status icons. Not a .badge: that class would undo the centering. */
+        .type-icon { display: inline-flex; align-items: center; justify-content: center; width: 1.25rem; height: 1.1rem; border: 1px solid transparent; border-radius: 4px; color: var(--text); line-height: 1; vertical-align: middle; }
+        .type-tone-network { background: rgba(76, 175, 80, 0.18); border-color: #4caf50; }
+        .type-tone-wifi { background: rgba(33, 150, 243, 0.18); border-color: #2196f3; }
+        .type-tone-bluetooth { background: rgba(156, 39, 176, 0.18); border-color: #ab47bc; }
+        .type-tone-ssdp { background: rgba(255, 152, 0, 0.18); border-color: #ff9800; }
+        .type-tone-mdns { background: rgba(0, 150, 136, 0.18); border-color: #009688; }
+        .type-tone-netbios { background: rgba(126, 87, 194, 0.18); border-color: #7e57c2; }
+        .type-icon svg { display: block; flex: none; width: 0.8rem; height: 0.8rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+        .table-info { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1.5rem; font-size: 0.8rem; margin-bottom: 0.5rem; }
+        .refresh-times { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; font-variant-numeric: tabular-nums; }
+        /* Fixed widths: changing text must never re-wrap this line and move the rows under the pointer. */
+        .refresh-times time { display: inline-block; white-space: nowrap; }
+        #table-refreshed { width: 20ch; }
+        #table-next-refresh { width: 22ch; }
         td.device-status { text-align: center; width: 1%; white-space: nowrap; }
         .watch-bell { font-size: 0.7rem; margin-left: 0.15rem; vertical-align: middle; }
         td .btn { padding: 0.1rem 0.35rem; font-size: 0.75rem; white-space: nowrap; }
@@ -140,6 +166,9 @@
             letter-spacing: 0.05em;
             white-space: nowrap;
         }
+        .wifi-now, .wifi-now > span { display: block; white-space: nowrap; }
+        .wifi-now { font-size: 0.85em; line-height: 1.15; }
+        .wifi-speed { color: var(--text-dim); }
         .device-signal { text-align: right; font-variant-numeric: tabular-nums; }
         tr:hover { background: rgba(255,255,255,0.03); }
         .badge {
@@ -181,6 +210,7 @@
 </head>
 <body>
     {% include "demo_banner.html" %}
+    {% include "type_icons.html" %}
     <div class="header">
         <h1>Net Sentry Device Tracker</h1>
         <div class="stats">
@@ -192,9 +222,10 @@
         <div class="controls">
             <a class="btn" href="/radio" style="text-decoration:none;">Radio diagnostics</a>
             <a class="btn" href="/nearby" style="text-decoration:none;">Nearby devices</a>
+            <a class="btn" href="/internet" style="text-decoration:none;">Internet</a>
+            <a class="btn" href="/alerts" style="text-decoration:none;">Alerts</a>
             <button class="btn" data-port-scan="">Scan ports on all devices</button>
             <span class="refresh-indicator">Refreshing...</span>
-            <span id="refresh-paused" class="refresh-paused" role="status" title="The table updates once the pointer leaves it, or after a minute without activity" hidden>Updates paused while you use the table</span>
             <button class="btn" id="device-refresh" type="button">
                 Refresh
             </button>
@@ -207,15 +238,22 @@
 
     <main>
     <div class="container">
-        <p id="port-scan-status" role="status" aria-live="polite" style="margin-bottom:0.5rem;"></p>
-        <p style="font-size:0.8rem;margin-bottom:0.5rem;">TCP scans use the configured port list. Only devices with an IP address can be scanned.</p>
+        <div class="table-info">
+            <p>TCP scans use the configured port list. Only devices with an IP address can be scanned.</p>
+            <p class="refresh-times">
+                <span id="refresh-paused" class="refresh-paused" role="status" title="The table updates once the pointer leaves it, or after a minute without activity" hidden>Updates paused while you use the table</span>
+                <span title="When this table was last loaded from the server, in your local time. This is not the time of the last scan.">Last refreshed: <time id="table-refreshed">…</time></span>
+                <span title="Estimate. The table refreshes every 30 seconds, but waits while you use it: until the pointer leaves it, or after a minute without activity.">Next refresh: <time id="table-next-refresh">…</time></span>
+            </p>
+        </div>
         <div class="table-scroll" role="region" aria-label="Devices">
         <table>
             <thead>
                 <tr>
                     {% for key, label, description, initial_order in [
-                        ('status', 'Status', 'Sort by your device status (click an icon to change it)', 'desc'),
+                        ('status', 'ST', 'Status: sort by your device status (click an icon to change it)', 'desc'),
                         ('mac', 'MAC Address', 'Sort by MAC address', 'asc'),
+                        ('ip', 'IP address', 'Sort numerically by the first address shown: IPv4, otherwise IPv6. The device page lists all addresses', 'asc'),
                         ('type', 'Type', 'Sort by device type', 'asc'),
                         ('category', 'Category', 'Sort by category label', 'asc'),
                         ('name', 'Name', 'Sort by displayed device name', 'asc'),
@@ -229,7 +267,7 @@
                         ('port_scan', 'Port scan', 'Sort by scan availability and pending requests', 'asc')
                     ] %}
                     {% set next_order = ('desc' if order == 'asc' else 'asc') if sort == key else initial_order %}
-                    <th{% if key == 'signal' %} class="device-signal"{% endif %} scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == key else 'none' }}"><a class="sort-link" href="/?sort={{ key }}&amp;order={{ next_order }}" title="{{ description }}">{{ label }}{% if sort == key %} {{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>
+                    <th{% if key == 'signal' %} class="device-signal"{% elif key in ('status', 'ip', 'type', 'last_seen', 'first_seen', 'ping_loss') %} class="narrow"{% endif %} scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == key else 'none' }}"><a class="sort-link" href="/?sort={{ key }}&amp;order={{ next_order }}" title="{{ description }}"{% if key == 'status' %} aria-label="ST: status"{% endif %}>{{ label }}{% if sort == key %}&nbsp;{{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>
                     {% endfor %}
                 </tr>
             </thead>
@@ -246,16 +284,24 @@
                     if (performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return;
                     const saved = JSON.parse(sessionStorage.getItem('ns-device-table') || 'null');
                     if (!saved || saved.url !== location.pathname + location.search || Date.now() - saved.at > 3600000) return;
+                    if (saved.columns !== document.querySelectorAll('thead th').length) return;  // saved by a version with other columns
                     const body = document.getElementById('device-table-body');
                     body.innerHTML = saved.html;
                     body.dataset.refreshUrl = saved.refreshUrl;
                     body.dataset.restored = '1';
+                    body.dataset.refreshedAt = saved.refreshedAt || saved.at;
                     window.scrollTo(0, saved.scrollY);
                 } catch (_) { /* storage unavailable: show the fresh table */ }
             })();
         </script>
     </div>
     </main>
+    <div class="page-messages" id="page-messages">
+        <div class="page-message empty">
+            <p id="port-scan-status" role="status" aria-live="polite"></p>
+            <button type="button" id="port-scan-status-close" title="Dismiss message" aria-label="Dismiss message">×</button>
+        </div>
+    </div>
     <div class="status-menu" id="status-menu" role="dialog" aria-label="Change device status" hidden>
         <div class="status-menu-head"><span id="status-menu-title">Status</span><button type="button" class="status-menu-close" id="status-menu-close" title="Close without changing (Esc)" aria-label="Close">✕</button></div>
         <div class="status-menu-items" role="menu" aria-labelledby="status-menu-title">

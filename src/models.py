@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, Index, Integer, String, Text, func
+from sqlalchemy import BigInteger, DateTime, Float, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -50,7 +50,7 @@ class Device(Base):
     open_ports: Mapped[str | None] = mapped_column(Text, nullable=True)
     port_scan_requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # When the configured short port list (quick scan) and all 65,535 TCP ports (full scan) were last
-    # scanned. open_ports holds the result of whichever is newer.
+    # scanned. open_ports holds the newer result; an automatic rescan keeps ports it did not probe.
     quick_port_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     full_port_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Subnet/VLAN label from ping_sweep config, e.g. "office", "IoT".
@@ -99,6 +99,22 @@ class Device(Base):
         """Return string representation of Device."""
         name = self.device_name or self.ssid or self.mac_address
         return f"<Device(mac={self.mac_address}, type={self.device_type}, name={name})>"
+
+
+class DeviceAddress(Base):
+    """An IP address seen for a device; ``Device.ip_address`` is the one used for pings and scans."""
+
+    __tablename__ = "device_addresses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    mac_address: Mapped[str] = mapped_column(String(17), nullable=False)
+    address: Mapped[str] = mapped_column(String(45), nullable=False, index=True)
+    # What reported it last: arp, dhcp, mdns, ssdp, ndp, ping, plugin, or stored (copied on upgrade).
+    source: Mapped[str] = mapped_column(String(10), nullable=False)
+    first_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+    __table_args__ = (UniqueConstraint("mac_address", "address", name="uq_device_addresses_mac_address"),)
 
 
 class VisibilityWindow(Base):
@@ -202,9 +218,35 @@ class Notification(Base):
     message: Mapped[str] = mapped_column(Text, nullable=False)
     read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     # Where to deliver, e.g. "toast,ntfy:my-topic"; delivery results once attempted.
-    channels: Mapped[str] = mapped_column(String(200), default="toast", server_default="toast", nullable=False)
+    channels: Mapped[str] = mapped_column(Text, default="toast", server_default="toast", nullable=False)
     timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     delivery: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # ntfy priority 1 (lowest) to 5 (urgent); None = the kind's usual priority.
+    priority: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class EventSetting(Base):
+    """An alert's settings (see src/events/catalogue.py); key "*" holds those for all alerts."""
+
+    __tablename__ = "event_settings"
+
+    key: Mapped[str] = mapped_column(String(30), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(default=False, nullable=False)
+    options: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    # None = the default channels of the "*" row.
+    channels: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class EventState(Base):
+    """What an alert remembers about one subject between scans, as JSON."""
+
+    __tablename__ = "event_states"
+
+    key: Mapped[str] = mapped_column(String(30), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(128), primary_key=True)
+    data: Mapped[str] = mapped_column(Text, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
 class RadioCapture(Base):
@@ -244,6 +286,25 @@ class NearbyDevice(Base):
     scan_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
+class NearbyWatch(Base):
+    """Notification settings for nearby devices; the row exists while they are switched on."""
+
+    __tablename__ = "nearby_watches"
+
+    # A NearbyDevice identity (its own setting replaces the general one), or "*" for any nearby device.
+    # Both notify flags off = never notify about this device.
+    identity: Mapped[str] = mapped_column(String(64), primary_key=True)
+    notify_new: Mapped[bool] = mapped_column(default=True, nullable=False)
+    notify_return: Mapped[bool] = mapped_column(default=True, nullable=False)
+    # Discovery time without the device before seeing it again counts as becoming visible.
+    away_minutes: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    cooldown_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    channels: Mapped[str] = mapped_column(String(100), default="toast", server_default="toast", nullable=False)
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_notified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    suppressed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
 class NearbyScan(Base):
     """Discovery health, including successful scans that found no present endpoints."""
 
@@ -254,6 +315,104 @@ class NearbyScan(Base):
     protocols_started: Mapped[int] = mapped_column(Integer, nullable=False)
     device_count: Mapped[int] = mapped_column(Integer, nullable=False)
     error: Mapped[str | None] = mapped_column(String(600), nullable=True)
+
+
+class LineSample(Base):
+    """The internet line at one poll (see src/history)."""
+
+    __tablename__ = "line_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    router: Mapped[str] = mapped_column(String(128), nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    # False = no connection or no answer from the router; None = not reported.
+    online: Mapped[bool | None] = mapped_column(nullable=True)
+    dsl_up: Mapped[bool | None] = mapped_column(nullable=True)
+    rate_down_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rate_up_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rate_max_down_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rate_max_up_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    retrains: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    uptime: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    connection_uptime: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    crc_errors: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    crc_exchange: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    fec_errors: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    errored_seconds: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    used_down_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    used_up_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Upload by priority class; together they are used_up_bps. There is no such split for the download.
+    prio_realtime_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    prio_high_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    prio_default_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    prio_low_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    margin_down_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+    margin_up_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+    attenuation_down_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+    attenuation_up_db: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    __table_args__ = (Index("ix_line_samples_router_at", "router", "at"),)
+
+
+class WifiSample(Base):
+    """A Wi-Fi client as the router saw it at one poll."""
+
+    __tablename__ = "wifi_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    mac_address: Mapped[str] = mapped_column(String(17), nullable=False)
+    router: Mapped[str] = mapped_column(String(128), nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    signal_dbm: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    strength_percent: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    band: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    speed_down_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    speed_up_kbit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    via: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+    __table_args__ = (Index("ix_wifi_samples_mac_address_at", "mac_address", "at"),)
+
+
+class TrafficCounter(Base):
+    """The last reading of a byte counter; ``subject`` is a MAC, or "*" for the router's total."""
+
+    __tablename__ = "traffic_counters"
+
+    router: Mapped[str] = mapped_column(String(128), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(17), primary_key=True)
+    name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    down_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    up_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class TrafficHour(Base):
+    """Bytes of one hour (UTC), from the differences between counter readings."""
+
+    __tablename__ = "traffic_hours"
+
+    router: Mapped[str] = mapped_column(String(128), primary_key=True)
+    subject: Mapped[str] = mapped_column(String(17), primary_key=True)
+    hour: Mapped[datetime] = mapped_column(DateTime, primary_key=True, index=True)
+    down_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    up_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    __table_args__ = (Index("ix_traffic_hours_subject_hour", "subject", "hour"),)
+
+
+class PriorityPeriod(Base):
+    """When a router prioritized a device. ``kind`` is "rule" or "active"; no end = still so."""
+
+    __tablename__ = "priority_periods"
+
+    router: Mapped[str] = mapped_column(String(128), primary_key=True)
+    mac_address: Mapped[str] = mapped_column(String(17), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    start: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    end: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+    __table_args__ = (Index("ix_priority_periods_router_end", "router", "end"),)
 
 
 class RadioEvent(Base):

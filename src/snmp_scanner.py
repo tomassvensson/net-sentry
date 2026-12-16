@@ -39,6 +39,7 @@ from itertools import islice
 from typing import Any
 
 from src.platform_utils import console_encoding
+from src.scan_health import report_failure
 from src.scanner_plugin import ScannerPlugin, ScanResult
 
 logger = logging.getLogger(__name__)
@@ -322,9 +323,11 @@ class SnmpScanner(ScannerPlugin):
                 hosts += [str(ip) for ip in islice(IPv4Network(subnet, strict=False).hosts(), max_hosts - len(hosts))]
             except ValueError:
                 logger.error("SNMP scanner: invalid subnet %r", subnet)
+                report_failure("snmp.subnet is not a valid subnet")
                 return []
         if not hosts:
             logger.info("SNMP scanner: no subnet or target_hosts configured — skipping")
+            report_failure("no snmp.subnet or snmp.target_hosts configured")
             return []
 
         infos = scan_snmp_devices(
@@ -341,8 +344,9 @@ class SnmpScanner(ScannerPlugin):
             mac = _resolve_mac_from_ip(info.ip_address)
             if not mac:
                 # Use a synthetic MAC derived from the IP as a fallback identifier
-                parts = info.ip_address.split(".")
-                mac = "00:00:" + ":".join(f"{int(p):02x}" for p in parts)
+                from src.device_dedup import snmp_synthetic_mac
+
+                mac = snmp_synthetic_mac(info.ip_address)
                 logger.debug("No ARP entry for %s; using synthetic MAC %s", info.ip_address, mac)
 
             name = info.sys_name or info.ip_address

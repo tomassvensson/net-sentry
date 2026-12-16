@@ -23,6 +23,7 @@ from src.network_discovery import discover_default_gateways
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from datetime import datetime
 
     from src.config import AppConfig, RouterConfig
     from src.identity import Evidence
@@ -134,6 +135,12 @@ class Identifier:
                 result[mac] = item
         return result
 
+    def dhcp_servers(self) -> dict[str, datetime] | None:
+        """DHCP servers clients chose, or None while not listening."""
+        if self._dhcp is None or not self._dhcp.running:  # type: ignore[attr-defined]
+            return None
+        return dict(self._dhcp.servers())  # type: ignore[attr-defined]
+
     def _due(self, last: float | None) -> bool:
         interval = self._config.identification.reprobe_minutes * 60
         return last is None or self._clock() - last >= interval
@@ -229,6 +236,13 @@ def _mdns(ip: str, timeout: float) -> Evidence | None:
 
 _identifier: Identifier | None = None
 _identifier_lock = threading.Lock()
+
+
+def observed_dhcp_servers(config: AppConfig) -> dict[str, datetime] | None:
+    """For the second-DHCP-server alert."""
+    if not config.identification.dhcp_listen:
+        return None
+    return get_identifier(config).dhcp_servers()
 
 
 def get_identifier(config: AppConfig) -> Identifier:

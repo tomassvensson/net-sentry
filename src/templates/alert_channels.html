@@ -1,0 +1,8 @@
+{% macro channel_fields(chosen, topic, labels, status, default_topic) %}
+{% for key, label in labels.items() %}
+<div class="row">
+    <label{% if not status[key].available %} class="unavailable"{% endif %}><input type="checkbox" data-channel="{{ key }}" {% if key in chosen and status[key].available %}checked{% endif %} {% if not status[key].available %}disabled{% endif %}> {{ label }}{% if not status[key].available %} — {{ status[key].reason }}{% endif %}</label>
+    {% if key == 'ntfy' %}<label>topic <input type="text" data-topic maxlength="64" value="{{ topic or '' }}" placeholder="{{ default_topic or 'as subscribed in the ntfy app' }}" autocomplete="off" spellcheck="false"></label>{% endif %}
+</div>
+{% endfor %}
+{% endmacro %}

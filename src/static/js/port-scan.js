@@ -6,9 +6,18 @@
     const status = () => document.getElementById('port-scan-status');
     // Start an async task without awaiting it; unexpected failures are logged, never unhandled.
     const run = promise => promise.catch(error => console.error(error));
+    let lastShown = null;  // polling repeats the text: a message that was closed stays closed
     function show(message) {
-        if (status() && status().textContent !== message) status().textContent = message;
+        if (message === lastShown) return;
+        lastShown = message;
+        if (!status()) return;
+        status().textContent = message;
+        status().closest('.page-message')?.classList.toggle('empty', !message);
     }
+    document.getElementById('port-scan-status-close')?.addEventListener('click', () => {
+        status().textContent = '';
+        status().closest('.page-message').classList.add('empty');
+    });
     function disableButtons(disabled) {
         document.querySelectorAll('[data-port-scan]').forEach(button => {
             button.disabled = disabled;
@@ -53,6 +62,7 @@
         if (full && !window.confirm('Scan all 65,535 TCP ports of this device?\n\nThis usually takes 1–5 minutes, sends a lot of connection attempts and may trigger security alerts on the device or network.')) return;
         active = true;
         disableButtons(true);
+        lastShown = null;  // a new attempt shows even the same text again
         show(full ? 'Starting full port scan…' : 'Starting TCP port scan…');
         try {
             const mac = button.dataset.portScan;

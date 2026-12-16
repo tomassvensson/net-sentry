@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 
 from src.oui_lookup import is_multicast_mac, normalize_mac
 from src.platform_utils import console_encoding
+from src.scan_health import report_failure
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,8 @@ class Ipv6Neighbor:
     interface: str = ""
     state: str = ""
     scan_time: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # Further addresses of the same MAC that de-duplication folded into this entry.
+    other_addresses: list[str] = field(default_factory=list)
 
     def __repr__(self) -> str:
         """Return string representation."""
@@ -47,9 +50,11 @@ def scan_ipv6_neighbors() -> list[Ipv6Neighbor]:
         neighbors = _scan_windows() if system == "windows" else _scan_linux()
     except FileNotFoundError:
         logger.warning("IPv6 neighbor scan command not available on this platform")
+        report_failure("the IPv6 neighbor command is not available")
         return []
     except subprocess.SubprocessError:
         logger.exception("IPv6 neighbor scan failed")
+        report_failure("the IPv6 neighbor command failed or timed out")
         return []
     return deduplicate_privacy_addresses(neighbors)
 
@@ -67,6 +72,7 @@ def _scan_windows() -> list[Ipv6Neighbor]:
 
     if result.returncode != 0:
         logger.warning("netsh ipv6 neighbors failed: %s", result.stderr.strip())
+        report_failure(f"netsh failed (exit code {result.returncode})")
         return []
 
     return _parse_windows_output(result.stdout)
@@ -147,6 +153,7 @@ def _scan_linux() -> list[Ipv6Neighbor]:
 
     if result.returncode != 0:
         logger.warning("ip -6 neigh failed: %s", result.stderr.strip())
+        report_failure(f"ip -6 neigh failed (exit code {result.returncode})")
         return []
 
     return _parse_linux_output(result.stdout)
@@ -276,11 +283,10 @@ def deduplicate_privacy_addresses(neighbors: list[Ipv6Neighbor]) -> list[Ipv6Nei
     for mac, entries in globals_by_mac.items():
         # Prefer EUI-64 derived address if any
         eui64 = [e for e in entries if not _is_privacy_address(e.ipv6_address)]
-        if eui64:
-            deduped_globals.append(eui64[0])
-        else:
-            # All are privacy addresses — keep the first one
-            deduped_globals.append(entries[0])
+        # Without a stable address, all are privacy addresses: keep the first one.
+        kept = eui64[0] if eui64 else entries[0]
+        kept.other_addresses = [e.ipv6_address for e in entries if e is not kept]
+        deduped_globals.append(kept)
 
         privacy_count = len(entries) - 1
         if privacy_count > 0:
