@@ -64,6 +64,20 @@ FRITZBOX_QUERIES: tuple[tuple[str, str, dict[str, str]], ...] = (
     ("WANIPConnection:1", "GetStatusInfo", {}),
     ("WANIPConnection:1", "GetInfo", {}),
     ("Layer3Forwarding:1", "GetDefaultConnectionService", {}),
+    *(
+        (service, action, args)
+        for service in ("WANPPPConnection:1", "WANIPConnection:1")
+        for action, args in (
+            ("GetExternalIPAddress", {}),
+            ("X_AVM-DE_GetExternalIPv6Address", {}),
+            ("X_GetDNSServers", {}),
+            ("X_AVM-DE_GetDNSServer", {}),
+            ("GetPortMappingNumberOfEntries", {}),
+            ("GetGenericPortMappingEntry", {"NewPortMappingIndex": "0"}),
+        )
+    ),
+    ("X_AVM-DE_UPnP:1", "GetInfo", {}),
+    ("X_AVM-DE_RemoteAccess:1", "GetInfo", {}),
     ("LANEthernetInterfaceConfig:1", "GetInfo", {}),
     ("LANEthernetInterfaceConfig:1", "GetStatistics", {}),
     ("LANHostConfigManagement:1", "GetInfo", {}),
@@ -198,6 +212,8 @@ _VOCABULARY = frozenset(
         "disabled",
         "802.11",
         "homeplug",
+        "tcp",
+        "udp",
     ]
 )
 _PLAIN_RE = re.compile(r"[A-Za-z0-9 ._+/!(),-]{1,40}")

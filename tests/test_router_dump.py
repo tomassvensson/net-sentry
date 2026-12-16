@@ -263,6 +263,9 @@ def test_masker_hides_what_identifies_people(key, value, secret):
         ("last_connected", 1797400000),
         ("cur_data_rate_rx", 866000),
         ("is_meshed", True),
+        ("NewProtocol", "TCP"),
+        ("NewExternalPort", "51820"),
+        ("NewInternalClient", "192.168.178.20"),
     ],
 )
 def test_masker_keeps_what_line_quality_needs(key, value):
@@ -282,6 +285,23 @@ def test_wrong_password_is_tried_once(net):
     with pytest.raises(RouterError, match="login failed"):
         dump_router(FRITZ)
     assert sum(1 for call in sent_net.calls if not call.url.endswith("tr64desc.xml")) <= 2  # one query
+
+
+def test_dump_queries_for_exposure_and_dns_only_read():
+    actions = {f"{service}#{action}" for service, action, _ in FRITZBOX_QUERIES}
+    for wanted in (
+        "WANPPPConnection:1#GetGenericPortMappingEntry",
+        "WANIPConnection:1#GetGenericPortMappingEntry",
+        "X_AVM-DE_UPnP:1#GetInfo",
+        "X_AVM-DE_RemoteAccess:1#GetInfo",
+        "WANPPPConnection:1#X_GetDNSServers",
+    ):
+        assert wanted in actions
+    assert all(re.fullmatch(r"(?:X_(?:AVM-DE_)?)?Get\w+", action) for _, action, _ in FRITZBOX_QUERIES)
+
+
+def test_port_mapping_description_is_masked():
+    assert "Anna" not in json.dumps(Masker().data({"NewPortMappingDescription": "Annas WireGuard"}))
 
 
 def test_digest_login_sends_a_wrong_password_once():
