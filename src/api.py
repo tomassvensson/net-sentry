@@ -104,6 +104,7 @@ from src.notifications import (
     initialise_watch,
     serialize_notification,
 )
+from src.number_format import compact_loss, compact_number
 from src.oui_lookup import is_randomized_mac
 from src.port_scanner import decode_open_ports
 from src.presence_calendar import as_naive_utc, device_presence
@@ -124,6 +125,8 @@ templates.env.filters["category_label"] = get_category_label
 templates.env.filters["category_icon"] = get_category_icon
 templates.env.filters["trust_status"] = get_trust_status
 templates.env.filters["identity_rows"] = identity_rows
+templates.env.filters["compact_number"] = compact_number
+templates.env.globals["compact_loss"] = compact_loss
 
 
 def _static_text(relative_path: str) -> Markup:

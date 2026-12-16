@@ -558,6 +558,8 @@ The **IP address** column shows a device's current IPv4 addresses and its most u
 
 A host that answers a ping sweep or SNMP without an ARP entry gets a MAC made up from its IP. When ARP, mDNS or SSDP later shows the real MAC for that IP, the made-up record is folded into the real device: hidden from the table, with its history kept and linked from the device page. This is skipped if the record was last seen over a day earlier, the host names differ, two MACs claim the IP, or one MAC answers for more than eight addresses (proxy ARP). Records that are seen by themselves again reappear. Devices with several real MACs (Wi-Fi and Ethernet, changing private addresses) are only suggested as similar, never folded automatically.
 
+In the device table, signal and ping loss have one decimal below 20 and none from 20 up (`-85 dBm`, `60 ms`, `15.3 ms`); halves round away from zero. Loss reads `0%` or `100%` only if exactly none or all replies were missing, otherwise `<0.1%` or `>99%` at the edges. Hovering shows the more precise value, and sorting uses it.
+
 Web request errors include the local date/time, the operation, HTTP method and API path, and HTTP status when available. Query strings and submitted form data are omitted. Progress-poll failures keep their initial failure time until recovery; refresh errors clear after a successful retry. Notes/photo failures remain visible long enough to copy for troubleshooting.
 
 ### Windows nearby discovery

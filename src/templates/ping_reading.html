@@ -1,5 +1,5 @@
 {% if device.ping_checked_at %}
-<span data-local-title title="ICMP round-trip time; checked {{ device.ping_checked_at|time_marker }}. No reply may mean ICMP is blocked.">
-    {% if device.ping_rtt_ms is not none %}{% if device.ping_rtt_upper_bound %}&lt;{% endif %}{{ '%.1f'|format(device.ping_rtt_ms) }} ms{% else %}No ping reply{% endif %}
+<span data-local-title title="ICMP round-trip time{% if compact and device.ping_rtt_ms is not none %} {{ device.ping_rtt_ms }} ms{% endif %}; checked {{ device.ping_checked_at|time_marker }}. No reply may mean ICMP is blocked.">
+    {% if device.ping_rtt_ms is not none %}{% if device.ping_rtt_upper_bound %}&lt;{% endif %}{% if compact %}{{ device.ping_rtt_ms|compact_number }}{% else %}{{ '%.1f'|format(device.ping_rtt_ms) }}{% endif %} ms{% else %}No ping reply{% endif %}
 </span>
 {% else %}<span title="No ping measurement recorded yet">Not pinged</span>{% endif %}

@@ -421,9 +421,15 @@ class TestWebPortScan:
 
 
 @pytest.mark.parametrize(
-    "rtt,bound,text", [(3.2, False, "3.2 ms"), (1, True, "&lt;1.0 ms"), (None, False, "No ping reply")]
+    "rtt,bound,text,detail_text",
+    [
+        (3.2, False, "3.2 ms", "3.2 ms"),
+        (59.5, False, "60 ms", "59.5 ms"),
+        (1, True, "&lt;1 ms", "&lt;1.0 ms"),
+        (None, False, "No ping reply", "No ping reply"),
+    ],
 )
-def test_network_ping_in_table_detail_and_api(seeded_client, db_engine, rtt, bound, text):
+def test_network_ping_in_table_detail_and_api(seeded_client, db_engine, rtt, bound, text, detail_text):
     with get_session(db_engine) as session:
         device = session.query(Device).first()
         device.device_type = "network"
@@ -431,8 +437,9 @@ def test_network_ping_in_table_detail_and_api(seeded_client, db_engine, rtt, bou
         device.ping_rtt_ms = rtt
         device.ping_rtt_upper_bound = bound
         device.ping_checked_at = datetime.now(UTC)
-    for url in ("/", "/api/v1/devices-table", "/devices/AA:BB:CC:DD:EE:FF"):
+    for url in ("/", "/api/v1/devices-table"):
         assert text in seeded_client.get(url).text
+    assert detail_text in seeded_client.get("/devices/AA:BB:CC:DD:EE:FF").text
     data = seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF").json()
     assert data["ping_rtt_ms"] == rtt
     assert data["ping_rtt_upper_bound"] == bound
@@ -544,7 +551,8 @@ def test_ping_reply_statistics_in_ui_and_api(seeded_client, db_engine, attempts,
         html = seeded_client.get(url).text
         assert text in html
         if loss is not None:
-            assert f"{loss:.1f}%" in html
+            # The table drops decimals it does not need; the device page keeps one.
+            assert (f"{loss:.1f}%" if url.startswith("/devices/") else f">{loss:g}%<") in html
     data = seeded_client.get("/api/v1/devices/AA:BB:CC:DD:EE:FF").json()
     assert data["ping_attempts"] == attempts
     assert data["ping_replies"] == replies
@@ -609,6 +617,19 @@ def test_radio_page_and_log_import(seeded_client, db_engine):
         seeded_client.post("/api/v1/radio/events/import", data={"log_text": "a" * 200001}, headers=headers).status_code
         == 422
     )
+
+
+def test_main_table_signal_has_no_false_precision(client, db_engine):
+    now = datetime.now(UTC)
+    with get_session(db_engine) as session:
+        session.add(Device(mac_address="02:00:00:00:02:01", device_type="bluetooth"))
+        session.add(
+            VisibilityWindow(
+                mac_address="02:00:00:00:02:01", first_seen=now, last_seen=now, signal_strength_dbm=-85.0, scan_count=1
+            )
+        )
+    html = client.get("/api/v1/devices-table").text
+    assert ">-85 dBm</span>" in html and 'title="-85.0 dBm"' in html
 
 
 @pytest.mark.parametrize("order", ["asc", "desc"])

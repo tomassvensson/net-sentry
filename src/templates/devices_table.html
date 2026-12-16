@@ -25,14 +25,14 @@
     <td class="device-vendor">{% if item.device.vendor %}{{ item.device.vendor }}{% elif item.device.os_guess %}<span class="os-guess" title="No manufacturer known (private MAC address); operating system guessed. Details on the device page.">{{ item.device.os_guess }}</span>{% else %}-{% endif %}</td>
     <td class="device-signal">
         {% if item.device.device_type == 'network' %}
-            {% with device = item.device %}{% include "ping_reading.html" %}{% endwith %}
+            {% with device = item.device, compact = true %}{% include "ping_reading.html" %}{% endwith %}
         {% elif item.window and item.window.signal_strength_dbm is not none %}
             {% if item.window.signal_strength_dbm > -50 %}
-            <span class="signal-good">{{ item.window.signal_strength_dbm }} dBm</span>
+            <span class="signal-good" title="{{ item.window.signal_strength_dbm }} dBm">{{ item.window.signal_strength_dbm|compact_number }} dBm</span>
             {% elif item.window.signal_strength_dbm > -70 %}
-            <span class="signal-fair">{{ item.window.signal_strength_dbm }} dBm</span>
+            <span class="signal-fair" title="{{ item.window.signal_strength_dbm }} dBm">{{ item.window.signal_strength_dbm|compact_number }} dBm</span>
             {% else %}
-            <span class="signal-weak">{{ item.window.signal_strength_dbm }} dBm</span>
+            <span class="signal-weak" title="{{ item.window.signal_strength_dbm }} dBm">{{ item.window.signal_strength_dbm|compact_number }} dBm</span>
             {% endif %}
         {% else %}-{% endif %}
     </td>
@@ -43,7 +43,7 @@
         {% if item.window %}<time class="compact-age" datetime="{{ item.window.first_seen|iso_utc }}" data-local-title title="{{ item.window.first_seen|time_marker }}">{{ item.window.first_seen.strftime('%Y-%m-%d %H:%M') }}</time>{% else %}-{% endif %}
     </td>
     <td>{% if item.device.ping_attempts %}<span title="Recorded ICMP replies / attempts">{{ item.device.ping_replies }}/{{ item.device.ping_attempts }} pings</span>{% elif item.device.device_type == 'network' %}Not measured{% elif item.window %}{{ item.window.scan_count }}{% else %}-{% endif %}</td>
-    <td class="ping-loss" data-loss="{{ item.device.ping_loss_percent if item.device.ping_loss_percent is not none else '' }}">{% if item.device.ping_loss_percent is not none %}<span title="Missing replies may mean filtering, device sleep, or an unreachable address">{{ '%.1f'|format(item.device.ping_loss_percent) }}%</span>{% else %}<span title="No recorded ping measurements">—</span>{% endif %}</td>
+    <td class="ping-loss" data-loss="{{ item.device.ping_loss_percent if item.device.ping_loss_percent is not none else '' }}">{% if item.device.ping_loss_percent is not none %}<span title="{{ item.device.ping_attempts - item.device.ping_replies }} of {{ item.device.ping_attempts }} unanswered ({{ '%.2f'|format(100 * (item.device.ping_attempts - item.device.ping_replies) / item.device.ping_attempts) }}%). Missing replies may mean filtering, device sleep, or an unreachable address">{{ compact_loss(item.device.ping_attempts, item.device.ping_replies) }}%</span>{% else %}<span title="No recorded ping measurements">—</span>{% endif %}</td>
     <td class="device-ports">{% if item.device.open_ports is none %}Not scanned{% elif not item.device.open_ports %}None found{% else %}{% for port in item.device.open_ports|open_ports %}{{ port|port_label }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</td>
     <td>{% if item.device.ip_address|can_scan %}<button class="btn" data-port-scan="{{ item.device.mac_address }}" title="Scan {{ item.device.ip_address }}">Scan ports</button>{% else %}<span title="A reachable IP address is required">No IP address</span>{% endif %}{% if item.device.port_scan_requested_at %} <span data-local-title title="Requested {{ item.device.port_scan_requested_at|time_marker }}. Automatically retried after discovery cycles.">Waiting for device</span>{% endif %}</td>
 </tr>
