@@ -25,7 +25,16 @@
             {% else %}
             <span class="signal-weak" title="{{ item.window.signal_strength_dbm }} dBm">{{ item.window.signal_strength_dbm|compact_number }} dBm</span>
             {% endif %}
-        {% else %}-{% endif %}
+        {% elif not item.wifi_now %}-{% endif %}
+        {% if item.wifi_now %}
+        {% set reading = item.wifi_now %}
+        {% set measured = item.device.device_type != 'network' and item.window and item.window.signal_strength_dbm is not none %}
+        <span class="wifi-now" title="From the router{% if reading.band %}: {{ reading.band }}{% endif %}{% if reading.via %}, via {{ reading.via }}{% endif %}">
+            {% if not measured and reading.signal_dbm is not none %}<span class="{% if reading.signal_dbm > -50 %}signal-good{% elif reading.signal_dbm > -70 %}signal-fair{% else %}signal-weak{% endif %}">{{ reading.signal_dbm }} dBm</span>
+            {% elif not measured and reading.strength_percent is not none %}<span>{{ reading.strength_percent }} %</span>{% endif %}
+            {% if reading.speed_down_kbit %}<span class="wifi-speed">{{ (reading.speed_down_kbit / 1000)|compact_number }} Mb/s</span>{% endif %}
+        </span>
+        {% endif %}
     </td>
     <td class="time-ago">
         {% if item.window %}<time class="compact-age" datetime="{{ item.window.last_seen|iso_utc }}" data-local-title title="{{ item.window.last_seen|time_marker }}">{{ item.window.last_seen.strftime('%Y-%m-%d %H:%M') }}</time>{% else %}-{% endif %}

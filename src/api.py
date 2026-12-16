@@ -1787,12 +1787,15 @@ def _dashboard_context(session: Session, page: int, sort: str, order: str) -> di
         else:
             ordering = _device_column_order(latest, sort, order)
         devices = query.order_by(*ordering).offset((page - 1) * _DASHBOARD_PAGE_SIZE).limit(_DASHBOARD_PAGE_SIZE).all()
-    stored = addresses_by_mac(session, [device.mac_address for device, _ in devices])
+    macs = [device.mac_address for device, _ in devices]
+    stored = addresses_by_mac(session, macs)
+    wifi_now = history.current_wifi(session, macs, datetime.now(UTC))
     rows = [
         {
             "device": device,
             "window": window,
             "addresses": shown_addresses(device.ip_address, stored.get(device.mac_address, [])),
+            "wifi_now": wifi_now.get(device.mac_address),
         }
         for device, window in devices
     ]
