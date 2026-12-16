@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import Engine, func
 from sqlalchemy.orm import Session as DbSession
@@ -43,6 +43,10 @@ from src.device_tracker import (
     track_wifi_scan,
     update_visibility,
 )
+from src.events.catalogue import NEW_PORT
+from src.events.engine import evaluate_events
+from src.events.facts import CycleFacts, PortScanObservation
+from src.events.store import active_option
 from src.export_utils import sanitize_csv_value
 from src.home_assistant import HaDevice, build_ha_lookup, enrich_from_ha, fetch_ha_devices
 from src.ipv6_scanner import Ipv6Neighbor, scan_ipv6_neighbors
@@ -61,8 +65,9 @@ from src.network_latency import PingResult, measure_network_latency, record_ping
 from src.oui_lookup import is_multicast_mac, is_randomized_mac, lookup_vendor, normalize_mac
 from src.platform_utils import configure_output_streams
 from src.port_scanner import OpenPort, decode_open_ports, encode_open_ports, scan_host_ports
-from src.presence_calendar import record_collector_heartbeat
+from src.presence_calendar import as_utc, record_collector_heartbeat
 from src.presence_monitor import PresenceMonitor
+from src.scan_health import collect_failures
 from src.scanner_plugin import ScannerPlugin, ScanResult, load_scanner_plugins
 from src.ssdp_scanner import SsdpDevice
 from src.tracing import setup_tracing
@@ -404,6 +409,7 @@ def _run_single_scan(
         session.flush()
         _display_results(session, whitelist)
 
+    evaluate_events(engine, _cycle_facts(config, scan_data, datetime.fromtimestamp(scan_start, UTC)))
     web_port_scan.retry_pending(engine, config.port_scan, gap_seconds=gap)
 
     # Check disappearance rules (E: configurable alert rules)
@@ -461,6 +467,27 @@ def _run_single_scan(
             )
 
 
+def _cycle_facts(config: AppConfig, data: "_ScanData", started: datetime) -> CycleFacts:
+    """This cycle as the alerts see it."""
+    return CycleFacts(
+        started=started,
+        finished=datetime.now(UTC),
+        config=config,
+        arp=data.arp_devices,
+        pings=data.ping_sweep_devices,
+        mdns=data.mdns_devices,
+        ssdp=data.ssdp_devices,
+        ipv6=data.ipv6_neighbors,
+        wifi=data.wifi_networks,
+        monitor=data.monitor_devices,
+        plugins=data.plugin_results,
+        nearby=data.nearby_devices,
+        port_scans=data.port_scans,
+        scanner_results=data.scanner_results,
+        scanner_failures=data.scanner_failures,
+    )
+
+
 class _ScanData:
     """Container for results from all scanner types."""
 
@@ -477,6 +504,9 @@ class _ScanData:
         "dhcp_devices",
         "plugin_results",
         "nearby_devices",
+        "port_scans",
+        "scanner_results",
+        "scanner_failures",
     )
 
     def __init__(self) -> None:
@@ -492,6 +522,9 @@ class _ScanData:
         self.dhcp_devices: list[NetworkDevice] = []
         self.plugin_results: list[ScanResult] = []
         self.nearby_devices: NearbyCapture | None = None
+        self.port_scans: list[PortScanObservation] = []
+        self.scanner_results: dict[str, int] = {}
+        self.scanner_failures: dict[str, str] = {}
 
 
 @dataclass
@@ -510,6 +543,8 @@ class _PortScanTarget:
 
     mac_address: str
     ip_address: str
+    # An automatic rescan: keep stored ports that it does not probe, and all of them if nothing answers.
+    keep_unprobed: bool = False
 
 
 @dataclass
@@ -626,19 +661,26 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
 
     with ThreadPoolExecutor(max_workers=len(tasks) or 1, thread_name_prefix="scanner") as executor:
         future_to_name = {
-            executor.submit(_run_scanner_with_trace_context, name, fn): name for name, fn in tasks.items()
+            executor.submit(_run_scanner_with_trace_context, name, fn, data.scanner_failures): name
+            for name, fn in tasks.items()
         }
         for future in as_completed(future_to_name):
             name = future_to_name[future]
             result = future.result()
             logger.info("%s scanner finished: %d result(s).", name, len(result))
+            data.scanner_results[name] = len(result)
+            if isinstance(result, NearbyCapture) and not result.protocols_started:
+                data.scanner_failures.setdefault(name, result.error or "no discovery protocol started")
             _dispatch_scanner_result(name, result, data)
 
     # A sweep populates the OS ARP cache; refresh it afterwards so LAN hosts
     # are stored and port-scanned under their real MAC instead of pseudo-MACs.
     if data.ping_sweep_devices and config.scan.arp_enabled:
         logger.info("ARP refresh started after ping sweep.")
-        refreshed_arp = _run_scanner("ARP refresh", scan_arp_table)
+        refresh_failures: dict[str, str] = {}
+        refreshed_arp = _run_scanner("ARP refresh", scan_arp_table, refresh_failures)
+        if reason := refresh_failures.get("ARP refresh"):
+            data.scanner_failures.setdefault("ARP", reason)
         data.arp_devices = _merge_network_devices_by_mac(data.arp_devices, refreshed_arp, keep_replaced=True)
         logger.info("ARP refresh finished: %d total ARP device(s).", len(data.arp_devices))
 
@@ -772,7 +814,9 @@ def _subnets_safe_for_forced_host_discovery(subnets: list[str], max_hosts: int =
     return safe_subnets
 
 
-def _run_scanner_with_trace_context[T](name: str, scanner_fn: Callable[[], list[T]]) -> list[T]:
+def _run_scanner_with_trace_context[T](
+    name: str, scanner_fn: Callable[[], list[T]], failures: dict[str, str] | None = None
+) -> list[T]:
     """Run a scanner in a thread pool while preserving the parent trace context.
 
     Captures the OpenTelemetry context from the calling thread and attaches
@@ -783,6 +827,7 @@ def _run_scanner_with_trace_context[T](name: str, scanner_fn: Callable[[], list[
     Args:
         name: Scanner name (forwarded to :func:`_run_scanner`).
         scanner_fn: Scanner callable.
+        failures: Filled with the reason if the scanner failed.
 
     Returns:
         Scanner results.
@@ -794,17 +839,18 @@ def _run_scanner_with_trace_context[T](name: str, scanner_fn: Callable[[], list[
         ctx = otel_context.get_current()
         tracer = trace.get_tracer("net_sentry.scanner")
         with tracer.start_as_current_span(f"scanner.{name}", context=ctx):
-            return _run_scanner(name, scanner_fn)
+            return _run_scanner(name, scanner_fn, failures)
     except ImportError:
-        return _run_scanner(name, scanner_fn)
+        return _run_scanner(name, scanner_fn, failures)
 
 
-def _run_scanner[T](name: str, scanner_fn: Callable[[], list[T]]) -> list[T]:
+def _run_scanner[T](name: str, scanner_fn: Callable[[], list[T]], failures: dict[str, str] | None = None) -> list[T]:
     """Execute a scanner function with error handling and per-scanner metrics.
 
     Args:
         name: Human-readable scanner name for logging.
         scanner_fn: Callable that returns a list of results.
+        failures: Filled with the reason if the scanner raised or reported a failure.
 
     Returns:
         Scanner results, or empty list on failure.
@@ -813,10 +859,15 @@ def _run_scanner[T](name: str, scanner_fn: Callable[[], list[T]]) -> list[T]:
 
     start = _time.time()
     try:
-        results = scanner_fn()
+        with collect_failures() as reasons:
+            results = scanner_fn()
+        if reasons and failures is not None:
+            failures[name] = reasons[0]
         return results
-    except Exception:
+    except Exception as exc:
         logger.exception("%s scan failed", name)
+        if failures is not None:
+            failures[name] = " ".join(f"{type(exc).__name__}: {exc}".split())[:200]
         try:
             from src.metrics import SCAN_ERRORS
 
@@ -976,7 +1027,7 @@ def _store_scan_results(
         session, all_network_devices, whitelist, alert_mgr, data, gap, config, ha_lookup, rescan_ports
     )
     if port_targets:
-        _run_port_scan_phase(session, config, port_targets, port_summary)
+        _run_port_scan_phase(session, config, port_targets, port_summary, data.port_scans)
     if config is not None and config.port_scan.enabled:
         logger.info(
             "Port scan phase finished: scanned %d host(s), reused cached results for %d, "
@@ -1064,6 +1115,9 @@ def _process_network_devices(
             mode,
             config.port_scan.host_workers,  # type: ignore[union-attr]
         )
+    refresh_after = None
+    if port_scan_enabled and (hours := active_option(session, NEW_PORT, "rescan_hours")):
+        refresh_after = timedelta(hours=hours)
     for arp_dev in network_devices:
         device = _upsert_network_device(
             session,
@@ -1076,7 +1130,7 @@ def _process_network_devices(
             ha_lookup=ha_lookup or {},
         )
         if port_scan_enabled:
-            _classify_port_scan_target(arp_dev, device, rescan_ports, port_targets, port_summary)
+            _classify_port_scan_target(arp_dev, device, rescan_ports, port_targets, port_summary, refresh_after)
     return port_targets, port_summary
 
 
@@ -1086,14 +1140,26 @@ def _classify_port_scan_target(
     rescan_ports: bool,
     port_targets: list["_PortScanTarget"],
     port_summary: "_PortScanSummary",
+    refresh_after: timedelta | None = None,
 ) -> None:
     """Classify a network device as a port-scan target, cached, or skipped."""
     if not arp_dev.ip_address:  # type: ignore[attr-defined]
         port_summary.skipped_hosts += 1
     elif not rescan_ports and device.open_ports:
-        port_summary.cached_hosts += 1
+        if refresh_after is not None and _port_scan_due(device, refresh_after):
+            port_targets.append(
+                _PortScanTarget(device.mac_address, arp_dev.ip_address, keep_unprobed=True)  # type: ignore[attr-defined]
+            )
+        else:
+            port_summary.cached_hosts += 1
     else:
         port_targets.append(_PortScanTarget(mac_address=device.mac_address, ip_address=arp_dev.ip_address))  # type: ignore[attr-defined]
+
+
+def _port_scan_due(device: Device, refresh_after: timedelta) -> bool:
+    """Whether the last scan of either kind is long enough ago."""
+    stamps = [as_utc(at) for at in (device.quick_port_scan_at, device.full_port_scan_at) if at is not None]
+    return not stamps or datetime.now(UTC) - max(stamps) >= refresh_after
 
 
 def _run_port_scan_phase(
@@ -1101,17 +1167,36 @@ def _run_port_scan_phase(
     config: AppConfig | None,
     port_targets: list["_PortScanTarget"],
     port_summary: "_PortScanSummary",
+    observations: list[PortScanObservation] | None = None,
 ) -> None:
     """Run port scans for all collected targets and persist results."""
     if config is None or not config.port_scan.enabled:
         return
     session.flush()
     scan_results = _scan_port_targets_parallel(port_targets, config)
+    probed = frozenset(config.port_scan.ports)
+    refreshed = {target.mac_address for target in port_targets if target.keep_unprobed}
     for scan_result in scan_results:
         port_device = session.query(Device).filter_by(mac_address=scan_result.mac_address).first()
         if port_device is None:
             continue
-        port_device.open_ports = encode_open_ports(scan_result.open_ports) if scan_result.open_ports else ""
+        found, before = scan_result.open_ports, port_device.open_ports
+        if observations is not None:
+            observations.append(
+                PortScanObservation(
+                    mac=scan_result.mac_address,
+                    ip=scan_result.ip_address,
+                    open_ports={port.port: port.service for port in found},
+                    probed=probed,
+                    before=before,
+                    reliable=bool(found) or not before,
+                )
+            )
+        if scan_result.mac_address in refreshed:
+            # Nothing answering at all is more likely a sleeping device than every port closed.
+            kept = [port for port in decode_open_ports(before) if not found or port.port not in probed]
+            found = sorted([*found, *kept], key=lambda port: port.port)
+        port_device.open_ports = encode_open_ports(found) if found else ""
         if config.port_scan.ports == _FULL_TCP_PORTS:
             port_device.full_port_scan_at = datetime.now(UTC)
         else:
