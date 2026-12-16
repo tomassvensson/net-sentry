@@ -424,7 +424,7 @@ def _parse_body(body: bytes) -> Any:
     return text
 
 
-def _fritz_control_urls(router: RouterConfig, base: str) -> dict[str, str]:
+def fritz_control_urls(router: RouterConfig, base: str) -> dict[str, str]:
     """Service type (without prefix) -> control URL, from the box's TR-064 description."""
     description = _xml_to_data(http_request(router, base + "/tr64desc.xml").body)
     urls: dict[str, str] = {}
@@ -446,7 +446,7 @@ def _fritz_control_urls(router: RouterConfig, base: str) -> dict[str, str]:
 
 def _dump_fritzbox(router: RouterConfig, include_log: bool) -> list[dict[str, Any]]:
     base = base_url(router)
-    controls = _fritz_control_urls(router, base)
+    controls = fritz_control_urls(router, base)
     results: list[dict[str, Any]] = [{"call": _SERVICES_CALL, "ok": True, "data": sorted(controls)}]
     logged_in = False
     for service, action, arguments in FRITZBOX_QUERIES:
