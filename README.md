@@ -566,6 +566,8 @@ Enable `scan.windows_nearby_enabled: true` on Windows to run a bounded 12-second
 
 Discovery does not pair, provision, connect, or change adapter mode. The OS may transmit discovery queries. Phones need to expose discoverable information, so detection and names are not guaranteed. BLE and monitor-mode Wi-Fi observations remain in the main table. OS endpoints are stored separately in `nearby_devices` with hashed Windows endpoint identities; missing MACs are not invented, and observations are not proof of LAN access. Names are device-supplied. Separate protocols or changed IDs can refer to the same physical device. Historical sightings remain after a device leaves.
 
+To be notified when any nearby device becomes visible, open **Notifications** on the Nearby devices page. Choose whether first sightings, returns or both count, how long discovery must have missed a returning device, an optional rate limit, and the channels: pop-up, ntfy with its own or the default topic, webhook or MQTT. Devices found in the same scan share one notification. Failed discovery rounds and time with the collector stopped do not count as missed. Delivery needs the web server running.
+
 This uses built-in Windows PowerShell, .NET and Windows Runtime metadata; there is no additional Python dependency. The PowerShell script-policy override applies only to the child process. Scanner processes have a 35-second hard timeout. See [Microsoft's protocol enumeration documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/enumerate-devices-over-a-network) and [presence property documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/device-information-properties).
 
 ### Production deployment

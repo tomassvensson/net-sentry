@@ -1009,6 +1009,33 @@ def test_back_ignores_saved_rows_with_other_columns(page: Page, base_url: str) -
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+def test_nearby_notifications_can_be_set_up_tested_and_switched_off(page: Page, base_url: str) -> None:
+    page.goto(f"{base_url}/nearby")
+    state = page.locator("#nearby-notify-state")
+    expect(state).to_have_text("off")
+    page.get_by_role("button", name="Send test notification").click()
+    expect(page.locator("#nearby-notify-message")).to_contain_text("pop-up: shown")
+    toast = page.locator(".ns-toast.ns-nearby_test")
+    expect(toast).to_contain_text("Test notification for nearby devices")
+    expect(toast.locator("a")).to_have_attribute("href", "/nearby")
+    toast.locator(".ns-close").click()
+
+    page.locator("input[name='ntfy_topic']").fill("example-topic")  # saved only: nothing is sent to it
+    expect(page.locator("input[value='ntfy']")).to_be_checked()
+    page.locator("input[name='away_minutes']").fill("9")
+    page.get_by_role("button", name="Turn on notifications").click()
+    expect(state).to_have_text("🔔 on")
+    expect(page.locator("input[name='away_minutes']")).to_have_value("9")
+    expect(page.locator("input[name='ntfy_topic']")).to_have_value("example-topic")
+    page.set_viewport_size({"width": 320, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+    page.get_by_role("button", name="Turn off").click()
+    expect(state).to_have_text("off")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_device_page_shows_identification_sources(page: Page, base_url: str) -> None:
     import json as _json
 

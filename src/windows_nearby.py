@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from src.models import NearbyDevice, NearbyScan
+from src.nearby_notifications import notify_visible
 
 SOURCES = frozenset({"WCN", "Wi-Fi Direct", "Bluetooth"})
 
@@ -113,8 +114,10 @@ def store_nearby_capture(session: Session, capture: NearbyCapture) -> None:
             error=capture.error,
         )
     )
+    sightings: list[tuple[NearbyDevice, datetime | None]] = []
     for row in capture:
         device = session.get(NearbyDevice, row["identity"])
+        before = device.last_seen if device is not None else None
         if device is None:
             device = NearbyDevice(
                 identity=row["identity"],
@@ -129,3 +132,5 @@ def store_nearby_capture(session: Session, capture: NearbyCapture) -> None:
         for field in ("name", "address", "manufacturer", "model"):
             if row[field]:
                 setattr(device, field, row[field])
+        sightings.append((device, before))
+    notify_visible(session, sightings, capture.completed_at, capture.protocols_started)

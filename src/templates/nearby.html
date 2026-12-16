@@ -6,6 +6,8 @@
     <title>Nearby devices — Net Sentry</title>
     <link rel="icon" href="data:,">
     {% include "page_assets.html" %}
+    <script src="/static/js/request-errors.js" defer></script>
+    <script src="/static/js/nearby.js" defer></script>
     <style>
         :root { --bg:#1a1a2e; --surface:#16213e; --primary:#0f3460; --text:#eee; --dim:#aaa; --border:#2a2a4a; }
         [data-theme="light"] { --bg:#f5f5f5; --surface:#fff; --primary:#d6e4f5; --text:#222; --dim:#555; --border:#ddd; }
@@ -17,6 +19,14 @@
         th,td { text-align:left; padding:0.15rem 0.5rem; border-bottom:1px solid var(--border); line-height:1.25; }
         th { white-space:nowrap; } td { overflow-wrap:anywhere; } .time { white-space:nowrap; } .number { text-align:right; }
         nav { display:flex; gap:1rem; margin-top:1rem; }
+        .notify { background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.8rem; margin:1rem 0; }
+        .notify summary { cursor:pointer; font-weight:600; }
+        .notify .row { display:flex; flex-wrap:wrap; align-items:center; gap:0.3rem 0.8rem; margin:0.5rem 0; }
+        .notify fieldset { border:1px solid var(--border); border-radius:4px; margin:0; min-width:0; }
+        .notify input[type="number"] { width:5rem; } .notify input[type="text"] { max-width:100%; }
+        .notify button { padding:0.35rem 0.7rem; border:1px solid var(--border); border-radius:4px; background:var(--primary); color:var(--text); cursor:pointer; }
+        .notify .unavailable { color:var(--dim); } .notify .ok { color:#4caf50; } .notify .bad { color:#ff6b8b; }
+        [data-theme="light"] .notify .ok { color:#2e7d32; } [data-theme="light"] .notify .bad { color:#b71c1c; }
     </style>
 </head>
 <body>
@@ -27,6 +37,35 @@
     <p class="hint">These are discovery sightings, not proof of LAN access or a person's identity. Windows endpoint IDs are kept separately from MAC addresses; different protocols or changing IDs may represent the same physical device. BLE and captured Wi-Fi frames remain in the main device table.</p>
     <p id="nearby-status" role="status">{% if latest %}Last scan: {{ latest.completed_at|local_time }}. {{ latest.device_count }} present endpoint(s); {{ latest.protocols_started }}/3 discovery protocols started.{% if latest.error %} {{ latest.error }}{% endif %}{% else %}No Windows nearby scan has completed. This requires Windows and scan.windows_nearby_enabled: true.{% endif %}</p>
     <p>{{ total }} recorded endpoint(s). Showing up to 50 per page. Historical rows remain after a device leaves; last seen indicates its latest observation.</p>
+    <details class="notify" id="notifications" open>
+        <summary>Notifications: <span id="nearby-notify-state">{{ '🔔 on' if watch else 'off' }}</span></summary>
+        <form id="nearby-notify">
+            <p>Notify me when any nearby device becomes visible:</p>
+            <div class="row"><label><input type="checkbox" name="notify_new" {% if not watch or watch.notify_new %}checked{% endif %}> seen for the first time</label></div>
+            <div class="row">
+                <label><input type="checkbox" name="notify_return" {% if not watch or watch.notify_return %}checked{% endif %}> seen again</label>
+                <label>after being missed for at least <input type="number" name="away_minutes" min="0" max="1440" required value="{{ watch.away_minutes if watch else 5 }}"> min</label>
+            </div>
+            <div class="row"><label>At most one notification per <input type="number" name="cooldown_minutes" min="0" max="1440" required value="{{ watch.cooldown_minutes if watch else 0 }}"> min (0 = no limit)</label></div>
+            <fieldset>
+                <legend>Notify via (at least one)</legend>
+                {% for key, label in channel_labels.items() %}{% set status = channel_status[key] %}
+                <div class="row">
+                    <label{% if not status.available %} class="unavailable"{% endif %}><input type="checkbox" name="channels" value="{{ key }}" {% if key in channels and status.available %}checked{% endif %} {% if not status.available %}disabled{% endif %}> {{ label }}{% if not status.available %} — {{ status.reason }}{% endif %}</label>
+                    {% if key == 'ntfy' %}<label>topic <input type="text" name="ntfy_topic" maxlength="64" value="{{ ntfy_topic }}" placeholder="{{ default_topic or 'as subscribed in the ntfy app' }}" data-default-topic="{{ default_topic }}" autocomplete="off" spellcheck="false"></label>{% endif %}
+                </div>
+                {% endfor %}
+            </fieldset>
+            <input type="hidden" name="timezone">
+            <div class="row">
+                <button type="submit">{{ 'Save' if watch else 'Turn on notifications' }}</button>
+                {% if watch %}<button type="button" id="nearby-notify-off">Turn off</button>{% endif %}
+                <button type="button" id="nearby-notify-test" title="Sends a sample now via the ways ticked above, saved or not">Send test notification</button>
+                <span id="nearby-notify-message" role="status" aria-live="polite"></span>
+            </div>
+            <p class="hint">Devices found in the same scan share one notification. Time without working discovery does not count as missed. Some devices change their ID regularly and then count as new: use the limit if that gets noisy. Anyone who knows a topic on the public ntfy.sh server can read the device names sent to it, so pick a hard-to-guess topic.</p>
+        </form>
+    </details>
     <div class="scroll"><table>
         <thead><tr><th>Name</th><th>Discovered via</th><th>Manufacturer</th><th>Model</th><th>Reported address</th><th>First seen</th><th>Last seen</th><th class="number">Sightings</th></tr></thead>
         <tbody>{% for d in devices %}<tr>

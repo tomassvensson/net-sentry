@@ -73,12 +73,14 @@ from src.models import (
     Device,
     NearbyDevice,
     NearbyScan,
+    NearbyWatch,
     Notification,
     PresenceWatch,
     RadioCapture,
     RadioEvent,
     VisibilityWindow,
 )
+from src.nearby_notifications import ANY_DEVICE, create_nearby_test
 from src.notification_channels import (
     CHANNEL_LABELS,
     CHANNELS,
@@ -1049,6 +1051,98 @@ def send_test_notification(
     return {**serialize_notification(notification), "results": results}
 
 
+def _serialize_nearby_watch(watch: NearbyWatch | None) -> dict[str, Any] | None:
+    if watch is None:
+        return None
+    channels, topic = decode_channels(watch.channels)
+    return {
+        "notify_new": watch.notify_new,
+        "notify_return": watch.notify_return,
+        "away_minutes": watch.away_minutes,
+        "cooldown_minutes": watch.cooldown_minutes,
+        "channels": channels,
+        "ntfy_topic": topic,  # None = default from config.yaml
+        "timezone": watch.timezone,
+    }
+
+
+@v1.get("/nearby/notifications")
+def get_nearby_notifications(
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Return the notification settings for nearby devices (``watch`` is null when switched off)."""
+    return {"watch": _serialize_nearby_watch(session.get(NearbyWatch, ANY_DEVICE))}
+
+
+@v1.put("/nearby/notifications")
+@limiter.limit("60/minute")
+def put_nearby_notifications(
+    request: Request,
+    notify_new: Annotated[bool, Form()] = False,
+    notify_return: Annotated[bool, Form()] = False,
+    away_minutes: Annotated[int, Form(ge=0, le=1440)] = 5,
+    cooldown_minutes: Annotated[int, Form(ge=0, le=1440)] = 0,
+    channels: Annotated[list[str] | None, Form(description="toast, ntfy, webhook and/or mqtt")] = None,
+    ntfy_topic: Annotated[str | None, Form(max_length=64)] = None,
+    timezone: Annotated[str | None, Form(max_length=64, description="Browser time zone, e.g. Europe/Berlin")] = None,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Switch on or change notifications for any nearby device becoming visible."""
+    if not notify_new and not notify_return:
+        raise HTTPException(status_code=422, detail="Choose at least one notification, or turn notifications off")
+    spec = _channel_spec(channels or [TOAST], ntfy_topic)
+    watch = session.get(NearbyWatch, ANY_DEVICE)
+    if watch is None:
+        watch = NearbyWatch(identity=ANY_DEVICE, suppressed_count=0)
+        session.add(watch)
+    watch.notify_new = notify_new
+    watch.notify_return = notify_return
+    watch.away_minutes = away_minutes
+    watch.cooldown_minutes = cooldown_minutes
+    watch.channels = spec
+    watch.timezone = valid_timezone(timezone) or watch.timezone
+    session.commit()
+    return {"watch": _serialize_nearby_watch(watch)}
+
+
+@v1.delete("/nearby/notifications")
+@limiter.limit("60/minute")
+def delete_nearby_notifications(
+    request: Request,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Switch off notifications for nearby devices."""
+    session.query(NearbyWatch).filter_by(identity=ANY_DEVICE).delete()
+    session.commit()
+    return {"watch": None}
+
+
+@v1.post("/nearby/notifications/test")
+@limiter.limit("20/minute")
+def send_nearby_test_notification(
+    request: Request,
+    channels: Annotated[list[str] | None, Form(description="Channels to test; default: the saved ones")] = None,
+    ntfy_topic: Annotated[str | None, Form(max_length=64)] = None,
+    timezone: Annotated[str | None, Form(max_length=64)] = None,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Send a nearby test notification to the given (or saved) channels and report each result."""
+    watch = session.get(NearbyWatch, ANY_DEVICE)
+    saved = watch.channels if watch else TOAST
+    spec = _channel_spec(channels, ntfy_topic) if channels else saved
+    zone = valid_timezone(timezone) or (watch.timezone if watch else None)
+    notification = create_nearby_test(session, datetime.now(UTC), spec, zone)
+    session.commit()
+    results = deliver(outgoing(notification), _notification_config())
+    notification.delivery = format_results(results)
+    session.commit()
+    return {**serialize_notification(notification), "results": results}
+
+
 @v1.get("/notifications")
 @limiter.limit("240/minute")
 def list_notifications(
@@ -1988,10 +2082,25 @@ def nearby_devices_page(
         .all()
     )
     latest = session.query(NearbyScan).order_by(NearbyScan.id.desc()).first()
+    watch = session.get(NearbyWatch, ANY_DEVICE)
+    channels, topic = decode_channels(watch.channels) if watch else ([TOAST], None)
+    config = _notification_config()
     return templates.TemplateResponse(
         request=request,
         name="nearby.html",
-        context={"devices": devices, "latest": latest, "total": total, "page": page, "pages": pages},
+        context={
+            "devices": devices,
+            "latest": latest,
+            "total": total,
+            "page": page,
+            "pages": pages,
+            "watch": watch,
+            "channels": channels,
+            "ntfy_topic": topic or "",
+            "default_topic": effective_topic(None, config) or "",
+            "channel_labels": CHANNEL_LABELS,
+            "channel_status": channel_status(config),
+        },
     )
 
 

@@ -14,7 +14,8 @@
 .ns-list li { margin: 0.15rem 0; }
 .ns-toast a { color: inherit; text-decoration: none; }
 .ns-toast a:hover, .ns-toast a:focus-visible { text-decoration: underline; }
-.ns-toast.ns-test { border-left-color: #8d6e63; }
+.ns-toast.ns-test, .ns-toast.ns-nearby_test { border-left-color: #8d6e63; }
+.ns-toast.ns-nearby_visible { border-left-color: #8e24aa; }
 .ns-time { font-size: 0.75rem; opacity: 0.65; margin-top: 0.3rem; }
 .ns-all { align-self: flex-end; background: #16213e; color: #eee; border: 1px solid #2a2a4a; border-radius: 6px; padding: 0.25rem 0.6rem; font-size: 0.8rem; cursor: pointer; }
 [data-theme="light"] .ns-toast, [data-theme="light"] .ns-all { background: #fff; color: #222; border-color: #ddd; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); }

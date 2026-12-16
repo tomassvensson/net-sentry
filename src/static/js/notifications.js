@@ -1,6 +1,6 @@
 /* Presence notification toasts: polls unread notifications and shows one toast per device.
  * A device's toast shows its newest change; earlier unread changes for it are in an expandable list.
- * Collector stop/start messages share one toast. Nothing is hidden: the stack scrolls when long. */
+ * Collector stop/start messages share one toast, and so do nearby-device messages. Nothing is hidden: the stack scrolls when long. */
 (() => {
     const POLL_MS = 15000;
     const FETCH_LIMIT = 200;
@@ -38,9 +38,10 @@
         return fmt(new Date(item.event_at || item.created_at));
     }
     function deviceLink(item, text) {
-        if (!item.mac_address) return el('span', '', text);
+        const nearby = item.kind.startsWith('nearby_');
+        if (!item.mac_address && !nearby) return el('span', '', text);
         const link = el('a', '', text);
-        link.href = '/devices/' + encodeURIComponent(item.mac_address) + '/timeline';
+        link.href = nearby ? '/nearby' : '/devices/' + encodeURIComponent(item.mac_address) + '/timeline';
         return link;
     }
     function buildToast(key, items, keepOpen) {
@@ -107,7 +108,7 @@
         } catch (_) { return; }
         const groups = new Map();
         body.notifications.slice().reverse().forEach(item => {
-            const key = item.mac_address || 'collector';
+            const key = item.mac_address || (item.kind.startsWith('nearby_') ? 'nearby' : 'collector');
             if (!groups.has(key)) groups.set(key, []);
             groups.get(key).push(item);
         });

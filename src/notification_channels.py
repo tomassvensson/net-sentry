@@ -47,6 +47,8 @@ _NTFY_TAGS = {
     "collector_offline": "warning",
     "collector_online": "white_check_mark",
     "test": "bell",
+    "nearby_visible": "satellite",
+    "nearby_test": "bell",
 }
 _TIME_MARKER = re.compile(r"\{t:([^}]+)\}")
 
@@ -87,6 +89,12 @@ def decode_channels(spec: str | None) -> tuple[list[str], str | None]:
             if name == NTFY:
                 topic = value or None
     return channels, topic
+
+
+def ntfy_topics(spec: str | None) -> list[str | None]:
+    """Every ntfy topic in a spec (collector messages can have several); None means the configured default."""
+    parts = (part.partition(":") for part in (spec or TOAST).split(","))
+    return list(dict.fromkeys(value or None for name, _, value in parts if name == NTFY))
 
 
 def valid_timezone(name: str | None) -> str | None:
@@ -168,6 +176,8 @@ def send_ntfy(item: Outgoing, topic: str, config: AppConfig) -> str:
     }
     if settings.public_url and item.mac_address:
         payload["click"] = f"{settings.public_url.rstrip('/')}/devices/{item.mac_address}/timeline"
+    elif settings.public_url and item.kind.startswith("nearby_"):
+        payload["click"] = f"{settings.public_url.rstrip('/')}/nearby"
     headers = {"Authorization": f"Bearer {settings.ntfy_token}"} if settings.ntfy_token else {}
     status = _post_json(settings.ntfy_server.rstrip("/") + "/", payload, headers)
     return f"sent (HTTP {status})"
@@ -216,13 +226,17 @@ def effective_topic(topic: str | None, config: AppConfig | None) -> str | None:
 
 def deliver(item: Outgoing, config: AppConfig) -> dict[str, str]:
     """Send to every external channel of ``item``; never raises. Returns the outcome per channel."""
-    channels, own_topic = decode_channels(item.channels)
-    topic = effective_topic(own_topic, config)
+    channels, _ = decode_channels(item.channels)
     status = channel_status(config)
     results: dict[str, str] = {}
-    for channel in channels:
-        if channel == TOAST:
-            continue
+    targets: list[tuple[str, str | None]] = []
+    for name in dict.fromkeys(channels):
+        if name == NTFY:
+            topics = dict.fromkeys(effective_topic(own, config) for own in ntfy_topics(item.channels))
+            targets.extend((name, found) for found in topics)
+        elif name != TOAST:
+            targets.append((name, None))
+    for channel, topic in targets:
         label = f"{NTFY}:{topic}" if channel == NTFY and topic else channel
         if not status[channel].available:
             results[label] = f"not configured: {status[channel].reason}"

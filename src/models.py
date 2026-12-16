@@ -218,7 +218,7 @@ class Notification(Base):
     message: Mapped[str] = mapped_column(Text, nullable=False)
     read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     # Where to deliver, e.g. "toast,ntfy:my-topic"; delivery results once attempted.
-    channels: Mapped[str] = mapped_column(String(200), default="toast", server_default="toast", nullable=False)
+    channels: Mapped[str] = mapped_column(Text, default="toast", server_default="toast", nullable=False)
     timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     delivery: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -258,6 +258,24 @@ class NearbyDevice(Base):
     first_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     last_seen: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
     scan_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class NearbyWatch(Base):
+    """Notification settings for nearby devices; the row exists while they are switched on."""
+
+    __tablename__ = "nearby_watches"
+
+    # A NearbyDevice identity, or "*" for any nearby device (the only rule the UI offers so far).
+    identity: Mapped[str] = mapped_column(String(64), primary_key=True)
+    notify_new: Mapped[bool] = mapped_column(default=True, nullable=False)
+    notify_return: Mapped[bool] = mapped_column(default=True, nullable=False)
+    # Discovery time without the device before seeing it again counts as becoming visible.
+    away_minutes: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
+    cooldown_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    channels: Mapped[str] = mapped_column(String(100), default="toast", server_default="toast", nullable=False)
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_notified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    suppressed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
 
 class NearbyScan(Base):

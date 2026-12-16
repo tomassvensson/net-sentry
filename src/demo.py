@@ -605,11 +605,17 @@ _ALLOWED_DEMO_CHANGES = (
     ("DELETE", re.compile(r"/api/v1/devices/[^/]+/watch")),
     ("POST", re.compile(r"/api/v1/notifications/read")),
     ("POST", re.compile(r"/api/v1/devices/[^/]+/watch/test")),
+    ("PUT", re.compile(r"/api/v1/nearby/notifications")),
+    ("DELETE", re.compile(r"/api/v1/nearby/notifications")),
+    ("POST", re.compile(r"/api/v1/nearby/notifications/test")),
 )
 # Devices whose presence the live simulation toggles: (device index, minutes present, minutes away, offset).
 # Index 2 is "Demo Unknown 003" and index 5 is "Demo Tv 006" (names shown in the UI; keep the README in step).
 SIMULATED_DEVICES = ((2, 6, 6, 0), (5, 4, 8, 3))
 SIMULATION_STEP_SECONDS = 20
+# "Demo Nearby Device 2" on the Nearby devices page (index, minutes present, minutes away): long enough
+# away for the default five minutes.
+SIMULATED_NEARBY = (1, 3, 6)
 
 
 def _is_allowed_demo_change(request: Request) -> bool:
@@ -643,7 +649,23 @@ def simulate_step(engine: Engine, dataset: dict[str, Any], started: datetime, no
             else:
                 session.add(VisibilityWindow(mac_address=mac, first_seen=naive_now, last_seen=naive_now, scan_count=1))
         _seed_demo_addresses(session, dataset)
+        _simulate_nearby(session, dataset, minutes, now)
         session.commit()
+
+
+def _simulate_nearby(session: Session, dataset: dict[str, Any], minutes: float, now: datetime) -> None:
+    """One synthetic discovery round, stored like a real one so that nearby notifications can be tried."""
+    from src.windows_nearby import NearbyCapture, store_nearby_capture
+
+    toggled, present_for, away_for = SIMULATED_NEARBY
+    capture = NearbyCapture()
+    capture.started_at = capture.completed_at = now
+    capture.protocols_started = 3
+    for index, row in enumerate(dataset.get("nearby_devices", [])):
+        if index == toggled and minutes % (present_for + away_for) >= present_for:
+            continue
+        capture.append({key: row[key] for key in ("identity", "source", "name", "address", "manufacturer", "model")})
+    store_nearby_capture(session, capture)
 
 
 def _run_simulation(directory: Path, stop: threading.Event) -> None:
