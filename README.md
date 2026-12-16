@@ -594,6 +594,17 @@ The **Alerts** page (button above the device table) has a switch for each event,
 
 Alerts are evaluated by the collector after each scan and delivered by the web server, so both must run. While **New open port** is on and automatic port scanning is enabled, devices are scanned again every 24 hours (configurable); such a rescan keeps ports it does not probe and changes nothing if no port answers. The FRITZ!Box is asked once per scan, and only what the enabled alerts need (see docs/routers.md for access). After a refused login it is left alone for 30 minutes. A failed alert push is retried for 10 minutes. These alerts are hints: ARP spoofing can look like a replaced router, and an evil twin that copies BSSID and encryption exactly is not detectable this way.
 
+### Internet history
+
+With a FRITZ!Box under `routers`, the **Internet** page (and each device's page) shows history with graphs:
+
+- **Line:** sync and attainable rates, noise margin, attenuation, errors, measured throughput, outages, reconnects and resyncs.
+- **Wi-Fi per device:** signal, band and link rate; the current values are also in the Signal column of the device table, for 15 minutes after a reading. That column still sorts by ping or scanned signal.
+- **Traffic per device:** hourly download and upload, with a cross-check of the router's own total.
+- **Traffic prioritization:** the upload in four priority classes, and which devices were prioritized when.
+
+Every chart has a tooltip (pointer or arrow keys) and a table. Collection, retention and limits: see [docs/routers.md](docs/routers.md#what-is-polled-for-the-history-fritzbox). The synthetic demo has a month of made-up history.
+
 ### Windows nearby discovery
 
 Enable `scan.windows_nearby_enabled: true` on Windows to run a bounded 12-second WCN, Wi-Fi Direct and classic Bluetooth device watcher alongside each scan cycle. The **Nearby devices** link opens `/nearby`, with advertised names, manufacturers, models, reported addresses and first/last sightings, paginated at 50 rows. Windows must report an endpoint as present; cached paired devices alone are not sightings. Scan health also records successful empty scans and protocol failures.

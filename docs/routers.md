@@ -109,7 +109,41 @@ failed login stops the dump at once, so a typo does not get the user blocked.
 ## What is polled for the alerts
 
 Only what the enabled alerts need: connection, uptime and DSL line every scan; port forwardings, remote access,
-DNS, mesh and guest list every five minutes. All are read-only. Without router alerts, nothing extra is asked.
+DNS, mesh and guest list every five minutes. All are read-only. With `router_history.enabled: false` and no
+router alert switched on, nothing extra is asked.
+
+## What is polled for the history (FRITZ!Box)
+
+On by default whenever a FRITZ!Box is configured, independent of alerts, and read-only:
+
+| How often | What | TR-064 |
+|---|---|---|
+| Every scan | connection, uptimes, DSL rates, margins, attenuation and error counters | `GetStatusInfo`, `WANDSLInterfaceConfig` |
+| Every scan | measured throughput, byte totals | `GetCommonLinkProperties`, `GetTotalBytesReceived/Sent` |
+| Every scan | upload in four priority classes | `X_AVM-DE_GetOnlineMonitor` |
+| Every 5 minutes | Wi-Fi signal and link rate, byte counters per device | `X_AVM-DE_GetMeshListPath`, `X_AVM-DE_GetWLANDeviceListPath` |
+| Every 5 minutes | prioritized devices | `X_AVM-DE_GetHostListPath` |
+
+```yaml
+router_history:
+  enabled: true
+  line_days: 90      # 0 = forever
+  wifi_days: 30
+  traffic_days: 400  # also prioritization periods
+```
+
+What to know when reading the charts:
+
+- The first reading of a byte counter is only a starting point, so traffic starts one poll (5 minutes) after the
+  first. A counter that went down was reset and adds nothing.
+- Traffic per device is internet traffic as the router counts it, not traffic inside the LAN.
+- The link rate is what Wi-Fi negotiated, not a measured speed. A Wi-Fi 7 device with several links at once is
+  shown with all bands and the rate of its fastest link, not their sum.
+- Priority classes exist for the upload only; the router reports no split for the download. Which devices were
+  prioritized needs firmware that reports `X_AVM-DE_Priority` or `X_AVM-DE_TrafficPrioritization...` (AVM documented
+  the latter in June 2026). Its last 24 hours are backfilled on the first poll.
+- The public IP address is not stored. The history does hold when devices were online and how much they transferred:
+  treat the database accordingly.
 
 ## Adding another router type (contributors)
 
