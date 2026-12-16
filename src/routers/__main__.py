@@ -1,6 +1,7 @@
 """Test the configured routers: ``python -m src.routers [--config config.yaml]``.
 
 Prints each router's client list, or the reason it could not be read. Exits with 1 if any router failed.
+``--fritzbox URL --user NAME`` works without a config file and asks for the password.
 With ``--dump`` it instead saves each router's raw answers to read-only queries (personal data masked) to a
 JSON file, to see what a router model returns; see src/routers/dump.py.
 """
@@ -8,19 +9,16 @@ JSON file, to see what a router model returns; see src/routers/dump.py.
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import logging
 import re
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-from src.config import load_config
+from src.config import RouterConfig, load_config
 from src.routers import RouterClient, RouterError, fetch_router_clients, is_placeholder_name
-
-if TYPE_CHECKING:
-    from src.config import RouterConfig
 
 _COLUMNS = ("MAC", "IP", "Name", "Online", "Connection", "Vendor")
 
@@ -49,24 +47,27 @@ def _table(rows: list[tuple[str, ...]]) -> str:
 
 def _dump(router: RouterConfig, directory: Path, *, mask: bool, include_log: bool) -> bool:
     """Write one router's dump file; returns False if the router could not be read."""
-    from src.routers.dump import dump_router
+    from src.routers.dump import dump_router, public_label
 
     try:
         dump = dump_router(router, mask=mask, include_log=include_log)
     except RouterError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return False
-    label = re.sub(r"[^A-Za-z0-9]+", "-", router.label).strip("-").lower() or router.type
+    shown = public_label(router) if mask else router.label
+    label = re.sub(r"[^A-Za-z0-9]+", "-", shown).strip("-").lower() or router.type
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"router-dump-{label}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
     path.write_text(json.dumps(dump, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.chmod(0o600)
     summary = dump["summary"]
     print(f"{summary['answered']} queries answered, {summary['failed']} not supported or failed.")
     print(f"Saved to {path}")
     if mask:
         print(
-            f"Masked {summary['masked_macs']} MAC addresses, {summary['masked_names']} names and "
-            f"{summary['masked_public_ips']} public IP addresses. Please look through the file before sharing it."
+            f"Masked {summary['masked_macs']} MAC addresses, {summary['masked_names']} names, "
+            f"{summary['masked_texts']} other texts and {summary['masked_public_ips']} public IP addresses. "
+            "Please look through the file before sharing it."
         )
     else:
         print("NOT masked: contains MAC addresses, names and public IPs. Do not share this file.")
@@ -77,6 +78,12 @@ def main(argv: list[str] | None = None) -> int:
     """Query every configured router and print its clients; returns the exit code."""
     parser = argparse.ArgumentParser(prog="python -m src.routers", description="Show the client list of each router.")
     parser.add_argument("--config", help="path to config.yaml (default: NET_SENTRY_CONFIG or config.yaml)")
+    parser.add_argument(
+        "--fritzbox",
+        metavar="URL",
+        help="query this FRITZ!Box without a config file, e.g. http://fritz.box:49000 (asks for the password)",
+    )
+    parser.add_argument("--user", help="--fritzbox: the FRITZ!Box user")
     parser.add_argument("-v", "--verbose", action="store_true", help="show debug logging")
     parser.add_argument(
         "--dump", action="store_true", help="save each router's raw answers to read-only queries to a JSON file"
@@ -89,17 +96,22 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING, format="%(levelname)s %(message)s")
 
-    try:
-        config = load_config(args.config)
-    except ValueError as exc:
-        print(f"Invalid configuration: {exc}", file=sys.stderr)
-        return 1
-    if not config.routers:
+    if args.fritzbox:
+        user = args.user or input("FRITZ!Box user: ")
+        password = getpass.getpass(f"Password for {user}: ")
+        routers = [RouterConfig(type="fritzbox", url=args.fritzbox, username=user, password=password)]
+    else:
+        try:
+            routers = load_config(args.config).routers
+        except ValueError as exc:
+            print(f"Invalid configuration: {exc}", file=sys.stderr)
+            return 1
+    if not routers:
         print("No routers configured. Add a 'routers:' section to config.yaml (see docs/routers.md).", file=sys.stderr)
         return 1
 
     failed = False
-    for router in config.routers:
+    for router in routers:
         print(f"== {router.label} ({router.type}, {router.url})")
         if router.password_env and not router.resolved_password():
             print(f"   warning: environment variable {router.password_env} is not set or empty", file=sys.stderr)

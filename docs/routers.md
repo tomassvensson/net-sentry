@@ -90,11 +90,21 @@ topology; ASUS: client lists, AiMesh nodes, WAN, load, firmware). Queries the mo
 as failed, which is useful too. It never asks for Wi-Fi passwords, configuration exports, phone books, call lists
 or user accounts. On ASUS it logs in once for the whole dump.
 
-Personal data is masked: MAC addresses keep their manufacturer half and get a running number
-(`DC:E5:5B:00:00:07`), names, SSIDs, serial numbers and user names become `name-01` etc. (the same value always
-gets the same placeholder), public IP addresses become `public-ip-1`; private addresses are kept. The FRITZ!Box
-event log is left out unless you add `--include-log` (it is free text and may contain names). Look through the
-file before sharing it. `--unmasked` keeps everything, for local use only; `--out DIR` chooses the directory.
+Without a config file, for one FRITZ!Box (asks for the password):
+
+```sh
+python -m src.routers --fritzbox http://fritz.box:49000 --user NAME --dump --out ~/fritzbox-dump
+```
+
+Masking works by allow-list: numbers (long ones only in counter, rate and time fields), dates, private IPv4
+addresses and short values of technical fields (status, type, standard, model, firmware) are kept. Everything
+else is replaced: MAC addresses keep their manufacturer half (`DC:E5:5B:00:00:07`), names, SSIDs, serial numbers
+and user names become `name-01`, other text `text-01` (the same value always gets the same placeholder), public
+IP addresses `public-ip-1`, unique-local and link-local IPv6 addresses with a device part `local-ip-1` and
+`link-local-ip-1`. Session ids are removed. Private IPv4 addresses and manufacturer prefixes stay, so still look
+through the file before sharing it. The event log is left out; with `--include-log` its text is **not** masked
+apart from addresses. `--unmasked` keeps everything, for local use only; `--out DIR` chooses the directory. A
+failed login stops the dump at once, so a typo does not get the user blocked.
 
 ## Adding another router type (contributors)
 

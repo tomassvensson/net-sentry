@@ -10,6 +10,7 @@ TR-064 must be enabled on the box: Home Network > Network > Network Settings >
 from __future__ import annotations
 
 import logging
+import re
 import urllib.request
 import xml.etree.ElementTree as ET  # nosec B405 - see _parse_xml
 from html import escape
@@ -89,10 +90,20 @@ def _fetch_one_by_one(router: RouterConfig, base: str) -> list[RouterClient]:
     return _clients_from_dicts(router, entries)
 
 
+class _SingleTryDigestAuth(urllib.request.HTTPDigestAuthHandler):
+    """urllib sends a rejected password six times; the box counts each as a failed login and blocks the user."""
+
+    def retry_http_digest_auth(self, req, auth):  # type: ignore[no-untyped-def]
+        """Answer the challenge once, and again only if just the nonce was out of date."""
+        if req.has_header(self.auth_header) and not re.search(r'stale="?true', auth, re.I):
+            return None
+        return super().retry_http_digest_auth(req, auth)
+
+
 def _auth_handlers(router: RouterConfig, base: str) -> list[urllib.request.BaseHandler]:
     manager = urllib.request.HTTPPasswordMgrWithDefaultRealm()
     manager.add_password(None, base, router.username, router.resolved_password())
-    return [urllib.request.HTTPDigestAuthHandler(manager)]
+    return [_SingleTryDigestAuth(manager)]
 
 
 def _soap(
