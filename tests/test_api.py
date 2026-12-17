@@ -919,3 +919,23 @@ def test_preview_api(client):
     assert client.post(url, json={}).status_code == 403
     assert client.post(url, json={"options": {"failures": -1}}, headers=headers).status_code == 422
     assert client.post(url, json={}, headers=headers).json()["samples"] == 0
+
+
+def test_vendor_sort_includes_visible_fallbacks_across_pages(client, db_engine):
+    import re
+
+    with get_session(db_engine) as session:
+        for i in range(52):
+            session.add(
+                Device(
+                    mac_address=f"02:00:00:00:00:{i:02X}",
+                    device_type="bluetooth",
+                    vendor="Bravo" if i < 49 else None,
+                    ble_metadata={"companies": ["alpha (0x1234)"]} if i in (0, 50) else None,
+                    os_guess="Zulu" if i in (50, 51) else None,
+                )
+            )
+    for order, expected in (("asc", [50, *range(49), 51, 49]), ("desc", [51, *range(49), 50, 49])):
+        for prefix in ("/?", "/api/v1/devices-table?"):
+            html = "".join(client.get(f"{prefix}sort=vendor&order={order}&page={page}").text for page in (1, 2))
+            assert re.findall(r"<code>([^<]+)</code>", html) == [f"02:00:00:00:00:{i:02X}" for i in expected]

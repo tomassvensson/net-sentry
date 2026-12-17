@@ -126,6 +126,19 @@ def _devices_with_latest(session: Session) -> tuple[Any, Any]:
     return query, latest
 
 
+def _vendor_order_value() -> Any:
+    """Match the Vendor cell, including advertised company and OS fallbacks."""
+    company = Device.ble_metadata["companies"][0].as_string()
+    # The scanner appends a nine-character " (0xFFFF)" identifier hidden by the table.
+    label = case(
+        (company.like("% (0x____)"), func.substr(company, 1, func.length(company) - 9)),
+        else_=company,
+    )
+    return func.lower(
+        func.coalesce(func.nullif(Device.vendor, ""), label.concat(" · BLE"), func.nullif(Device.os_guess, ""))
+    )
+
+
 def _device_column_order(latest: Any, sort: str, order: str) -> tuple[Any, ...]:
     """Use underlying values, not formatted ages, badges, or percentage text."""
     name = func.coalesce(
@@ -156,7 +169,7 @@ def _device_column_order(latest: Any, sort: str, order: str) -> tuple[Any, ...]:
         "type": func.lower(Device.device_type),
         "category": case((Device.category == "unknown", None), else_=func.lower(category)),
         "name": func.lower(name),
-        "vendor": func.lower(func.nullif(Device.vendor, "")),
+        "vendor": _vendor_order_value(),
         "signal": signal,
         "last_seen": latest.last_seen,
         "first_seen": latest.first_seen,

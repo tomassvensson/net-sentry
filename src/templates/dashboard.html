@@ -141,6 +141,8 @@
         td .btn { padding: 0.1rem 0.35rem; font-size: 0.75rem; white-space: nowrap; }
         td { white-space: nowrap; }
         td.device-name, td.device-vendor, td.device-ports { white-space: normal; }
+        th[aria-sort] { position: relative; }
+        .sort-link::after { content: ""; position: absolute; inset: 0; }
         .sort-link { color:inherit; text-decoration:underline dotted; text-underline-offset:0.2em; }
         .container {
             width: 100%;
