@@ -10,6 +10,7 @@
     <title>{{ device.device_name or device.mac_address }} — Net Sentry</title>
     <link rel="icon" href="data:,">
     {% include "page_assets.html" %}
+    {% if has_history %}{% include "history_assets.html" %}{% endif %}
     <style>
         :root {
             --bg: #1a1a2e;
@@ -87,6 +88,13 @@
             background: var(--primary); color: var(--text); cursor: pointer; font-size: 0.85rem; text-decoration: none;
             white-space: nowrap;
         }
+        #ble-inspection { overflow-wrap: anywhere; }
+        #ble-inspection p, #ble-inspection details { margin-top: .65rem; line-height: 1.45; font-size: .9rem; }
+        #ble-inspection form { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; margin-top: 1rem; font-size: .9rem; }
+        #ble-inspection summary { cursor: pointer; }
+        #ble-inspection .meta-grid { margin: 1rem 0; }
+        #ble-inspection small { display: block; color: var(--text-dim); }
+        #ble-inspection button:disabled { opacity: .6; cursor: wait; }
         .btn:hover { opacity: 0.85; }
         .btn.active { background: var(--accent); border-color: var(--accent); }
         .export-links { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
@@ -135,6 +143,12 @@
         [data-theme="light"] .signal-weak { color: #c62828; }
         [data-theme="light"] .signal-good { color: #2e7d32; }
         [data-theme="light"] .signal-fair { color: #a65200; }
+        fieldset { min-width: 0; }
+        @media (max-width: 700px) {
+            .card { min-width: 0; overflow-x: auto; }
+            .watch-channels input { max-width: 100%; }
+            .watch-channels label { flex-wrap: wrap; overflow-wrap: anywhere; }
+        }
     </style>
 </head>
 <body>
@@ -163,6 +177,15 @@
         </fieldset>
         <p class="status-hint" id="status-hint">Shown as an icon in the device table. Changes save immediately. <span id="status-message" role="status" aria-live="polite"></span></p>
     </div>
+
+    {% if device.merged_into %}
+    <p class="card" id="merged-into">This record was merged into <a href="/devices/{{ device.merged_into }}" style="color:inherit;">{{ device.merged_into }}</a>, so the device table does not list it. Its earlier history is kept here.</p>
+    {% endif %}
+    {% if merged_records %}
+    <p class="card" id="merged-records">Records merged into this device, with their earlier history:{% for record in merged_records %} <a href="/devices/{{ record.mac_address }}" style="color:inherit;">{{ record.mac_address }}</a>{% endfor %}</p>
+    {% endif %}
+
+    {% include "device_observations.html" %}
 
     <!-- Presence notifications -->
     <div class="card" id="notifications">
@@ -258,6 +281,16 @@
             <div class="meta-item">
                 <span class="meta-label">Hostname</span>
                 <span>{{ device.hostname }}</span>
+            </div>
+            {% endif %}
+            {% if addresses %}
+            <div class="meta-item" style="grid-column:1/-1;">
+                <span class="meta-label">All IP addresses seen</span>
+                <ul id="device-addresses" style="list-style:none;padding:0;">
+                    {% for item in addresses %}
+                    <li style="overflow-wrap:anywhere;"><code>{{ item.address }}</code> <span style="font-size:0.8rem;">IPv{{ 6 if ':' in item.address else 4 }}, last seen {{ item.last_seen|local_time }}</span></li>
+                    {% endfor %}
+                </ul>
             </div>
             {% endif %}
             {% if device.ip_address %}
@@ -440,6 +473,9 @@
     </div>
 
     <!-- Visibility windows card -->
+    {% if has_history %}
+    <div class="card" id="history">{% include "device_history.html" %}</div>
+    {% endif %}
     <div class="card">
         <h2>Visibility Windows ({{ total_windows }} total)</h2>
         <div class="export-links">

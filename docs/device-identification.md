@@ -80,3 +80,61 @@ Rules are plain tables: port and Apple-model rules in `src/device_signatures.py`
 order is in `src/identity.py`.
 
 Open plans and findings from the first field test: [next steps](plans/device-identification-next-steps.md).
+
+## What counts as a sighting
+
+A router can remember a phone's name and addresses long after it leaves. The presence
+calendar uses visibility windows. A saved name, an old mesh node or an unanswered ping
+does not extend a window.
+
+Linux IPv4 and IPv6 neighbours in the REACHABLE state count as sightings. Other cached
+IPv4 entries, including Windows ARP entries without reachability information, remain
+candidates for checks. A successful ping, NetBIOS reply or current router association
+can confirm them. Live mDNS and SSDP discoveries also count independently.
+
+When station data is polled, an active local FRITZ!Box host or connected Wi-Fi station
+can confirm a known device even if it ignores ping. The collector uses only the fresh
+poll for this decision and excludes VPN entries from the router host check. Time between
+polls, sleeping devices and coverage gaps can affect the recorded times. A sighting
+indicates network visibility and cannot establish a person's physical location.
+
+## Reading the evidence panel
+
+The device page shows the most recent positive observation from each source. A
+FRITZ!Box mesh node can retain a successful latency reading after the device leaves.
+Net Sentry uses the measurement's own timestamp and keeps the original `rt_latency`
+value because the mesh response does not specify a unit. The router's poll time
+is shown separately. The latest confirmation can come from an active client, a
+Wi-Fi association or a successful measurement. A retained measurement never opens
+a visibility window or triggers an arrival notification.
+
+A departure estimate spans the last positive observation and the first subsequent
+explicit offline poll recorded by this feature. Missing entries, failed polls and
+unsuccessful pings cannot establish the upper bound. An interval can span an outage
+or more than one visit. New evidence of presence clears the old estimate.
+
+For Bluetooth LE, the collector saves the latest advertised company IDs, service
+identifiers, transmit power and address type when available. It discards payload
+bytes. A company can supply a protocol or component used in another manufacturer's
+product. A random Bluetooth address cannot reliably identify the hardware vendor.
+Older records gain these fields only when seen again.
+
+## Inspect a BLE device you own
+
+Choose the most recently seen Bluetooth address on the dashboard. On its detail
+page, confirm permission and click **Inspect BLE device**. This option requires
+a stored BLE advertisement, an enabled BLE scanner and a live, unmerged record.
+It is unavailable in the synthetic demo. A rotating address can go out of range
+even when the same name is visible under a different address.
+
+The server looks for the selected address for up to eight seconds. It makes
+one temporary connection, lists services and characteristics, and requests only
+standard device name, appearance, Device Information strings (including serial
+number) and battery percentage where readable. It does not write characteristics,
+subscribe to notifications or initiate pairing. Cancel any OS pairing prompt.
+A phone connection can be interrupted. A device may refuse a connection or
+require authentication. The overall timeout is 30 seconds.
+
+Results are returned to the requesting page only. **Clear results** removes them
+from the page. Inspection does not refresh presence, store values in the database
+or follow a device to a new address.

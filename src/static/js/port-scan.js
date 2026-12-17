@@ -6,9 +6,18 @@
     const status = () => document.getElementById('port-scan-status');
     // Start an async task without awaiting it; unexpected failures are logged, never unhandled.
     const run = promise => promise.catch(error => console.error(error));
+    let lastShown = null;  // polling repeats the text: a message that was closed stays closed
     function show(message) {
-        if (status() && status().textContent !== message) status().textContent = message;
+        if (message === lastShown) return;
+        lastShown = message;
+        if (!status()) return;
+        status().textContent = message;
+        status().closest('.page-message')?.classList.toggle('empty', !message);
     }
+    document.getElementById('port-scan-status-close')?.addEventListener('click', () => {
+        status().textContent = '';
+        status().closest('.page-message').classList.add('empty');
+    });
     function disableButtons(disabled) {
         document.querySelectorAll('[data-port-scan]').forEach(button => {
             button.disabled = disabled;
@@ -28,10 +37,14 @@
                     show('Full port scan: ' + job.ports_done.toLocaleString() + ' / ' + job.ports_total.toLocaleString()
                         + ' TCP ports checked, ' + job.open_found + ' open so far.');
                 } else {
-                    show('Scanning TCP ports: ' + job.completed + '/' + job.total + ' devices finished.');
+                    show('Scanning TCP ports: ' + job.completed + '/' + job.total + ' devices processed.');
                 }
             } else if (initiated || wasActive) {
-                let result = 'Scan attempt finished: ' + job.completed + '/' + job.total + ' devices; ' + job.failed + ' failed; ' + (job.deferred || 0) + ' waiting for device.';
+                const waiting = job.deferred || 0;
+                const scanned = Math.max(0, job.completed - job.failed - waiting);
+                let result = scanned + ' of ' + job.total + ' devices scanned.';
+                if (job.failed) result += ' ' + job.failed + ' failed.';
+                if (waiting) result += ' ' + waiting + ' waiting for device. The collector will retry automatically.';
                 if (job.full) {
                     result = job.deferred ? 'Full port scan not run: the device did not respond.'
                         : job.failed ? 'Full port scan failed.'
@@ -53,6 +66,7 @@
         if (full && !window.confirm('Scan all 65,535 TCP ports of this device?\n\nThis usually takes 1–5 minutes, sends a lot of connection attempts and may trigger security alerts on the device or network.')) return;
         active = true;
         disableButtons(true);
+        lastShown = null;  // a new attempt shows even the same text again
         show(full ? 'Starting full port scan…' : 'Starting TCP port scan…');
         try {
             const mac = button.dataset.portScan;

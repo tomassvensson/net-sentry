@@ -26,6 +26,7 @@ from src.models import (
     Base,
     CollectorRun,
     Device,
+    DeviceAddress,
     NearbyDevice,
     NearbyScan,
     RadioCapture,
@@ -573,7 +574,31 @@ def create_demo_database(dataset: dict[str, Any], path: Path, replay: bool = Fal
                         )
                     )
             session.commit()
+            from src.demo_history import extend_history
+
+            _seed_demo_addresses(session, dataset)
+            extend_history(session, dataset, datetime.fromisoformat(dataset["anchor"]))
+            session.commit()
     return engine
+
+
+def _seed_demo_addresses(session: Session, dataset: dict[str, Any]) -> None:
+    """Give half of the devices that have IPv4 some IPv6 addresses (2001:db8::/32 is for documentation)."""
+    from src.device_addresses import record_addresses
+
+    if session.query(DeviceAddress.id).filter(DeviceAddress.address.contains(":")).first() is not None:
+        return
+    found: list[tuple[str, str | None, str]] = []
+    for index, row in enumerate(dataset.get("devices", [])):
+        if not row["ip_address"]:
+            continue
+        mac = row["mac_address"]
+        found.append((mac, row["ip_address"], "arp"))
+        if index % 4 < 2:
+            found.append((mac, f"fe80::{index + 1:x}", "ndp"))
+            if index % 3:
+                found.append((mac, f"2001:db8::{index + 1:x}", "ndp"))
+    record_addresses(session, found, datetime.now(UTC))
 
 
 # Changes that only touch the throwaway demo database stay enabled so the UI can be tried out.
@@ -583,11 +608,22 @@ _ALLOWED_DEMO_CHANGES = (
     ("DELETE", re.compile(r"/api/v1/devices/[^/]+/watch")),
     ("POST", re.compile(r"/api/v1/notifications/read")),
     ("POST", re.compile(r"/api/v1/devices/[^/]+/watch/test")),
+    ("PUT", re.compile(r"/api/v1/nearby/notifications")),
+    ("DELETE", re.compile(r"/api/v1/nearby/notifications")),
+    ("POST", re.compile(r"/api/v1/nearby/notifications/test")),
+    ("PUT", re.compile(r"/api/v1/alerts/(settings|events/[a-z_]+)")),
+    ("POST", re.compile(r"/api/v1/alerts/events/[a-z_]+/test")),
+    ("DELETE", re.compile(r"/api/v1/alerts/events/[a-z_]+/memory")),
+    ("PUT", re.compile(r"/api/v1/nearby/devices/[0-9a-f]{64}/notifications")),
+    ("POST", re.compile(r"/api/v1/nearby/devices/[0-9a-f]{64}/notifications/test")),
 )
 # Devices whose presence the live simulation toggles: (device index, minutes present, minutes away, offset).
 # Index 2 is "Demo Unknown 003" and index 5 is "Demo Tv 006" (names shown in the UI; keep the README in step).
 SIMULATED_DEVICES = ((2, 6, 6, 0), (5, 4, 8, 3))
 SIMULATION_STEP_SECONDS = 20
+# "Demo Nearby Device 2" on the Nearby devices page (index, minutes present, minutes away): long enough
+# away for the default five minutes.
+SIMULATED_NEARBY = (1, 3, 6)
 
 
 def _is_allowed_demo_change(request: Request) -> bool:
@@ -599,6 +635,7 @@ def _is_allowed_demo_change(request: Request) -> bool:
 
 def simulate_step(engine: Engine, dataset: dict[str, Any], started: datetime, now: datetime) -> None:
     """Keep the demo collector "running" and toggle a few devices so notifications can be seen."""
+    from src.demo_history import extend_history
     from src.presence_calendar import as_naive_utc, record_collector_heartbeat
 
     naive_now = as_naive_utc(now)
@@ -620,7 +657,40 @@ def simulate_step(engine: Engine, dataset: dict[str, Any], started: datetime, no
                 latest.scan_count += 1
             else:
                 session.add(VisibilityWindow(mac_address=mac, first_seen=naive_now, last_seen=naive_now, scan_count=1))
+        _seed_demo_addresses(session, dataset)
+        extend_history(session, dataset, now)
+        capture = _simulate_nearby(session, dataset, minutes, now)
         session.commit()
+    _simulate_alerts(engine, capture, now)
+
+
+def _simulate_nearby(session: Session, dataset: dict[str, Any], minutes: float, now: datetime) -> Any:
+    """One synthetic discovery round, stored like a real one so that nearby notifications can be tried."""
+    from src.windows_nearby import NearbyCapture, store_nearby_capture
+
+    toggled, present_for, away_for = SIMULATED_NEARBY
+    capture = NearbyCapture()
+    capture.started_at = capture.completed_at = now
+    capture.protocols_started = 3
+    for index, row in enumerate(dataset.get("nearby_devices", [])):
+        if index == toggled and minutes % (present_for + away_for) >= present_for:
+            continue
+        capture.append({key: row[key] for key in ("identity", "source", "name", "address", "manufacturer", "model")})
+    store_nearby_capture(session, capture)
+    return capture
+
+
+def _simulate_alerts(engine: Engine, capture: Any, now: datetime) -> None:
+    """Evaluate alerts on the simulated cycle: only nearby and suspicious-device alerts have data here."""
+    from src.config import AppConfig
+    from src.events.engine import evaluate_events
+    from src.events.facts import CycleFacts
+
+    facts = CycleFacts(started=now, finished=now, config=AppConfig(), nearby=capture)
+    facts.dns_servers = None
+    facts.dhcp_servers = None
+    facts.gateways = []  # never read this computer's routing table
+    evaluate_events(engine, facts)
 
 
 def _run_simulation(directory: Path, stop: threading.Event) -> None:

@@ -110,13 +110,56 @@ def test_empty_success_and_partial_protocol_errors():
 
 def test_scanner_is_opt_in_windows_only_and_empty_diagnostics_reach_storage():
     config = AppConfig()
-    with patch("src.main.platform.system", return_value="Windows"):
+    with (
+        patch("src.main.platform.system", return_value="Windows"),
+        patch("src.main.scan_windows_nearby") as scan_nearby,
+    ):
         assert "Nearby Windows" not in _build_scanner_tasks(config, [])
         config.scan.windows_nearby_enabled = True
-        assert _build_scanner_tasks(config, [])["Nearby Windows"] is scan_windows_nearby
+        tasks = _build_scanner_tasks(config, [])
+        assert "Bluetooth" not in tasks
+        assert "BLE" in tasks
+        tasks["Nearby Windows"]()
+        scan_nearby.assert_called_once_with(bluetooth_enabled=False)
+        config.scan.bluetooth_enabled = True
+        tasks = _build_scanner_tasks(config, [])
+        assert "Bluetooth" in tasks
+        tasks["Nearby Windows"]()
+        scan_nearby.assert_called_with(bluetooth_enabled=True)
+        config.scan.continuous = True
+        assert "Nearby Windows" not in _build_scanner_tasks(config, [])
     with patch("src.main.platform.system", return_value="Linux"):
         assert "Nearby Windows" not in _build_scanner_tasks(config, [])
     data = _ScanData()
     capture = NearbyCapture()
     _dispatch_scanner_result("Nearby Windows", capture, data)
     assert data.nearby_devices is capture
+
+
+def test_watcher_report_distinguishes_unconfirmed_events_from_sightings():
+    capture = NearbyCapture()
+    report = json.loads(payload())
+    report["events"] = {"WCN": 0, "Wi-Fi Direct": 0, "Bluetooth": 2}
+    parse_capture(json.dumps(report), capture)
+    assert not capture
+    assert "Bluetooth: 2" in capture.error
+    assert "No endpoint confirmed present" in capture.error
+
+
+@pytest.mark.parametrize("bluetooth_enabled", [False, True])
+def test_classic_bluetooth_switch_reaches_windows_helper(bluetooth_enabled):
+    with (
+        patch("src.windows_nearby.platform.system", return_value="Windows"),
+        patch(
+            "src.windows_nearby.subprocess.run",
+            return_value=subprocess.CompletedProcess([], 0, payload()),
+        ) as run,
+    ):
+        scan_windows_nearby(bluetooth_enabled=bluetooth_enabled)
+    assert ("-ClassicBluetooth" in run.call_args.args[0]) is bluetooth_enabled
+
+
+def test_report_includes_only_active_protocol_event_counts():
+    capture = NearbyCapture()
+    parse_capture(payload(protocols_started=2, events={"WCN": 0, "Wi-Fi Direct": 0}), capture)
+    assert capture.error == "Windows events (WCN: 0, Wi-Fi Direct: 0). No endpoint confirmed present."

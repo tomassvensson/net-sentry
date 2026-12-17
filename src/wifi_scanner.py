@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 
 from src.oui_lookup import is_randomized_mac, lookup_vendor, normalize_mac
 from src.platform_utils import console_encoding
+from src.scan_health import report_failure
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +145,7 @@ def _scan_linux_wifi_networks() -> list[WifiNetwork]:
         logger.info("Skipping WiFi scan: no usable Linux backend (%s)", "; ".join(backend_errors))
     else:
         logger.info("Skipping WiFi scan: no usable Linux backend detected")
+    report_failure("; ".join(backend_errors) or "no usable WiFi backend")
     return []
 
 
@@ -195,6 +197,7 @@ def _scan_linux_iw() -> list[WifiNetwork]:
         raise RuntimeError("no WiFi interface found")
 
     last_error = "iw scan produced no output"
+    scanned = False
     for interface_name in interfaces:
         scan_result = subprocess.run(
             ["iw", "dev", interface_name, "scan"],
@@ -208,10 +211,13 @@ def _scan_linux_iw() -> list[WifiNetwork]:
         if scan_result.returncode != 0:
             last_error = scan_result.stderr.strip() or scan_result.stdout.strip() or last_error
             continue
+        scanned = True
         networks = _parse_iw_output(scan_result.stdout)
         if networks:
             return networks
 
+    if scanned:
+        return []  # it worked, there are just no networks in range
     raise RuntimeError(last_error)
 
 
@@ -220,27 +226,31 @@ def _parse_nmcli_output(output: str) -> list[WifiNetwork]:
     networks: list[WifiNetwork] = []
     current: dict[str, str] = {}
 
+    def finish_entry() -> None:
+        if current:
+            network = _build_nmcli_network(current)
+            if network is not None:
+                networks.append(network)
+            current.clear()
+
     for raw_line in output.splitlines():
         line = raw_line.strip()
         if not line:
-            if current:
-                network = _build_nmcli_network(current)
-                if network is not None:
-                    networks.append(network)
-                current = {}
+            finish_entry()
             continue
 
         if ":" not in line:
             continue
 
         key, value = line.split(":", 1)
-        current[key.strip().upper()] = value.strip()
+        key = key.strip().upper()
+        # Some nmcli versions print consecutive records without a blank separator.
+        # SSID is the first requested field, even for hidden or same-name radios.
+        if key == "SSID" and current:
+            finish_entry()
+        current[key] = value.strip()
 
-    if current:
-        network = _build_nmcli_network(current)
-        if network is not None:
-            networks.append(network)
-
+    finish_entry()
     return networks
 
 

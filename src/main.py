@@ -18,7 +18,7 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import Engine, func
 from sqlalchemy.orm import Session as DbSession
@@ -29,26 +29,47 @@ from src.bluetooth_scanner import BLE_PLATFORMS, BluetoothDevice, scan_ble_devic
 from src.categorizer import categorize_device, get_category_label
 from src.config import AppConfig, load_config
 from src.database import get_session, init_database
+from src.device_addresses import normalise, record_addresses
+from src.device_dedup import (
+    fold_made_up_records,
+    is_live,
+    live_address_owners,
+    made_up_macs,
+    resolve_unmatched_pings,
+)
 from src.device_tracker import (
     get_all_devices_with_latest_window,
     track_bluetooth_scan,
     track_wifi_scan,
     update_visibility,
 )
+from src.events.catalogue import NEW_PORT
+from src.events.engine import evaluate_events, wanted_router_parts
+from src.events.facts import CycleFacts, PortScanObservation
+from src.events.store import active_option
 from src.export_utils import sanitize_csv_value
+from src.history.record import recorder
 from src.home_assistant import HaDevice, build_ha_lookup, enrich_from_ha, fetch_ha_devices
 from src.ipv6_scanner import Ipv6Neighbor, scan_ipv6_neighbors
 from src.logging_setup import setup_logging
 from src.mdns_scanner import MdnsDevice
 from src.models import Device, VisibilityWindow
 from src.monitor_scanner import MonitorCapture, MonitorModeDevice
-from src.network_discovery import NetworkDevice, discover_subnets_from_routing_table, ping_sweep, scan_arp_table
+from src.network_discovery import (
+    MAX_ADDRESSES_ONE_DEVICE,
+    NetworkDevice,
+    discover_subnets_from_routing_table,
+    ping_sweep,
+    scan_arp_table,
+)
 from src.network_latency import PingResult, measure_network_latency, record_ping
 from src.oui_lookup import is_multicast_mac, is_randomized_mac, lookup_vendor, normalize_mac
 from src.platform_utils import configure_output_streams
 from src.port_scanner import OpenPort, decode_open_ports, encode_open_ports, scan_host_ports
-from src.presence_calendar import record_collector_heartbeat
+from src.presence_calendar import as_utc, record_collector_heartbeat
 from src.presence_monitor import PresenceMonitor
+from src.routers.status import LINE, STATIONS, RouterState, poller
+from src.scan_health import collect_failures
 from src.scanner_plugin import ScannerPlugin, ScanResult, load_scanner_plugins
 from src.ssdp_scanner import SsdpDevice
 from src.tracing import setup_tracing
@@ -56,7 +77,7 @@ from src.web_port_scan import web_port_scan
 from src.whitelist import WhitelistManager
 from src.wifi_metadata import load_metadata, merge_metadata
 from src.wifi_scanner import WifiNetwork, scan_wifi_networks
-from src.windows_nearby import NearbyCapture, scan_windows_nearby, store_nearby_capture
+from src.windows_nearby import NearbyCapture, scan_windows_nearby, store_nearby_capture, watch_windows_nearby
 
 # Configure logging — can be overridden by run_scan() or config at startup
 logging.basicConfig(
@@ -281,9 +302,14 @@ def _run_scan_cycles(
 ) -> None:
     """Run one or more scan cycles using already-initialized resources."""
     if config.scan.continuous:
-        _run_continuous_scan(
-            engine, config, whitelist, alert_mgr, presence_monitor, mqtt_pub, rescan_ports=rescan_ports
-        )
+        with watch_windows_nearby(
+            engine,
+            enabled=config.scan.windows_nearby_enabled,
+            bluetooth_enabled=config.scan.bluetooth_enabled,
+        ):
+            _run_continuous_scan(
+                engine, config, whitelist, alert_mgr, presence_monitor, mqtt_pub, rescan_ports=rescan_ports
+            )
     else:
         _run_single_scan(engine, config, whitelist, alert_mgr, presence_monitor, mqtt_pub, rescan_ports=rescan_ports)
 
@@ -366,6 +392,7 @@ def _run_single_scan(
     _record_heartbeat(engine, config)
     scan_data = _execute_all_scanners(config, force_host_discovery=rescan_ports)
     gap = config.scan.gap_seconds
+    _poll_routers(engine, config, scan_data)
 
     # Fetch Home Assistant device names once per cycle (not per device)
     ha_lookup: dict[str, HaDevice] = {}
@@ -390,6 +417,7 @@ def _run_single_scan(
         session.flush()
         _display_results(session, whitelist)
 
+    evaluate_events(engine, _cycle_facts(config, scan_data, datetime.fromtimestamp(scan_start, UTC)))
     web_port_scan.retry_pending(engine, config.port_scan, gap_seconds=gap)
 
     # Check disappearance rules (E: configurable alert rules)
@@ -415,6 +443,7 @@ def _run_single_scan(
                 Device.device_name,
             )
             .outerjoin(VisibilityWindow, Device.mac_address == VisibilityWindow.mac_address)
+            .filter(Device.merged_into.is_(None))
             .group_by(Device.mac_address, Device.device_type, Device.device_name)
             .all()
         )
@@ -446,6 +475,51 @@ def _run_single_scan(
             )
 
 
+def _cycle_facts(config: AppConfig, data: "_ScanData", started: datetime) -> CycleFacts:
+    """This cycle as the alerts see it."""
+    return CycleFacts(
+        started=started,
+        finished=datetime.now(UTC),
+        config=config,
+        arp=data.arp_devices,
+        pings=data.ping_sweep_devices,
+        mdns=data.mdns_devices,
+        ssdp=data.ssdp_devices,
+        ipv6=data.ipv6_neighbors,
+        wifi=data.wifi_networks,
+        monitor=data.monitor_devices,
+        plugins=data.plugin_results,
+        nearby=data.nearby_devices,
+        port_scans=data.port_scans,
+        scanner_results=data.scanner_results,
+        scanner_failures=data.scanner_failures,
+        routers=data.router_states,
+    )
+
+
+def _poll_routers(engine: Engine, config: AppConfig, data: "_ScanData") -> None:
+    """Ask the routers what the enabled alerts need; a failure counts as that scanner failing."""
+    if not config.routers:
+        return
+    parts = wanted_router_parts(engine)
+    if config.router_history.enabled:
+        parts |= {LINE, STATIONS}
+    if not parts:
+        return
+    try:
+        data.router_states = poller.poll(config.routers, parts)
+    except Exception:
+        logger.exception("Router polling failed.")
+        return
+    for state in data.router_states:
+        name = f"Router {state.router}"
+        if state.error:
+            data.scanner_failures[name] = state.error
+        else:
+            data.scanner_results[name] = 1
+    recorder.record(engine, config.router_history, data.router_states, datetime.now(UTC))
+
+
 class _ScanData:
     """Container for results from all scanner types."""
 
@@ -462,6 +536,10 @@ class _ScanData:
         "dhcp_devices",
         "plugin_results",
         "nearby_devices",
+        "port_scans",
+        "router_states",
+        "scanner_results",
+        "scanner_failures",
     )
 
     def __init__(self) -> None:
@@ -477,6 +555,10 @@ class _ScanData:
         self.dhcp_devices: list[NetworkDevice] = []
         self.plugin_results: list[ScanResult] = []
         self.nearby_devices: NearbyCapture | None = None
+        self.port_scans: list[PortScanObservation] = []
+        self.router_states: list[RouterState] = []
+        self.scanner_results: dict[str, int] = {}
+        self.scanner_failures: dict[str, str] = {}
 
 
 @dataclass
@@ -495,6 +577,8 @@ class _PortScanTarget:
 
     mac_address: str
     ip_address: str
+    # An automatic rescan: keep stored ports that it does not probe, and all of them if nothing answers.
+    keep_unprobed: bool = False
 
 
 @dataclass
@@ -518,8 +602,10 @@ def _build_scanner_tasks(
         tasks["WiFi"] = scan_wifi_networks
     if config.scan.bluetooth_enabled:
         tasks["Bluetooth"] = scan_bluetooth_devices
-    if config.scan.windows_nearby_enabled and platform.system() == "Windows":
-        tasks["Nearby Windows"] = scan_windows_nearby
+    if config.scan.windows_nearby_enabled and not config.scan.continuous and platform.system() == "Windows":
+        tasks["Nearby Windows"] = functools.partial(
+            scan_windows_nearby, bluetooth_enabled=config.scan.bluetooth_enabled
+        )
     if config.scan.ble_enabled and platform.system().lower() in BLE_PLATFORMS:
         tasks["BLE"] = lambda: scan_ble_devices(scanning_mode=config.scan.ble_scanning_mode)
     if config.scan.arp_enabled:
@@ -611,26 +697,38 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
 
     with ThreadPoolExecutor(max_workers=len(tasks) or 1, thread_name_prefix="scanner") as executor:
         future_to_name = {
-            executor.submit(_run_scanner_with_trace_context, name, fn): name for name, fn in tasks.items()
+            executor.submit(_run_scanner_with_trace_context, name, fn, data.scanner_failures): name
+            for name, fn in tasks.items()
         }
         for future in as_completed(future_to_name):
             name = future_to_name[future]
             result = future.result()
             logger.info("%s scanner finished: %d result(s).", name, len(result))
+            data.scanner_results[name] = len(result)
+            if isinstance(result, NearbyCapture) and not result.protocols_started:
+                data.scanner_failures.setdefault(name, result.error or "no discovery protocol started")
             _dispatch_scanner_result(name, result, data)
 
     # A sweep populates the OS ARP cache; refresh it afterwards so LAN hosts
     # are stored and port-scanned under their real MAC instead of pseudo-MACs.
     if data.ping_sweep_devices and config.scan.arp_enabled:
         logger.info("ARP refresh started after ping sweep.")
-        refreshed_arp = _run_scanner("ARP refresh", scan_arp_table)
-        data.arp_devices = _merge_network_devices_by_mac(data.arp_devices, refreshed_arp)
+        refresh_failures: dict[str, str] = {}
+        refreshed_arp = _run_scanner("ARP refresh", scan_arp_table, refresh_failures)
+        if reason := refresh_failures.get("ARP refresh"):
+            data.scanner_failures.setdefault("ARP", reason)
+        data.arp_devices = _merge_network_devices_by_mac(data.arp_devices, refreshed_arp, keep_replaced=True)
         logger.info("ARP refresh finished: %d total ARP device(s).", len(data.arp_devices))
 
     # Merge after any ARP refresh, with ARP last so a live address beats the one in a lease.
     if data.dhcp_devices:
         data.arp_devices = _merge_network_devices_by_mac(data.dhcp_devices, data.arp_devices)
 
+    # Keep successful sweep evidence before dropping duplicate pseudo-MACs.
+    swept = {d.ip_address for d in data.ping_sweep_devices}
+    for dev in data.arp_devices:
+        if dev.ip_address in swept:
+            dev.needs_confirmation = False
     data.ping_sweep_devices = _drop_ping_sweep_devices_with_arp_match(
         data.arp_devices,
         data.ping_sweep_devices,
@@ -691,8 +789,13 @@ def _apply_identification(
 def _merge_network_devices_by_mac(
     existing_devices: list[NetworkDevice],
     additional_devices: list[NetworkDevice],
+    keep_replaced: bool = False,
 ) -> list[NetworkDevice]:
-    """Merge network device lists, preferring later details for same MAC."""
+    """Merge network device lists, preferring later details for same MAC.
+
+    ``keep_replaced`` is for two reads of the ARP table: both addresses are then current. An address from a
+    DHCP lease that ARP contradicts is out of date and not kept.
+    """
     merged: dict[str, NetworkDevice] = {}
     ordered: list[NetworkDevice] = []
 
@@ -702,11 +805,16 @@ def _merge_network_devices_by_mac(
             merged[device.mac_address] = device
             ordered.append(device)
             continue
+        others = [*current.other_addresses, *device.other_addresses]
+        if keep_replaced and current.ip_address:
+            others.append(current.ip_address)
         current.ip_address = device.ip_address or current.ip_address
+        current.other_addresses = [ip for ip in dict.fromkeys(others) if ip != current.ip_address]
         current.interface = device.interface or current.interface
         current.hostname = device.hostname or current.hostname
         current.vendor = device.vendor or current.vendor
         current.arp_type = device.arp_type or current.arp_type
+        current.needs_confirmation = device.needs_confirmation
         current.network_segment = device.network_segment or current.network_segment
 
     return ordered
@@ -718,6 +826,9 @@ def _drop_ping_sweep_devices_with_arp_match(
 ) -> list[NetworkDevice]:
     """Drop pseudo-MAC ping sweep rows when ARP has the same IP."""
     arp_ips = {device.ip_address for device in arp_devices if device.ip_address}
+    for device in arp_devices:
+        if len(device.other_addresses) < MAX_ADDRESSES_ONE_DEVICE:  # more is proxy ARP: those are other hosts
+            arp_ips.update(device.other_addresses)
     return [device for device in ping_sweep_devices if device.ip_address not in arp_ips]
 
 
@@ -745,7 +856,9 @@ def _subnets_safe_for_forced_host_discovery(subnets: list[str], max_hosts: int =
     return safe_subnets
 
 
-def _run_scanner_with_trace_context[T](name: str, scanner_fn: Callable[[], list[T]]) -> list[T]:
+def _run_scanner_with_trace_context[T](
+    name: str, scanner_fn: Callable[[], list[T]], failures: dict[str, str] | None = None
+) -> list[T]:
     """Run a scanner in a thread pool while preserving the parent trace context.
 
     Captures the OpenTelemetry context from the calling thread and attaches
@@ -756,6 +869,7 @@ def _run_scanner_with_trace_context[T](name: str, scanner_fn: Callable[[], list[
     Args:
         name: Scanner name (forwarded to :func:`_run_scanner`).
         scanner_fn: Scanner callable.
+        failures: Filled with the reason if the scanner failed.
 
     Returns:
         Scanner results.
@@ -767,17 +881,18 @@ def _run_scanner_with_trace_context[T](name: str, scanner_fn: Callable[[], list[
         ctx = otel_context.get_current()
         tracer = trace.get_tracer("net_sentry.scanner")
         with tracer.start_as_current_span(f"scanner.{name}", context=ctx):
-            return _run_scanner(name, scanner_fn)
+            return _run_scanner(name, scanner_fn, failures)
     except ImportError:
-        return _run_scanner(name, scanner_fn)
+        return _run_scanner(name, scanner_fn, failures)
 
 
-def _run_scanner[T](name: str, scanner_fn: Callable[[], list[T]]) -> list[T]:
+def _run_scanner[T](name: str, scanner_fn: Callable[[], list[T]], failures: dict[str, str] | None = None) -> list[T]:
     """Execute a scanner function with error handling and per-scanner metrics.
 
     Args:
         name: Human-readable scanner name for logging.
         scanner_fn: Callable that returns a list of results.
+        failures: Filled with the reason if the scanner raised or reported a failure.
 
     Returns:
         Scanner results, or empty list on failure.
@@ -786,10 +901,15 @@ def _run_scanner[T](name: str, scanner_fn: Callable[[], list[T]]) -> list[T]:
 
     start = _time.time()
     try:
-        results = scanner_fn()
+        with collect_failures() as reasons:
+            results = scanner_fn()
+        if reasons and failures is not None:
+            failures[name] = reasons[0]
         return results
-    except Exception:
+    except Exception as exc:
         logger.exception("%s scan failed", name)
+        if failures is not None:
+            failures[name] = " ".join(f"{type(exc).__name__}: {exc}".split())[:200]
         try:
             from src.metrics import SCAN_ERRORS
 
@@ -834,6 +954,7 @@ def _merge_bluetooth_devices(
         existing.is_connected = existing.is_connected or device.is_connected
         existing.is_paired = existing.is_paired or device.is_paired
         existing.device_class = existing.device_class or device.device_class
+        existing.ble_metadata = device.ble_metadata or existing.ble_metadata
 
     return ordered_devices
 
@@ -931,18 +1052,41 @@ def _store_scan_results(
     Returns:
         Tuple of (wifi_results, bt_results) for alerting.
     """
+    # Only use this cycle's router responses, never cached identification or DNS.
+    associated: set[str] = set()
+    for state in data.router_states:
+        if state.reachable and not state.error:
+            associated.update(state.active_lan_macs)
+            for station in state.stations or []:
+                associated.update(station.macs)
+    data.arp_devices = [
+        dev
+        for dev in data.arp_devices
+        if not dev.needs_confirmation
+        or dev.ping_replies
+        or dev.ping_rtt_ms is not None
+        or dev.ip_address in data.netbios_names
+        or dev.mac_address in associated
+    ]
     wifi_results = track_wifi_scan(session, data.wifi_networks, gap_seconds=gap)
     logger.info("Tracked %d WiFi networks.", len(wifi_results))
 
     bt_results = track_bluetooth_scan(session, data.bt_devices, gap_seconds=gap)
     logger.info("Tracked %d Bluetooth devices.", len(bt_results))
 
+    now = datetime.now(UTC)
+    owners = live_address_owners(data.arp_devices, data.mdns_devices, data.ssdp_devices)
+    data.ping_sweep_devices = resolve_unmatched_pings(session, data.ping_sweep_devices, data.arp_devices, owners, now)
+    for result in data.plugin_results:
+        ip = result.ip_address or ""
+        if ip in owners and result.mac_address.upper() in made_up_macs(ip):
+            result.mac_address = owners[ip]
     all_network_devices = data.arp_devices + data.ping_sweep_devices
     port_targets, port_summary = _process_network_devices(
         session, all_network_devices, whitelist, alert_mgr, data, gap, config, ha_lookup, rescan_ports
     )
     if port_targets:
-        _run_port_scan_phase(session, config, port_targets, port_summary)
+        _run_port_scan_phase(session, config, port_targets, port_summary, data.port_scans)
     if config is not None and config.port_scan.enabled:
         logger.info(
             "Port scan phase finished: scanned %d host(s), reused cached results for %d, "
@@ -972,7 +1116,49 @@ def _store_scan_results(
     for plugin_result in data.plugin_results:
         _upsert_plugin_result(session, plugin_result, whitelist, alert_mgr, gap)
 
+    # Router-only confirmation for known clients that have fallen out of the OS cache.
+    sightings = _address_sightings(data)
+    associated.difference_update(mac for mac, _, _ in sightings)
+    if associated:
+        for (mac,) in session.query(Device.mac_address).filter(
+            Device.mac_address.in_(associated), Device.merged_into.is_(None)
+        ):
+            update_visibility(session, mac, now, gap_seconds=gap)
+    from src.observations import record_observations
+
+    record_observations(session, data, now)
+    record_addresses(session, sightings, now)
+    fold_made_up_records(session, owners, now)
+
     return wifi_results, bt_results
+
+
+def _address_sightings(data: "_ScanData") -> list[tuple[str, str | None, str]]:
+    """This cycle's (MAC, address, source) evidence, the most reliable source first."""
+    found: list[tuple[str, str | None, str]] = []
+    for dev in data.arp_devices:
+        live = is_live(dev)
+        source = "arp" if live else "dhcp" if dev.arp_type == "dhcp" else "stored"
+        found.append((dev.mac_address, dev.ip_address, source))
+        if live and len(dev.other_addresses) < MAX_ADDRESSES_ONE_DEVICE:
+            found.extend((dev.mac_address, ip, source) for ip in dev.other_addresses)
+    found.extend((item.mac_address, item.ip_address, "mdns") for item in data.mdns_devices)
+    found.extend((item.mac_address, item.ip_address, "ssdp") for item in data.ssdp_devices)
+    for neighbour in data.ipv6_neighbors:
+        addresses = (neighbour.ipv6_address, *neighbour.other_addresses)
+        found.extend((neighbour.mac_address, ip, "ndp") for ip in addresses)
+    for result in data.plugin_results:
+        try:
+            found.append((normalize_mac(result.mac_address), result.ip_address, "plugin"))
+        except ValueError:
+            continue
+    # Only under a made-up MAC: a ping credited to a folded host must not renew that address's confirmation.
+    found.extend(
+        (dev.mac_address, dev.ip_address, "ping")
+        for dev in data.ping_sweep_devices
+        if dev.mac_address in made_up_macs(dev.ip_address)
+    )
+    return found
 
 
 def _process_network_devices(
@@ -999,6 +1185,9 @@ def _process_network_devices(
             mode,
             config.port_scan.host_workers,  # type: ignore[union-attr]
         )
+    refresh_after = None
+    if port_scan_enabled and (hours := active_option(session, NEW_PORT, "rescan_hours")):
+        refresh_after = timedelta(hours=hours)
     for arp_dev in network_devices:
         device = _upsert_network_device(
             session,
@@ -1011,7 +1200,7 @@ def _process_network_devices(
             ha_lookup=ha_lookup or {},
         )
         if port_scan_enabled:
-            _classify_port_scan_target(arp_dev, device, rescan_ports, port_targets, port_summary)
+            _classify_port_scan_target(arp_dev, device, rescan_ports, port_targets, port_summary, refresh_after)
     return port_targets, port_summary
 
 
@@ -1021,14 +1210,26 @@ def _classify_port_scan_target(
     rescan_ports: bool,
     port_targets: list["_PortScanTarget"],
     port_summary: "_PortScanSummary",
+    refresh_after: timedelta | None = None,
 ) -> None:
     """Classify a network device as a port-scan target, cached, or skipped."""
     if not arp_dev.ip_address:  # type: ignore[attr-defined]
         port_summary.skipped_hosts += 1
     elif not rescan_ports and device.open_ports:
-        port_summary.cached_hosts += 1
+        if refresh_after is not None and _port_scan_due(device, refresh_after):
+            port_targets.append(
+                _PortScanTarget(device.mac_address, arp_dev.ip_address, keep_unprobed=True)  # type: ignore[attr-defined]
+            )
+        else:
+            port_summary.cached_hosts += 1
     else:
         port_targets.append(_PortScanTarget(mac_address=device.mac_address, ip_address=arp_dev.ip_address))  # type: ignore[attr-defined]
+
+
+def _port_scan_due(device: Device, refresh_after: timedelta) -> bool:
+    """Whether the last scan of either kind is long enough ago."""
+    stamps = [as_utc(at) for at in (device.quick_port_scan_at, device.full_port_scan_at) if at is not None]
+    return not stamps or datetime.now(UTC) - max(stamps) >= refresh_after
 
 
 def _run_port_scan_phase(
@@ -1036,17 +1237,36 @@ def _run_port_scan_phase(
     config: AppConfig | None,
     port_targets: list["_PortScanTarget"],
     port_summary: "_PortScanSummary",
+    observations: list[PortScanObservation] | None = None,
 ) -> None:
     """Run port scans for all collected targets and persist results."""
     if config is None or not config.port_scan.enabled:
         return
     session.flush()
     scan_results = _scan_port_targets_parallel(port_targets, config)
+    probed = frozenset(config.port_scan.ports)
+    refreshed = {target.mac_address for target in port_targets if target.keep_unprobed}
     for scan_result in scan_results:
         port_device = session.query(Device).filter_by(mac_address=scan_result.mac_address).first()
         if port_device is None:
             continue
-        port_device.open_ports = encode_open_ports(scan_result.open_ports) if scan_result.open_ports else ""
+        found, before = scan_result.open_ports, port_device.open_ports
+        if observations is not None:
+            observations.append(
+                PortScanObservation(
+                    mac=scan_result.mac_address,
+                    ip=scan_result.ip_address,
+                    open_ports={port.port: port.service for port in found},
+                    probed=probed,
+                    before=before,
+                    reliable=bool(found) or not before,
+                )
+            )
+        if scan_result.mac_address in refreshed:
+            # Nothing answering at all is more likely a sleeping device than every port closed.
+            kept = [port for port in decode_open_ports(before) if not found or port.port not in probed]
+            found = sorted([*found, *kept], key=lambda port: port.port)
+        port_device.open_ports = encode_open_ports(found) if found else ""
         if config.port_scan.ports == _FULL_TCP_PORTS:
             port_device.full_port_scan_at = datetime.now(UTC)
         else:
@@ -1385,6 +1605,9 @@ def _upsert_monitor_device(
     extra_info = f"Probed SSIDs: {probes}" if probes else None
     # A client's SSID is one it asked for, not one it belongs to, so only access points store it.
     ssid = monitor_dev.ssid if monitor_dev.is_access_point else None
+    signal = monitor_dev.signal_dbm
+    probe_signal = signal if signal is not None and -120 <= signal < 0 else None
+    captured_at = as_utc(monitor_dev.scan_time).replace(tzinfo=None)
 
     if existing is None:
         device_type = "wifi_ap" if monitor_dev.is_access_point else "wifi_client"
@@ -1399,6 +1622,8 @@ def _upsert_monitor_device(
                 channel=monitor_dev.channel,
                 extra_info=extra_info,
                 wifi_metadata=json.dumps(monitor_dev.metadata) if monitor_dev.metadata else None,
+                probe_signal_dbm=probe_signal,
+                probe_signal_at=captured_at if probe_signal is not None else None,
             )
         )
         # Clients rotate randomized MACs, so alerting on them would report the same phone repeatedly.
@@ -1411,6 +1636,9 @@ def _upsert_monitor_device(
                 is_whitelisted=whitelist.is_known(mac),
             )
     else:
+        if probe_signal is not None and (existing.probe_signal_at is None or captured_at >= existing.probe_signal_at):
+            existing.probe_signal_dbm = probe_signal
+            existing.probe_signal_at = captured_at
         if existing.device_type == "wifi_client" and monitor_dev.is_access_point:
             existing.device_type = "wifi_ap"
             if existing.category == "unknown":
@@ -1516,7 +1744,7 @@ def _upsert_ipv6_device(
         device = Device(
             mac_address=ipv6_dev.mac_address,
             device_type="network",
-            ip_address=ipv6_dev.ipv6_address,
+            ip_address=normalise(ipv6_dev.ipv6_address),
             extra_info=f"IPv6: {ipv6_dev.ipv6_address} ({ipv6_dev.state})",
         )
         session.add(device)
@@ -1536,7 +1764,7 @@ def _upsert_ipv6_device(
             existing.extra_info = ipv6_info
         # Update IP if not already set (prefer IPv4)
         if not existing.ip_address:
-            existing.ip_address = ipv6_dev.ipv6_address
+            existing.ip_address = normalise(ipv6_dev.ipv6_address)
 
     update_visibility(
         session,

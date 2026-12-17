@@ -13,6 +13,8 @@ from src import identity
 from src.config import PortScanConfig
 from src.database import get_session
 from src.device_signatures import port_evidence
+from src.events.engine import evaluate_port_scan
+from src.events.facts import PortScanObservation
 from src.models import Device, VisibilityWindow
 from src.network_latency import ping_latency, record_ping
 from src.port_scanner import OpenPort, encode_open_ports, scan_host_ports
@@ -104,7 +106,11 @@ class WebPortScan:
     def retry_pending(self, engine: Engine, settings: PortScanConfig, gap_seconds: int = 300) -> None:
         """Retry durable requests after each discovery cycle, even with automatic scans disabled."""
         with get_session(engine) as session:
-            pending = session.query(Device).filter(Device.port_scan_requested_at.is_not(None)).all()
+            pending = (
+                session.query(Device)
+                .filter(Device.port_scan_requested_at.is_not(None), Device.merged_into.is_(None))
+                .all()
+            )
             targets = [(d.mac_address, d.ip_address) for d in pending if d.ip_address and can_scan(d.ip_address)]
         if not targets:
             return
@@ -167,6 +173,7 @@ class WebPortScan:
                 device = session.query(Device).filter_by(mac_address=mac, ip_address=address).first()
                 if device is None:
                     raise ValueError("Device address changed during scan")
+                before = device.open_ports
                 device.open_ports = encode_open_ports(ports) if ports else ""
                 if full:
                     device.full_port_scan_at = datetime.now(UTC)
@@ -175,6 +182,15 @@ class WebPortScan:
                 device.port_scan_requested_at = None
                 device.keep_activity_time()
                 _apply_port_evidence(device)
+            observation = PortScanObservation(
+                mac=mac,
+                ip=address,
+                open_ports={port.port: port.service for port in ports},
+                probed=frozenset(FULL_TCP_PORTS if full else settings.ports),
+                before=before,
+                reliable=bool(ports) or not before,
+            )
+            evaluate_port_scan(engine, observation, datetime.now(UTC))
         except Exception:
             # Keep cached results on errors, and expose failure counts without private identifiers.
             failed = True

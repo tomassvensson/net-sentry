@@ -347,6 +347,7 @@ class TestRunScan:
         ]
 
         config = AppConfig()
+        config.scan.bluetooth_enabled = True
         config.scan.ble_enabled = False
         config.scan.mdns_enabled = False
         config.scan.ssdp_enabled = False

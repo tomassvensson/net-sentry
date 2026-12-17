@@ -22,10 +22,23 @@ import uuid
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
+from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import (
@@ -40,6 +53,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 from prometheus_client import generate_latest
+from pydantic import BaseModel, Field, StrictBool
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
@@ -64,19 +78,38 @@ from src.auth import (
 )
 from src.categorizer import CATEGORY_LABELS, get_category_icon, get_category_label
 from src.database import get_session, init_database, purge_old_windows
+from src.device_addresses import addresses_by_mac, shown_addresses
 from src.device_status import TRUST_STATUSES, TrustStatusKey, get_trust_status
+from src.events.catalogue import (
+    ARP_SPOOFING,
+    BY_KEY,
+    DNS_CHANGED,
+    EVIL_TWIN,
+    GROUPS,
+    KIND_PREFIX,
+    SECOND_DHCP,
+    SPECS,
+    is_hidden_ssid,
+)
+from src.events.engine import ROUTER_PARTS
+from src.events.store import forget, general_setting, resolve, save_event, save_general
+from src.events.wifi import LEVEL_NAMES, security_level
 from src.export_utils import sanitize_csv_value
+from src.history import queries as history
 from src.identity import describe as identity_rows
 from src.models import (
     Device,
+    EventState,
     NearbyDevice,
     NearbyScan,
+    NearbyWatch,
     Notification,
     PresenceWatch,
     RadioCapture,
     RadioEvent,
     VisibilityWindow,
 )
+from src.nearby_notifications import ANY_DEVICE, create_nearby_test, display_name, is_muted
 from src.notification_channels import (
     CHANNEL_LABELS,
     CHANNELS,
@@ -95,11 +128,14 @@ from src.notification_channels import (
 )
 from src.notifications import (
     EVALUATE_INTERVAL_SECONDS,
+    NotificationBatch,
+    clock_marker,
     create_test_notification,
     evaluate_notifications,
     initialise_watch,
     serialize_notification,
 )
+from src.number_format import compact_loss, compact_number
 from src.oui_lookup import is_randomized_mac
 from src.port_scanner import decode_open_ports
 from src.presence_calendar import as_naive_utc, device_presence
@@ -120,6 +156,8 @@ templates.env.filters["category_label"] = get_category_label
 templates.env.filters["category_icon"] = get_category_icon
 templates.env.filters["trust_status"] = get_trust_status
 templates.env.filters["identity_rows"] = identity_rows
+templates.env.filters["compact_number"] = compact_number
+templates.env.globals["compact_loss"] = compact_loss
 
 
 def _static_text(relative_path: str) -> Markup:
@@ -176,10 +214,15 @@ NOTIFICATIONS_ENABLED = True
 
 # Shared string constants
 _DEVICE_NOT_FOUND = "Device not found"
+_NEARBY_NOT_FOUND = "Nearby device not found"
+_ALERT_NOT_FOUND = "Unknown alert"
+_MAX_LISTED_ACCESS_POINTS = 1000
 _DASHBOARD_PAGE_SIZE = 50
+_NOT_MERGED = Device.merged_into.is_(None)
 DashboardSort = Literal[
     "recent",
     "mac",
+    "ip",
     "type",
     "category",
     "name",
@@ -524,6 +567,7 @@ def get_db() -> Generator[Session]:
 # Reusable dependency type aliases (Annotated pattern — FastAPI best practice)
 DbSession = Annotated[Session, Depends(get_db)]
 AuthUser = Annotated[str | None, Depends(require_auth)]
+NearbyIdentity = Annotated[str, PathParam(pattern=r"^[0-9a-f]{64}$")]
 UiAuthUser = Annotated[str | None, Depends(require_ui_auth)]
 
 
@@ -580,8 +624,7 @@ def start_port_scan(
     from src.config import load_config
 
     query = session.query(Device)
-    if mac_address is not None:
-        query = query.filter_by(mac_address=mac_address)
+    query = query.filter_by(mac_address=mac_address) if mac_address is not None else query.filter(_NOT_MERGED)
     devices = query.all()
     if mac_address is not None and not devices:
         raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
@@ -616,6 +659,42 @@ def start_port_scan(
 # ---------------------------------------------------------------------------
 # Health check
 # ---------------------------------------------------------------------------
+_HistoryHours = Annotated[int, Query(ge=1, le=2160, description="How many hours back.")]
+_HistoryRouter = Annotated[str, Query(min_length=1, max_length=128)]
+
+
+@v1.get("/history/line")
+def line_history_api(
+    session: DbSession, router: _HistoryRouter, hours: _HistoryHours = 24, _user: AuthUser = None
+) -> dict[str, Any]:
+    """Line quality, throughput and outages from the router's history."""
+    return history.line_history(session, router, hours, datetime.now(UTC))
+
+
+@v1.get("/history/traffic")
+def traffic_history_api(
+    session: DbSession, router: _HistoryRouter, hours: _HistoryHours = 24, _user: AuthUser = None
+) -> dict[str, Any]:
+    """Internet traffic per device and in total."""
+    return history.traffic_history(session, router, hours, datetime.now(UTC))
+
+
+@v1.get("/history/priority")
+def priority_history_api(
+    session: DbSession, router: _HistoryRouter, hours: _HistoryHours = 24, _user: AuthUser = None
+) -> dict[str, Any]:
+    """Upload per priority class, and the periods in which devices were prioritized."""
+    return history.priority_history(session, router, hours, datetime.now(UTC))
+
+
+@v1.get("/history/devices/{mac_address}")
+def device_history_api(
+    session: DbSession, mac_address: str, hours: _HistoryHours = 24, _user: AuthUser = None
+) -> dict[str, Any]:
+    """One device's Wi-Fi signal, link rate and traffic."""
+    return history.device_history(session, mac_address, hours, datetime.now(UTC))
+
+
 @v1.get("/health")
 def health_check() -> dict[str, Any]:
     """Health check endpoint.
@@ -632,7 +711,7 @@ def health_check() -> dict[str, Any]:
     try:
         if _engine is not None:
             with get_session(_engine) as session:
-                count = session.query(func.count(Device.id)).scalar()
+                count = session.query(func.count(Device.id)).filter(_NOT_MERGED).scalar()
                 status["database"] = {"connected": True, "device_count": count}
         else:
             status["database"] = {"connected": False}
@@ -667,6 +746,10 @@ def _safe_local_redirect(value: str | None) -> str:
         return "/radio"
     if value == "/nearby":
         return "/nearby"
+    if value == "/alerts":
+        return "/alerts"
+    if value == "/internet":
+        return "/internet"
     return "/"
 
 
@@ -751,7 +834,7 @@ def list_devices(
     Returns:
         Paginated device list.
     """
-    query = session.query(Device)
+    query = session.query(Device).filter(_NOT_MERGED)
     if device_type:
         query = query.filter(Device.device_type == device_type)
 
@@ -763,7 +846,7 @@ def list_devices(
         "page": page,
         "page_size": page_size,
         "pages": (total + page_size - 1) // page_size if page_size else 0,
-        "devices": [_serialize_device(d) for d in devices],
+        "devices": _serialize_devices(session, devices),
     }
 
 
@@ -796,9 +879,39 @@ def get_device(
         .first()
     )
 
-    result = _serialize_device(device)
+    result = _serialize_devices(session, [device])[0]
     result["latest_window"] = _serialize_window(latest_window) if latest_window else None
     return result
+
+
+@v1.post("/devices/{mac_address}/ble-inspection")
+@limiter.limit("4/minute")
+async def inspect_ble_device(
+    request: Request,
+    mac_address: str,
+    session: DbSession,
+    confirmed: Annotated[bool, Form()],
+    _user: AuthUser = None,
+) -> JSONResponse:
+    """Inspect one known BLE device on demand. No readings are saved."""
+    from src.ble_inspection import InspectionBusyError, InspectionError, inspect_device
+
+    if request.scope.get("synthetic_demo") or (_runtime_config and not _runtime_config.scan.ble_enabled):
+        raise HTTPException(403, "BLE inspection is disabled.")
+    if not confirmed:
+        raise HTTPException(422, "Confirm that you own this device or have permission to inspect it.")
+    device = session.query(Device).filter(_NOT_MERGED, Device.mac_address == mac_address).first()
+    if device is None:
+        raise HTTPException(404, _DEVICE_NOT_FOUND)
+    if device.device_type != "bluetooth" or not device.ble_metadata:
+        raise HTTPException(422, "A BLE advertisement for this address is required.")
+    try:
+        services = await inspect_device(mac_address)
+    except InspectionBusyError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except InspectionError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return JSONResponse({"services": services}, headers={"Cache-Control": "no-store"})
 
 
 @v1.get("/devices/{mac_address}/windows", responses={404: {"description": "Device not found"}})
@@ -1046,6 +1159,373 @@ def send_test_notification(
     return {**serialize_notification(notification), "results": results}
 
 
+def _serialize_nearby_watch(watch: NearbyWatch | None) -> dict[str, Any] | None:
+    if watch is None:
+        return None
+    channels, topic = decode_channels(watch.channels)
+    return {
+        "notify_new": watch.notify_new,
+        "notify_return": watch.notify_return,
+        "away_minutes": watch.away_minutes,
+        "cooldown_minutes": watch.cooldown_minutes,
+        "channels": channels,
+        "ntfy_topic": topic,  # None = default from config.yaml
+        "timezone": watch.timezone,
+    }
+
+
+@v1.get("/nearby/notifications")
+def get_nearby_notifications(
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Return the notification settings for nearby devices (``watch`` is null when switched off)."""
+    return {"watch": _serialize_nearby_watch(session.get(NearbyWatch, ANY_DEVICE))}
+
+
+@v1.put("/nearby/notifications")
+@limiter.limit("60/minute")
+def put_nearby_notifications(
+    request: Request,
+    notify_new: Annotated[bool, Form()] = False,
+    notify_return: Annotated[bool, Form()] = False,
+    away_minutes: Annotated[int, Form(ge=0, le=1440)] = 5,
+    cooldown_minutes: Annotated[int, Form(ge=0, le=1440)] = 0,
+    channels: Annotated[list[str] | None, Form(description="toast, ntfy, webhook and/or mqtt")] = None,
+    ntfy_topic: Annotated[str | None, Form(max_length=64)] = None,
+    timezone: Annotated[str | None, Form(max_length=64, description="Browser time zone, e.g. Europe/Berlin")] = None,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Switch on or change notifications for any nearby device becoming visible."""
+    if not notify_new and not notify_return:
+        raise HTTPException(status_code=422, detail="Choose at least one notification, or turn notifications off")
+    spec = _channel_spec(channels or [TOAST], ntfy_topic)
+    watch = session.get(NearbyWatch, ANY_DEVICE)
+    if watch is None:
+        watch = NearbyWatch(identity=ANY_DEVICE, suppressed_count=0)
+        session.add(watch)
+    watch.notify_new = notify_new
+    watch.notify_return = notify_return
+    watch.away_minutes = away_minutes
+    watch.cooldown_minutes = cooldown_minutes
+    watch.channels = spec
+    watch.timezone = valid_timezone(timezone) or watch.timezone
+    session.commit()
+    return {"watch": _serialize_nearby_watch(watch)}
+
+
+@v1.delete("/nearby/notifications")
+@limiter.limit("60/minute")
+def delete_nearby_notifications(
+    request: Request,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Switch off notifications for nearby devices."""
+    session.query(NearbyWatch).filter_by(identity=ANY_DEVICE).delete()
+    session.commit()
+    return {"watch": None}
+
+
+@v1.post("/nearby/notifications/test")
+@limiter.limit("20/minute")
+def send_nearby_test_notification(
+    request: Request,
+    channels: Annotated[list[str] | None, Form(description="Channels to test; default: the saved ones")] = None,
+    ntfy_topic: Annotated[str | None, Form(max_length=64)] = None,
+    timezone: Annotated[str | None, Form(max_length=64)] = None,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Send a nearby test notification to the given (or saved) channels and report each result."""
+    return _send_nearby_test(session, session.get(NearbyWatch, ANY_DEVICE), channels, ntfy_topic, timezone)
+
+
+def _send_nearby_test(
+    session: Session,
+    watch: NearbyWatch | None,
+    channels: list[str] | None,
+    ntfy_topic: str | None,
+    timezone: str | None,
+    device: NearbyDevice | None = None,
+) -> dict[str, Any]:
+    saved = watch.channels if watch else TOAST
+    spec = _channel_spec(channels, ntfy_topic) if channels else saved
+    zone = valid_timezone(timezone) or (watch.timezone if watch else None)
+    notification = create_nearby_test(session, datetime.now(UTC), spec, zone, device)
+    session.commit()
+    results = deliver(outgoing(notification), _notification_config())
+    notification.delivery = format_results(results)
+    session.commit()
+    return {**serialize_notification(notification), "results": results}
+
+
+def _nearby_device(session: Session, identity: str) -> NearbyDevice:
+    device = session.get(NearbyDevice, identity)
+    if device is None:
+        raise HTTPException(status_code=404, detail=_NEARBY_NOT_FOUND)
+    return device
+
+
+def _nearby_mode(watch: NearbyWatch | None) -> str:
+    """``default`` (follow the any-device setting), ``own`` or ``never``."""
+    if watch is None:
+        return "default"
+    return "never" if is_muted(watch) else "own"
+
+
+@v1.get("/nearby/devices/{identity}/notifications", responses={404: {"description": "Nearby device not found"}})
+def get_nearby_device_notifications(
+    identity: NearbyIdentity,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Return one nearby device's setting: ``mode`` is default, own or never."""
+    _nearby_device(session, identity)
+    watch = session.get(NearbyWatch, identity)
+    mode = _nearby_mode(watch)
+    return {"mode": mode, "watch": _serialize_nearby_watch(watch) if mode == "own" else None}
+
+
+@v1.put("/nearby/devices/{identity}/notifications", responses={404: {"description": "Nearby device not found"}})
+@limiter.limit("60/minute")
+def put_nearby_device_notifications(
+    request: Request,
+    identity: NearbyIdentity,
+    mode: Annotated[Literal["default", "own", "never"], Form()],
+    away_minutes: Annotated[int, Form(ge=0, le=1440)] = 5,
+    cooldown_minutes: Annotated[int, Form(ge=0, le=1440)] = 0,
+    channels: Annotated[list[str] | None, Form(description="toast, ntfy, webhook and/or mqtt")] = None,
+    ntfy_topic: Annotated[str | None, Form(max_length=64)] = None,
+    timezone: Annotated[str | None, Form(max_length=64, description="Browser time zone, e.g. Europe/Berlin")] = None,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Let one nearby device follow the any-device setting, use its own, or never notify."""
+    _nearby_device(session, identity)
+    watch = session.get(NearbyWatch, identity)
+    if mode == "default":
+        if watch is not None:
+            session.delete(watch)
+        session.commit()
+        return {"mode": mode, "watch": None}
+    spec = _channel_spec(channels or [TOAST], ntfy_topic) if mode == "own" else TOAST
+    if watch is None:
+        watch = NearbyWatch(identity=identity, suppressed_count=0)
+        session.add(watch)
+    watch.notify_new = False  # a listed device has been seen before
+    watch.notify_return = mode == "own"
+    watch.away_minutes = away_minutes
+    watch.cooldown_minutes = cooldown_minutes
+    watch.channels = spec
+    watch.timezone = valid_timezone(timezone) or watch.timezone
+    session.commit()
+    return {"mode": mode, "watch": _serialize_nearby_watch(watch) if mode == "own" else None}
+
+
+@v1.post("/nearby/devices/{identity}/notifications/test", responses={404: {"description": "Nearby device not found"}})
+@limiter.limit("20/minute")
+def send_nearby_device_test_notification(
+    request: Request,
+    identity: NearbyIdentity,
+    channels: Annotated[list[str] | None, Form(description="Channels to test; default: the saved ones")] = None,
+    ntfy_topic: Annotated[str | None, Form(max_length=64)] = None,
+    timezone: Annotated[str | None, Form(max_length=64)] = None,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Send a test notification naming one nearby device."""
+    device = _nearby_device(session, identity)
+    watch = session.get(NearbyWatch, identity) or session.get(NearbyWatch, ANY_DEVICE)
+    return _send_nearby_test(session, watch, channels, ntfy_topic, timezone, device)
+
+
+# ---------------------------------------------------------------------------
+# Alerts (src/events)
+# ---------------------------------------------------------------------------
+class AlertsGeneralUpdate(BaseModel):
+    """Settings for all alerts; what is left out stays as it is."""
+
+    enabled: StrictBool | None = None
+    channels: list[str] | None = Field(default=None, max_length=len(CHANNELS))
+    ntfy_topic: str | None = Field(default=None, max_length=64)
+    timezone: str | None = Field(default=None, max_length=64)
+
+
+class AlertUpdate(AlertsGeneralUpdate):
+    """One alert. ``channels`` [] = use the default channels."""
+
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
+class AlertTest(BaseModel):
+    """Channels to test; left out or empty = the saved ones."""
+
+    channels: list[str] | None = Field(default=None, max_length=len(CHANNELS))
+    ntfy_topic: str | None = Field(default=None, max_length=64)
+    timezone: str | None = Field(default=None, max_length=64)
+
+
+def _known_alert(key: str) -> str:
+    if key not in BY_KEY:
+        raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
+    return key
+
+
+def _channels_value(spec: str | None) -> dict[str, Any] | None:
+    if spec is None:
+        return None
+    channels, topic = decode_channels(spec)
+    return {"channels": channels, "ntfy_topic": topic}
+
+
+def _serialize_alert(session: Session, key: str) -> dict[str, Any]:
+    setting = resolve(session, key)
+    return {
+        "key": key,
+        "title": setting.spec.title,
+        "enabled": setting.enabled,
+        "options": setting.options,
+        "own_channels": _channels_value(setting.own_channels),
+    }
+
+
+@v1.get("/wifi/access-points")
+def list_access_points(
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Access points seen so far, most recent first, for choosing your own networks on the Alerts page."""
+    last_seen = func.max(VisibilityWindow.last_seen)
+    rows = (
+        session.query(Device, last_seen)
+        .outerjoin(VisibilityWindow, VisibilityWindow.mac_address == Device.mac_address)
+        .filter(_NOT_MERGED, Device.device_type == "wifi_ap")
+        .group_by(Device.id)
+        .order_by(last_seen.is_(None), last_seen.desc(), Device.id)
+        .limit(_MAX_LISTED_ACCESS_POINTS)
+        .all()
+    )
+    found = []
+    for device, seen in rows:
+        level = security_level(device.authentication, device.encryption)
+        hidden = is_hidden_ssid(device.ssid)
+        found.append(
+            {
+                "mac_address": device.mac_address,
+                "ssid": None if hidden else device.ssid,
+                "hidden": hidden,
+                "vendor": device.vendor,
+                "channel": device.channel,
+                "security": LEVEL_NAMES[level] if level is not None else None,
+                "status": get_trust_status(device.trust_status).label if device.trust_status != "not_set" else None,
+                "last_seen": _utc_value(seen).isoformat() if seen else None,
+            }
+        )
+    return {"access_points": found}
+
+
+@v1.get("/alerts")
+def list_alerts(
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Every alert with its settings."""
+    enabled, channels, _ = general_setting(session)
+    return {
+        "enabled": enabled,
+        "default_channels": _channels_value(channels),
+        "alerts": [_serialize_alert(session, spec.key) for spec in SPECS],
+    }
+
+
+@v1.put("/alerts/settings")
+@limiter.limit("60/minute")
+def put_alert_settings(
+    request: Request,
+    update: AlertsGeneralUpdate,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Pause or resume all alerts, and set the default channels."""
+    enabled, channels, _ = general_setting(session)
+    if update.channels is not None:
+        channels = _channel_spec(update.channels, update.ntfy_topic)
+    if update.enabled is not None:
+        enabled = update.enabled
+    save_general(session, enabled, channels, valid_timezone(update.timezone))
+    session.commit()
+    return {"enabled": enabled, "default_channels": _channels_value(channels)}
+
+
+@v1.put("/alerts/events/{key}", responses={404: {"description": "Unknown alert"}})
+@limiter.limit("120/minute")
+def put_alert(
+    request: Request,
+    key: str,
+    update: AlertUpdate,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Switch one alert on or off and change its options."""
+    current = resolve(session, _known_alert(key))
+    enabled = current.enabled if update.enabled is None else update.enabled
+    channels = current.own_channels
+    if update.channels is not None:
+        channels = _channel_spec(update.channels, update.ntfy_topic) if update.channels else None
+    try:
+        save_event(session, key, enabled, update.options, channels, valid_timezone(update.timezone))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    session.commit()
+    return _serialize_alert(session, key)
+
+
+@v1.delete("/alerts/events/{key}/memory", responses={404: {"description": "Unknown alert"}})
+@limiter.limit("30/minute")
+def reset_alert_memory(
+    request: Request,
+    key: str,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Make an alert forget what it learned (e.g. the trusted access points)."""
+    forget(session, _known_alert(key))
+    session.commit()
+    return {"forgotten": key}
+
+
+@v1.post("/alerts/events/{key}/test", responses={404: {"description": "Unknown alert"}})
+@limiter.limit("30/minute")
+def send_alert_test(
+    request: Request,
+    key: str,
+    test: AlertTest,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Send a sample of one alert and report each channel's result."""
+    setting = resolve(session, _known_alert(key))
+    spec = _channel_spec(test.channels, test.ntfy_topic) if test.channels else setting.channels
+    batch = NotificationBatch(session, datetime.now(UTC))
+    batch.add(
+        setting.spec.kind,
+        f"Test: {setting.spec.title}",
+        f"Sent at {clock_marker(batch.now)}. This is only a test. The real alert means: {setting.spec.summary}",
+        event_at=batch.now,
+        channels=spec,
+        timezone=valid_timezone(test.timezone) or setting.timezone,
+        priority=setting.options["priority"],
+    )
+    notification = batch.created[0]
+    session.commit()
+    results = deliver(outgoing(notification), _notification_config())
+    notification.delivery = format_results(results)
+    session.commit()
+    return {**serialize_notification(notification), "results": results}
+
+
 @v1.get("/notifications")
 @limiter.limit("240/minute")
 def list_notifications(
@@ -1253,11 +1733,13 @@ def get_summary(
     Returns:
         Summary statistics.
     """
-    total_devices = session.query(func.count(Device.id)).scalar() or 0
+    total_devices = session.query(func.count(Device.id)).filter(_NOT_MERGED).scalar() or 0
 
     # Count by type
     type_counts: dict[str, int] = {}
-    rows = session.query(Device.device_type, func.count(Device.id)).group_by(Device.device_type).all()
+    rows = (
+        session.query(Device.device_type, func.count(Device.id)).filter(_NOT_MERGED).group_by(Device.device_type).all()
+    )
     for device_type, count in rows:
         type_counts[device_type] = count
 
@@ -1288,9 +1770,31 @@ def _ping_loss_order(model: type[Device] | type[VisibilityWindow], order: str) -
     return ((model.ping_attempts > 0).desc(), loss.asc() if order == "asc" else loss.desc(), model.id.asc())
 
 
+def _ip_sorted_page(session: Session, page: int, order: str) -> list[int]:
+    """Device ids of one page in numeric address order: IPv4, then IPv6, then missing or invalid addresses.
+
+    Sorted here because SQLite has no address type, and as text 192.0.2.10 comes before 192.0.2.2.
+    """
+    valid: list[tuple[int, int, int]] = []
+    unknown: list[int] = []
+    stored = addresses_by_mac(session)
+    devices = session.query(Device.id, Device.mac_address, Device.ip_address).filter(_NOT_MERGED).order_by(Device.id)
+    for device_id, mac, primary in devices:
+        try:
+            address = ip_address(shown_addresses(primary, stored.get(mac, [])).first or "")
+        except ValueError:
+            unknown.append(device_id)
+        else:
+            valid.append((address.version, int(address), device_id))
+    valid.sort(key=lambda item: item[1], reverse=order == "desc")
+    valid.sort(key=lambda item: item[0])  # stable: the families stay grouped in both directions
+    start = (page - 1) * _DASHBOARD_PAGE_SIZE
+    return ([item[2] for item in valid] + unknown)[start : start + _DASHBOARD_PAGE_SIZE]
+
+
 def _dashboard_context(session: Session, page: int, sort: str, order: str) -> dict[str, Any]:
     """Share ordering and pagination between full-page and fragment rendering."""
-    total = session.query(func.count(Device.id)).scalar() or 0
+    total = session.query(func.count(Device.id)).filter(_NOT_MERGED).scalar() or 0
     latest = aliased(VisibilityWindow)
     latest_id = (
         select(VisibilityWindow.id)
@@ -1300,18 +1804,39 @@ def _dashboard_context(session: Session, page: int, sort: str, order: str) -> di
         .correlate(Device)
         .scalar_subquery()
     )
-    query = session.query(Device, latest).outerjoin(latest, latest.id == latest_id)
-    if sort == "ping_loss":
-        ordering = _ping_loss_order(Device, order)
-    elif sort == "recent":
-        ordering = (Device.updated_at.desc(), Device.id.asc())
+    query = session.query(Device, latest).outerjoin(latest, latest.id == latest_id).filter(_NOT_MERGED)
+    if sort == "ip":
+        ids = _ip_sorted_page(session, page, order)
+        position = {device_id: index for index, device_id in enumerate(ids)}
+        devices = sorted(query.filter(Device.id.in_(ids)).all(), key=lambda row: position[row[0].id])
     else:
-        ordering = _device_column_order(latest, sort, order)
-    devices = query.order_by(*ordering).offset((page - 1) * _DASHBOARD_PAGE_SIZE).limit(_DASHBOARD_PAGE_SIZE).all()
-    rows = [{"device": device, "window": window} for device, window in devices]
+        if sort == "ping_loss":
+            ordering = _ping_loss_order(Device, order)
+        elif sort == "recent":
+            ordering = (Device.updated_at.desc(), Device.id.asc())
+        else:
+            ordering = _device_column_order(latest, sort, order)
+        devices = query.order_by(*ordering).offset((page - 1) * _DASHBOARD_PAGE_SIZE).limit(_DASHBOARD_PAGE_SIZE).all()
+    macs = [device.mac_address for device, _ in devices]
+    stored = addresses_by_mac(session, macs)
+    now = datetime.now(UTC)
+    # Decide across the whole dashboard, so pagination cannot hide a second AP.
+    wifi_now = history.current_wifi(session, None, now)
+    probe_now = history.current_probe_signal(session, macs, now)
+    rows = [
+        {
+            "device": device,
+            "window": window,
+            "addresses": shown_addresses(device.ip_address, stored.get(device.mac_address, [])),
+            "wifi_now": wifi_now.get(device.mac_address),
+            "probe_now": probe_now.get(device.mac_address),
+        }
+        for device, window in devices
+    ]
     return {
         "total_devices": total,
         "devices": rows,
+        "show_ap_names": len({sample.via for sample in wifi_now.values() if sample.via}) > 1,
         "page": page,
         "pages": (total + _DASHBOARD_PAGE_SIZE - 1) // _DASHBOARD_PAGE_SIZE,
         "sort": sort,
@@ -1492,6 +2017,7 @@ def device_detail_page(
     windows = windows_query.offset((page - 1) * page_size).limit(page_size).all()
     pages = (total_windows + page_size - 1) // page_size
     from src.device_match import find_similar_devices, last_seen_by_mac
+    from src.observations import evidence_context
 
     similar = find_similar_devices(session, device)
 
@@ -1500,9 +2026,14 @@ def device_detail_page(
         name="device_detail.html",
         context={
             "device": device,
+            "presence": evidence_context(device),
+            "ble_enabled": _runtime_config is None or _runtime_config.scan.ble_enabled,
             "similar_devices": similar,
+            "addresses": addresses_by_mac(session, [device.mac_address]).get(device.mac_address, []),
+            "merged_records": session.query(Device).filter_by(merged_into=device.mac_address).all(),
             "similar_last_seen": last_seen_by_mac(session, [s.mac_address for s in similar]),
             "wifi": _wifi_context(device, session),
+            "has_history": history.has_device_history(session, device.mac_address),
             "watch": session.query(PresenceWatch).filter_by(mac_address=device.mac_address).first(),
             "channel_labels": CHANNEL_LABELS,
             "channel_status": channel_status(_notification_config()),
@@ -1696,6 +2227,8 @@ _DEVICE_CSV_FIELDS = [
     "reconnect_count",
     "created_at",
     "updated_at",
+    "ip_addresses",
+    "merged_into",
 ]
 
 _WINDOW_CSV_FIELDS = [
@@ -1735,8 +2268,11 @@ def export_devices_csv(
     buf = io.StringIO()
     writer = csv.DictWriter(buf, fieldnames=_DEVICE_CSV_FIELDS, extrasaction="ignore")
     writer.writeheader()
+    stored = addresses_by_mac(session)
     for d in devices:
-        writer.writerow({f: sanitize_csv_value(getattr(d, f, "")) for f in _DEVICE_CSV_FIELDS})
+        row = {f: sanitize_csv_value(getattr(d, f, "")) for f in _DEVICE_CSV_FIELDS}
+        row["ip_addresses"] = sanitize_csv_value(" ".join(a.address for a in stored.get(d.mac_address, [])))
+        writer.writerow(row)
     buf.seek(0)
     return StreamingResponse(
         iter([buf.getvalue()]),
@@ -1763,7 +2299,7 @@ def export_devices_json(
         Streaming JSON response.
     """
     devices = session.query(Device).order_by(Device.updated_at.desc()).all()
-    data = [_serialize_device(d) for d in devices]
+    data = _serialize_devices(session, devices)
     content = json.dumps(data, indent=2, default=str)
     return StreamingResponse(
         iter([content]),
@@ -1941,10 +2477,184 @@ def nearby_devices_page(
         .all()
     )
     latest = session.query(NearbyScan).order_by(NearbyScan.id.desc()).first()
+    watch = session.get(NearbyWatch, ANY_DEVICE)
+    identities = [device.identity for device in devices]
+    own = session.query(NearbyWatch).filter(NearbyWatch.identity.in_(identities))
     return templates.TemplateResponse(
         request=request,
         name="nearby.html",
-        context={"devices": devices, "latest": latest, "total": total, "page": page, "pages": pages},
+        context={
+            "devices": devices,
+            "latest": latest,
+            "total": total,
+            "page": page,
+            "pages": pages,
+            "watch": watch,
+            "modes": {setting.identity: _nearby_mode(setting) for setting in own},
+            **_nearby_form_context(watch),
+        },
+    )
+
+
+def _nearby_form_context(watch: NearbyWatch | None) -> dict[str, Any]:
+    """Values for templates/nearby_notify_fields.html."""
+    channels, topic = decode_channels(watch.channels) if watch else ([TOAST], None)
+    config = _notification_config()
+    return {
+        "settings": watch,
+        "channels": channels,
+        "ntfy_topic": topic or "",
+        "default_topic": effective_topic(None, config) or "",
+        "channel_labels": CHANNEL_LABELS,
+        "channel_status": channel_status(config),
+    }
+
+
+@app.get("/nearby/{identity}", response_class=HTMLResponse)
+def nearby_device_page(
+    request: Request,
+    identity: NearbyIdentity,
+    session: DbSession,
+    _user: UiAuthUser = None,
+) -> HTMLResponse:
+    """One nearby device and its notification setting."""
+    device = session.get(NearbyDevice, identity)
+    if device is None:
+        return HTMLResponse(content="<h1>Nearby device not found</h1>", status_code=404)
+    general = session.get(NearbyWatch, ANY_DEVICE)
+    own = session.get(NearbyWatch, identity)
+    mode = _nearby_mode(own)
+    return templates.TemplateResponse(
+        request=request,
+        name="nearby_device.html",
+        context={
+            "device": device,
+            "name": display_name(device),
+            "mode": mode,
+            "general": general,
+            # Choosing "own settings" starts from what applies to the device now.
+            **_nearby_form_context(own if mode == "own" else general),
+        },
+    )
+
+
+def _alert_warnings(config: Any) -> dict[str, str]:
+    """What in config.yaml stops an alert from working as expected."""
+    from src.routers.asus_status import ASUS_PARTS
+    from src.routers.status import RESOURCES
+
+    warnings: dict[str, str] = {}
+    if not config.port_scan.enabled:
+        warnings["new_port"] = "port_scan.enabled is off, so only scans you start by hand are checked."
+    if not config.scan.arp_enabled:
+        warnings["arp_spoofing"] = "scan.arp_enabled is off, so this cannot work."
+    if not (config.scan.wifi_enabled or config.scan.monitor_mode_enabled):
+        warnings["evil_twin"] = "Wi-Fi scanning is off (scan.wifi_enabled), so this cannot work."
+    if not config.scan.windows_nearby_enabled:
+        message = "Nearby discovery is off (scan.windows_nearby_enabled; needs Windows), so this cannot work."
+        warnings["nearby_lingers"] = warnings["nearby_leaves"] = message
+    router_types = {router.type for router in config.routers}
+    for key, part in ROUTER_PARTS.items():
+        fritz_ready = "fritzbox" in router_types and part != RESOURCES
+        asus_ready = "asuswrt" in router_types and part in ASUS_PARTS
+        if not (fritz_ready or asus_ready):
+            if key == DNS_CHANGED:
+                warnings[key] = "Only this computer's DNS is checked until a supported router is configured."
+            else:
+                if part == RESOURCES:
+                    supported = "an ASUS router"
+                elif part in ASUS_PARTS:
+                    supported = "an ASUS or FRITZ!Box router"
+                else:
+                    supported = "a FRITZ!Box router"
+                warnings[key] = f"This alert requires {supported} under routers in config.yaml."
+    if not config.identification.dhcp_listen:
+        warnings[SECOND_DHCP] = "identification.dhcp_listen is off, so this cannot work."
+    if not config.scan.network_ping_enabled:
+        warnings["ping_degraded"] = "scan.network_ping_enabled is off, so this cannot work."
+    return warnings
+
+
+def _alert_learned(session: Session) -> dict[str, list[str]]:
+    """What the alerts with a list of trusted addresses have learned, for showing on the Alerts page."""
+    learned: dict[str, list[str]] = {ARP_SPOOFING: [], EVIL_TWIN: [], DNS_CHANGED: [], SECOND_DHCP: []}
+    for row in session.query(EventState).filter(EventState.key.in_(list(learned))).order_by(EventState.subject):
+        data = json.loads(row.data)
+        if row.key == ARP_SPOOFING and row.subject.startswith("gateway|"):
+            learned[row.key].append(f"Gateway {row.subject.partition('|')[2]}: {data['mac']}")
+        elif row.key == EVIL_TWIN and row.subject.startswith("ssid|"):
+            learned[row.key].append(f"{data['ssid']}: {', '.join(sorted(data['aps'])) or 'none'}")
+        elif row.key == DNS_CHANGED and "servers" in data:
+            learned[row.key].append(f"{data['what']}: {', '.join(data['servers'])}")
+        elif row.key == SECOND_DHCP and row.subject == "servers" and data["known"]:
+            learned[row.key].append(f"DHCP server: {', '.join(data['known'])}")
+    return learned
+
+
+@app.get("/alerts", response_class=HTMLResponse)
+def alerts_page(request: Request, session: DbSession, _user: UiAuthUser = None) -> HTMLResponse:
+    """Switch alerts on and off and configure them."""
+    enabled, channels, _ = general_setting(session)
+    settings = [resolve(session, spec.key) for spec in SPECS]
+    recent = (
+        session.query(Notification)
+        .filter(Notification.kind.startswith(KIND_PREFIX, autoescape=True))
+        .order_by(Notification.id.desc())
+        .limit(20)
+        .all()
+    )
+    config = _notification_config()
+    return templates.TemplateResponse(
+        request=request,
+        name="alerts.html",
+        context={
+            "general_enabled": enabled,
+            "default_channels": decode_channels(channels),
+            "settings": settings,
+            "groups": [(title, [s for s in settings if s.spec.group == group]) for group, title in GROUPS],
+            "active": sum(setting.enabled for setting in settings) if enabled else 0,
+            "own": {s.spec.key: decode_channels(s.own_channels) for s in settings if s.own_channels},
+            "learned": _alert_learned(session),
+            "warnings": _alert_warnings(config),
+            "recent": [{"item": item, "text": _with_local_times(item.message)} for item in recent],
+            "channel_labels": CHANNEL_LABELS,
+            "channel_status": channel_status(config),
+            "default_topic": effective_topic(None, config) or "",
+        },
+    )
+
+
+def _with_local_times(text: str) -> Markup:
+    """Message text with its time markers as <time> elements; everything else is escaped."""
+    parts = Markup("")
+    for index, part in enumerate(re.split(r"\{t:([^}]+)\}", text)):
+        if index % 2:
+            try:
+                parts += _local_time(datetime.fromisoformat(part))
+                continue
+            except ValueError:
+                pass
+        parts += part
+    return parts
+
+
+@app.get("/internet", response_class=HTMLResponse)
+def internet_page(request: Request, session: DbSession, _user: UiAuthUser = None) -> HTMLResponse:
+    """Line, traffic and traffic prioritization history."""
+    config = _runtime_config
+    router_types: dict[str, str] = {}
+    for router in config.routers if config else ():
+        label = router.label if router.label not in router_types else f"{router.label} at {router.url}"
+        router_types[label[:128]] = router.type
+    return templates.TemplateResponse(
+        request=request,
+        name="internet.html",
+        context={
+            "routers": history.routers(session),
+            "configured": bool(router_types),
+            "router_types": router_types,
+            "enabled": bool(config and config.router_history.enabled),
+        },
     )
 
 
@@ -1983,6 +2693,27 @@ app.include_router(v1)
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+def _serialize_devices(session: Session, devices: list[Device]) -> list[dict[str, Any]]:
+    """Serialize devices with all their stored addresses."""
+    macs = [device.mac_address for device in devices]
+    stored = addresses_by_mac(session, macs if len(macs) <= 500 else None)  # avoid a huge IN list for exports
+    return [
+        {
+            **_serialize_device(device),
+            "ip_addresses": [
+                {
+                    "address": row.address,
+                    "source": row.source,
+                    "first_seen": row.first_seen.isoformat(),
+                    "last_seen": row.last_seen.isoformat(),
+                }
+                for row in stored.get(device.mac_address, [])
+            ],
+        }
+        for device in devices
+    ]
+
+
 def _serialize_device(device: Device) -> dict[str, Any]:
     """Serialize a Device to a dict."""
     return {
@@ -1998,6 +2729,7 @@ def _serialize_device(device: Device) -> dict[str, Any]:
         "ssid": device.ssid,
         "hostname": device.hostname,
         "ip_address": device.ip_address,
+        "merged_into": device.merged_into,
         "ping_rtt_ms": device.ping_rtt_ms,
         "ping_rtt_upper_bound": device.ping_rtt_upper_bound,
         "ping_checked_at": device.ping_checked_at.isoformat() if device.ping_checked_at else None,

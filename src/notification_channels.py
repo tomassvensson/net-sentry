@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, or_
 
 from src.config import AppConfig
 from src.database import get_session
@@ -41,12 +41,17 @@ CHANNEL_LABELS = {
 NTFY_TOPIC_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # Notifications older than this are not sent to external channels (e.g. after downtime).
 MAX_DELIVERY_AGE = timedelta(minutes=10)
+HELD_FOR_DIGEST = "held for the daily digest"
+DIGESTED = "sent in the daily digest"
+RETRYING = "retrying; "
 _NTFY_TAGS = {
     "left": "door",
     "arrived": "house",
     "collector_offline": "warning",
     "collector_online": "white_check_mark",
     "test": "bell",
+    "nearby_visible": "satellite",
+    "nearby_test": "bell",
 }
 _TIME_MARKER = re.compile(r"\{t:([^}]+)\}")
 
@@ -87,6 +92,12 @@ def decode_channels(spec: str | None) -> tuple[list[str], str | None]:
             if name == NTFY:
                 topic = value or None
     return channels, topic
+
+
+def ntfy_topics(spec: str | None) -> list[str | None]:
+    """Every ntfy topic in a spec (collector messages can have several); None means the configured default."""
+    parts = (part.partition(":") for part in (spec or TOAST).split(","))
+    return list(dict.fromkeys(value or None for name, _, value in parts if name == NTFY))
 
 
 def valid_timezone(name: str | None) -> str | None:
@@ -154,6 +165,7 @@ class Outgoing:
     mac_address: str | None
     channels: str
     timezone: str | None
+    priority: int | None = None
 
 
 def send_ntfy(item: Outgoing, topic: str, config: AppConfig) -> str:
@@ -163,14 +175,24 @@ def send_ntfy(item: Outgoing, topic: str, config: AppConfig) -> str:
         "topic": topic,
         "title": item.title,
         "message": render_times(item.message, item.timezone),
-        "tags": [_NTFY_TAGS.get(item.kind, "bell")],
-        "priority": 4 if item.kind == "collector_offline" else 3,
+        "tags": [_ntfy_tag(item)],
+        "priority": item.priority or (4 if item.kind == "collector_offline" else 3),
     }
     if settings.public_url and item.mac_address:
         payload["click"] = f"{settings.public_url.rstrip('/')}/devices/{item.mac_address}/timeline"
+    elif settings.public_url and item.kind.startswith(("nearby_", "alert_nearby_")):
+        payload["click"] = f"{settings.public_url.rstrip('/')}/nearby"
+    elif settings.public_url and item.kind.startswith("alert_"):
+        payload["click"] = f"{settings.public_url.rstrip('/')}/alerts"
     headers = {"Authorization": f"Bearer {settings.ntfy_token}"} if settings.ntfy_token else {}
     status = _post_json(settings.ntfy_server.rstrip("/") + "/", payload, headers)
     return f"sent (HTTP {status})"
+
+
+def _ntfy_tag(item: Outgoing) -> str:
+    if item.kind.startswith("alert_"):
+        return "rotating_light" if (item.priority or 0) >= 4 else "bell"
+    return _NTFY_TAGS.get(item.kind, "bell")
 
 
 def send_webhook(item: Outgoing, config: AppConfig) -> str:
@@ -216,13 +238,17 @@ def effective_topic(topic: str | None, config: AppConfig | None) -> str | None:
 
 def deliver(item: Outgoing, config: AppConfig) -> dict[str, str]:
     """Send to every external channel of ``item``; never raises. Returns the outcome per channel."""
-    channels, own_topic = decode_channels(item.channels)
-    topic = effective_topic(own_topic, config)
+    channels, _ = decode_channels(item.channels)
     status = channel_status(config)
     results: dict[str, str] = {}
-    for channel in channels:
-        if channel == TOAST:
-            continue
+    targets: list[tuple[str, str | None]] = []
+    for name in dict.fromkeys(channels):
+        if name == NTFY:
+            topics = dict.fromkeys(effective_topic(own, config) for own in ntfy_topics(item.channels))
+            targets.extend((name, found) for found in topics)
+        elif name != TOAST:
+            targets.append((name, None))
+    for channel, topic in targets:
         label = f"{NTFY}:{topic}" if channel == NTFY and topic else channel
         if not status[channel].available:
             results[label] = f"not configured: {status[channel].reason}"
@@ -257,6 +283,7 @@ def outgoing(notification: Notification) -> Outgoing:
         mac_address=notification.mac_address,
         channels=notification.channels,
         timezone=notification.timezone,
+        priority=notification.priority,
     )
 
 
@@ -265,17 +292,28 @@ def deliver_pending(engine: Engine, config: AppConfig, now: datetime | None = No
     now = now or datetime.now(UTC)
     cutoff = (now - MAX_DELIVERY_AGE).replace(tzinfo=None)
     with get_session(engine) as session:
-        pending = session.query(Notification).filter(Notification.delivery.is_(None)).all()
+        unsent = or_(Notification.delivery.is_(None), Notification.delivery.startswith(RETRYING))
+        pending = session.query(Notification).filter(unsent).all()
         todo: list[Outgoing] = []
         for notification in pending:
             channels, _ = decode_channels(notification.channels)
             if channels == [TOAST]:
                 notification.delivery = "toast only"
             elif notification.created_at < cutoff:
-                notification.delivery = "skipped: too old when the notifier ran"
+                if notification.delivery:  # retried until now
+                    notification.delivery = notification.delivery.removeprefix(RETRYING)
+                else:
+                    notification.delivery = "skipped: too old when the notifier ran"
             else:
                 todo.append(outgoing(notification))
-    results = {item.id: format_results(deliver(item, config)) for item in todo}  # network, outside the session
+    results = {}
+    for item in todo:  # network, outside the session
+        outcomes = deliver(item, config)
+        # Alerts are retried, as "internet down" cannot leave while it is true. Only if every channel failed,
+        # so that nothing arrives twice.
+        failed = bool(outcomes) and all(text.startswith("failed:") for text in outcomes.values())
+        again = RETRYING if failed and item.kind.startswith("alert_") else ""
+        results[item.id] = again + format_results(outcomes)
     if results:
         with get_session(engine) as session:
             for notification in session.query(Notification).filter(Notification.id.in_(list(results))):

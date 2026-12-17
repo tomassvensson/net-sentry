@@ -51,6 +51,16 @@
             method: (detail.requestConfig?.verb || 'GET').toUpperCase()
         };
     }
+    function messageArea() {
+        let area = document.getElementById('page-messages');
+        if (!area) {
+            area = document.createElement('div');
+            area.id = 'page-messages';
+            area.className = 'page-messages';
+            document.body.append(area);
+        }
+        return area;
+    }
     for (const eventName of ['htmx:sendError', 'htmx:timeout', 'htmx:responseError']) {
         document.addEventListener(eventName, event => {
             const detail = event.detail || {};
@@ -60,8 +70,16 @@
                 banner = document.createElement('p');
                 banner.id = 'request-error';
                 banner.setAttribute('role', 'alert');
-                banner.style.cssText = 'padding:0.6rem;border:1px solid currentColor;border-radius:4px;overflow-wrap:anywhere;';
-                (document.querySelector('.container') || document.querySelector('main') || document.body).prepend(banner);
+                const box = document.createElement('div');
+                box.className = 'page-message';
+                const close = document.createElement('button');
+                close.type = 'button';
+                close.textContent = '\u00d7';
+                close.title = 'Dismiss error';
+                close.setAttribute('aria-label', close.title);
+                close.addEventListener('click', () => box.remove());
+                box.append(banner, close);
+                messageArea().append(box);
             }
             banner.dataset.requestKey = request.method + ' ' + path(request.url);
             banner.textContent = message(fragmentAction(request.url), request.url, request.method,
@@ -73,7 +91,7 @@
         if (!event.detail?.successful) return;
         const banner = document.getElementById('request-error');
         const request = requestInfo(event.detail);
-        if (banner?.dataset.requestKey === request.method + ' ' + path(request.url)) banner.remove();
+        if (banner?.dataset.requestKey === request.method + ' ' + path(request.url)) banner.parentElement.remove();
     });
     window.NetSentryRequests = {fetchJson, message};
 })();

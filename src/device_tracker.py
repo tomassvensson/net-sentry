@@ -93,6 +93,11 @@ def upsert_bluetooth_device(session: Session, bt_device: BluetoothDevice) -> Dev
         device.vendor = bt_device.vendor or device.vendor
         device.device_name = bt_device.device_name or device.device_name
 
+    if bt_device.ble_metadata is not None:
+        device.ble_metadata = {**bt_device.ble_metadata, "at": bt_device.scan_time.isoformat()}
+        if bt_device.ble_metadata.get("address_type") == "random" and device.device_type == "bluetooth":
+            device.vendor = None
+
     return device
 
 
@@ -122,6 +127,11 @@ def update_visibility(
         prior window (only set when is_new_window=True, None otherwise).
     """
     cutoff = scan_time - timedelta(seconds=gap_seconds)
+
+    # A merged record that is seen by itself again must not stay hidden.
+    merged = session.query(Device).filter(Device.mac_address == mac_address, Device.merged_into.is_not(None)).first()
+    if merged is not None:
+        merged.merged_into = None
 
     # Find the most recent open window for this device
     window = (
@@ -248,7 +258,12 @@ def get_all_devices_with_latest_window(
     Returns:
         List of (Device, VisibilityWindow or None) tuples.
     """
-    devices = session.query(Device).order_by(Device.device_type, Device.mac_address).all()
+    devices = (
+        session.query(Device)
+        .filter(Device.merged_into.is_(None))
+        .order_by(Device.device_type, Device.mac_address)
+        .all()
+    )
     results: list[tuple[Device, VisibilityWindow | None]] = []
 
     for device in devices:

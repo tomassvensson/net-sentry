@@ -14,10 +14,15 @@
 .ns-list li { margin: 0.15rem 0; }
 .ns-toast a { color: inherit; text-decoration: none; }
 .ns-toast a:hover, .ns-toast a:focus-visible { text-decoration: underline; }
-.ns-toast.ns-test { border-left-color: #8d6e63; }
+.ns-toast.ns-test, .ns-toast.ns-nearby_test { border-left-color: #8d6e63; }
+.ns-toast.ns-alert { border-left-color: #fbc02d; }
+.ns-toast[class*="ns-alert"] .ns-body { white-space: pre-line; }  /* the digest has one alert per line */
+.ns-toast.ns-alert-high { border-left-color: #d32f2f; }
+.ns-toast.ns-nearby_visible { border-left-color: #8e24aa; }
 .ns-time { font-size: 0.75rem; opacity: 0.65; margin-top: 0.3rem; }
 .ns-all { align-self: flex-end; background: #16213e; color: #eee; border: 1px solid #2a2a4a; border-radius: 6px; padding: 0.25rem 0.6rem; font-size: 0.8rem; cursor: pointer; }
-[data-theme="light"] .ns-toast, [data-theme="light"] .ns-all { background: #fff; color: #222; border-color: #ddd; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); }
+[data-theme="light"] .ns-toast, [data-theme="light"] .ns-all { background: #fff; color: #222; border-top-color: #ddd; border-right-color: #ddd; border-bottom-color: #ddd; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); }
+[data-theme="light"] .ns-all { border-left-color: #ddd; }  /* not on toasts: their left edge shows the kind */
 @keyframes ns-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ns-toast { animation: none; } }
 .ns-toast { flex-shrink: 0; }
@@ -27,3 +32,12 @@
 .ns-history li { padding: 0.25rem 0; border-top: 1px solid rgba(127, 127, 127, 0.25); }
 .ns-item-time { font-size: 0.75rem; opacity: 0.7; }
 .ns-item-text { font-size: 0.8rem; opacity: 0.85; }
+/* Page messages float: appearing in the page flow they moved the table under the pointer. */
+.page-messages { position: fixed; left: 1rem; bottom: 1rem; z-index: 990; display: flex; flex-direction: column; gap: 0.4rem; max-width: min(34rem, calc(100vw - 380px - 3rem)); }  /* clear of the pop-ups on the right */
+.page-message { display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.5rem 0.7rem; background: #16213e; color: #eee; border: 1px solid #8a8aa5; border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35); font-size: 0.85rem; line-height: 1.35; }
+.page-message p { margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.page-message button { background: none; border: none; color: inherit; cursor: pointer; font-size: 1.1rem; line-height: 1; padding: 0 0.15rem; }
+.page-message.empty { padding: 0; border: 0; box-shadow: none; background: none; }
+.page-message.empty button { display: none; }
+[data-theme="light"] .page-message:not(.empty) { background: #fff; color: #222; border-color: #999; }
+@media (max-width: 700px) { .page-messages { bottom: auto; top: 0.5rem; left: 0.5rem; max-width: calc(100vw - 1rem); } }

@@ -19,10 +19,10 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from src.models import CollectorRun, Device, Notification, PresenceWatch, VisibilityWindow
+from src.models import CollectorRun, Device, NearbyWatch, Notification, PresenceWatch, VisibilityWindow
 from src.notification_channels import NTFY, TOAST, decode_channels, encode_channels
 from src.presence_calendar import as_naive_utc, as_utc, observation_coverage, observed_time, run_tolerance
 
@@ -33,6 +33,8 @@ ARRIVED = "arrived"
 COLLECTOR_OFFLINE = "collector_offline"
 COLLECTOR_ONLINE = "collector_online"
 TEST = "test"
+NEARBY_VISIBLE = "nearby_visible"
+NEARBY_TEST = "nearby_test"
 _COLLECTOR_KINDS = (COLLECTOR_OFFLINE, COLLECTOR_ONLINE)
 EVALUATE_INTERVAL_SECONDS = 30
 KEEP_READ_DAYS = 30
@@ -50,7 +52,7 @@ def format_duration(delta: timedelta) -> str:
     return " ".join(p for p in parts if p)
 
 
-def _clock(value: datetime) -> str:
+def clock_marker(value: datetime) -> str:
     """Time marker the browser replaces with a local date and time (see notifications.js)."""
     return "{t:" + as_utc(value).replace(microsecond=0).isoformat() + "}"
 
@@ -62,7 +64,9 @@ def device_display_name(device: Device | None, mac: str) -> str:
     return device.label or device.device_name or device.hostname or device.ssid or mac
 
 
-class _Batch:
+class NotificationBatch:
+    """Notifications created together, shown as one batch."""
+
     def __init__(self, session: Session, now: datetime) -> None:
         self.session = session
         self.now = now
@@ -78,7 +82,9 @@ class _Batch:
         event_at: datetime | None = None,
         channels: str = TOAST,
         timezone: str | None = None,
+        priority: int | None = None,
     ) -> None:
+        """Queue one notification for the given channels."""
         shown_as_toast = TOAST in decode_channels(channels)[0]
         notification = Notification(
             created_at=as_naive_utc(self.now),
@@ -90,6 +96,7 @@ class _Batch:
             message=message,
             channels=channels,
             timezone=timezone,
+            priority=priority,
             # Not wanted as a pop-up: kept for history, never shown as a toast.
             read_at=None if shown_as_toast else as_naive_utc(self.now),
         )
@@ -115,23 +122,36 @@ def initialise_watch(session: Session, watch: PresenceWatch, now: datetime | Non
 
 
 def _collector_channels(session: Session) -> tuple[str, str | None]:
-    """Collector stop/start messages go to every channel used by any watched device."""
+    """Collector stop/start messages go to every channel used by any notification setting."""
     wanted: set[str] = set()
     topics: list[str] = []
+    default_topic = False
     timezone = None
-    for watch in session.query(PresenceWatch).order_by(PresenceWatch.id).all():
-        channels, topic = decode_channels(watch.channels)
+    settings: list[PresenceWatch | NearbyWatch] = [
+        *session.query(PresenceWatch).order_by(PresenceWatch.id).all(),
+        *session.query(NearbyWatch).filter(or_(NearbyWatch.notify_new, NearbyWatch.notify_return)).all(),
+    ]
+    from src.events.store import channels_in_use, general_setting  # that module imports this one
+
+    specs = [watch.channels for watch in settings] + channels_in_use(session)
+    for spec in specs:
+        channels, topic = decode_channels(spec)
         wanted.update(channels)
         if topic and topic not in topics:
             topics.append(topic)
+        default_topic = default_topic or (NTFY in channels and not topic)
+    for watch in settings:
         timezone = watch.timezone or timezone
+    timezone = timezone or general_setting(session)[2]
     if not wanted:
         return TOAST, timezone
     parts = [encode_channels(sorted(wanted - {NTFY}), None), *(f"{NTFY}:{topic}" for topic in topics)]
+    if default_topic:
+        parts.append(NTFY)
     return ",".join(part for part in parts if part), timezone
 
 
-def _collector_status(session: Session, batch: _Batch, runs: list[CollectorRun]) -> bool:
+def _collector_status(session: Session, batch: NotificationBatch, runs: list[CollectorRun]) -> bool:
     """Emit one notification per collector stop/start; return whether it is running."""
     if not runs:
         return False
@@ -149,7 +169,7 @@ def _collector_status(session: Session, batch: _Batch, runs: list[CollectorRun])
         batch.add(
             COLLECTOR_OFFLINE,
             "Collector not running",
-            f"No scan since {_clock(beat)}. Presence notifications are paused until the collector runs again.",
+            f"No scan since {clock_marker(beat)}. Presence notifications are paused until the collector runs again.",
             event_at=beat,
             channels=channels,
             timezone=timezone,
@@ -160,7 +180,7 @@ def _collector_status(session: Session, batch: _Batch, runs: list[CollectorRun])
         batch.add(
             COLLECTOR_ONLINE,
             "Collector running again",
-            f"Scanning resumed at {_clock(started)} after {format_duration(started - stopped)}. "
+            f"Scanning resumed at {clock_marker(started)} after {format_duration(started - stopped)}. "
             "Time while it was stopped does not count as a device being away.",
             event_at=started,
             channels=channels,
@@ -169,7 +189,9 @@ def _collector_status(session: Session, batch: _Batch, runs: list[CollectorRun])
     return running
 
 
-def _notify(batch: _Batch, watch: PresenceWatch, kind: str, title: str, message: str, event_at: datetime) -> None:
+def _notify(
+    batch: NotificationBatch, watch: PresenceWatch, kind: str, title: str, message: str, event_at: datetime
+) -> None:
     """Respect the per-device cooldown, counting what it hides."""
     last = as_utc(watch.last_notified_at) if watch.last_notified_at else None
     if last is not None and batch.now - last < timedelta(minutes=watch.cooldown_minutes):
@@ -188,7 +210,7 @@ def _notify(batch: _Batch, watch: PresenceWatch, kind: str, title: str, message:
 
 
 def _evaluate_watch(
-    session: Session, batch: _Batch, watch: PresenceWatch, coverage: list[tuple[datetime, datetime]]
+    session: Session, batch: NotificationBatch, watch: PresenceWatch, coverage: list[tuple[datetime, datetime]]
 ) -> None:
     if watch.last_seen_at is None and not watch.leave_notified:
         initialise_watch(session, watch, batch.now)
@@ -227,11 +249,11 @@ def _evaluate_watch(
                     watch,
                     ARRIVED,
                     f"{name} is back",
-                    f"Seen again at {_clock(returned_at)} after {format_duration(away)} away.{note}",
+                    f"Seen again at {clock_marker(returned_at)} after {format_duration(away)} away.{note}",
                     returned_at,
                 )
         elif previous is None and watch.notify_arrive:
-            _notify(batch, watch, ARRIVED, f"{name} appeared", f"First seen at {_clock(current)}.", current)
+            _notify(batch, watch, ARRIVED, f"{name} appeared", f"First seen at {clock_marker(current)}.", current)
         watch.last_seen_at = as_naive_utc(current)
         watch.leave_notified = False
         return
@@ -245,7 +267,8 @@ def _evaluate_watch(
             watch,
             LEFT,
             f"{name} has left",
-            f"Last seen at {_clock(previous)}; not seen for {format_duration(observed)} of collector running time.",
+            f"Last seen at {clock_marker(previous)}; "
+            f"not seen for {format_duration(observed)} of collector running time.",
             previous,
         )
         watch.leave_notified = True
@@ -253,14 +276,15 @@ def _evaluate_watch(
 
 def evaluate_notifications(session: Session, now: datetime | None = None) -> list[Notification]:
     """Check the collector and all watches once; return the notifications created."""
-    batch = _Batch(session, as_utc(now or datetime.now(UTC)))
+    batch = NotificationBatch(session, as_utc(now or datetime.now(UTC)))
     runs = session.query(CollectorRun).all()
     running = _collector_status(session, batch, runs)
     if running:
         coverage = observation_coverage(
             [(run.started_at, run.last_heartbeat_at, run.interval_seconds) for run in runs], batch.now
         )
-        for watch in session.query(PresenceWatch).all():
+        merged = select(Device.mac_address).where(Device.merged_into.is_not(None))
+        for watch in session.query(PresenceWatch).filter(PresenceWatch.mac_address.not_in(merged)).all():
             _evaluate_watch(session, batch, watch, coverage)
     session.query(Notification).filter(
         or_(
@@ -278,12 +302,12 @@ def create_test_notification(
     session: Session, mac: str, channels: str = TOAST, timezone: str | None = None, now: datetime | None = None
 ) -> Notification:
     """A sample notification for a device, sent to the given channels."""
-    batch = _Batch(session, as_utc(now or datetime.now(UTC)))
+    batch = NotificationBatch(session, as_utc(now or datetime.now(UTC)))
     name = device_display_name(session.query(Device).filter_by(mac_address=mac).first(), mac)
     batch.add(
         TEST,
         f"Test notification for {name}",
-        f"Sent at {_clock(batch.now)}. Real notifications for this device will look like this.",
+        f"Sent at {clock_marker(batch.now)}. Real notifications for this device will look like this.",
         mac=mac,
         event_at=batch.now,
         channels=channels,
@@ -307,4 +331,5 @@ def serialize_notification(notification: Notification) -> dict[str, object]:
         "read": notification.read_at is not None,
         "channels": notification.channels,
         "delivery": notification.delivery,
+        "priority": notification.priority,
     }

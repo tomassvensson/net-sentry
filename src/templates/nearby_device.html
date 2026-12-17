@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ name }} — Nearby devices — Net Sentry</title>
+    <link rel="icon" href="data:,">
+    {% include "page_assets.html" %}
+    <script src="/static/js/request-errors.js" defer></script>
+    <script src="/static/js/nearby.js" defer></script>
+    {% include "nearby_styles.html" %}
+</head>
+<body>
+    {% include "demo_banner.html" %}
+<header><a class="back-btn" href="/nearby"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to nearby devices</a><h1 style="overflow-wrap:anywhere;">{{ name }}</h1><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
+<main>
+    <p>Discovered via {{ device.source }}. Manufacturer: {{ device.manufacturer or 'not advertised' }}. Model: {{ device.model or 'not advertised' }}.{% if device.address %} Reported address: {{ device.address }}.{% endif %}</p>
+    <p>First seen {{ device.first_seen|local_time }}, last seen {{ device.last_seen|local_time }}, {{ device.scan_count }} sighting(s).</p>
+    <section class="notify" id="notifications">
+        <h2 style="font-size:1rem;">Notifications for this device</h2>
+        <form id="nearby-notify" data-url="/api/v1/nearby/devices/{{ device.identity }}/notifications" data-per-device>
+            <div class="row"><label><input type="radio" name="mode" value="default" {% if mode == 'default' %}checked{% endif %}> Follow the setting for any nearby device (currently {% if not general %}off{% elif not general.notify_return %}on for first sightings only, so not for this device{% else %}on: seen again after {{ general.away_minutes }} min{% endif %})</label></div>
+            <div class="row"><label><input type="radio" name="mode" value="own" {% if mode == 'own' %}checked{% endif %}> Own settings for this device</label></div>
+            <fieldset class="own" id="nearby-own" {% if mode != 'own' %}disabled{% endif %}>
+                <div class="row"><label>Notify when it is seen again after being missed for at least <input type="number" name="away_minutes" min="0" max="1440" required value="{{ settings.away_minutes if settings else 5 }}"> min</label></div>
+                {% include "nearby_notify_fields.html" %}
+                <div class="row"><button type="button" id="nearby-notify-test" title="Sends a sample now via the ways ticked above, saved or not">Send test notification</button></div>
+            </fieldset>
+            <div class="row"><label><input type="radio" name="mode" value="never" {% if mode == 'never' %}checked{% endif %}> Never notify about this device</label></div>
+            <div class="row">
+                <button type="submit">Save</button>
+                <span id="nearby-notify-message" role="status" aria-live="polite"></span>
+            </div>
+            <p class="hint">Own settings also work while notifications for any nearby device are off. They belong to the ID this device advertises: if it changes its ID, it appears as a new device and follows the general setting.</p>
+        </form>
+    </section>
+</main>
+</body>
+</html>

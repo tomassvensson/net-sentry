@@ -4,6 +4,8 @@ Everything in [dataset.json](dataset.json) is generated from code, constants and
 
 All MACs are generated locally administered unicast addresses starting with `02:`. All device IPs come from the documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, and `203.0.113.0/24` ([RFC 5737](https://www.rfc-editor.org/rfc/rfc5737)). Hostnames use `.example`. Names, SSIDs, Windows endpoint IDs and router messages are invented. Familiar vendor labels are marked **simulated** and deliberately assigned independently of MAC prefixes; they do not establish the manufacturer of these synthetic MACs. Existing public OUI data in `src/data/` can be used separately for vendor lookup tests.
 
+The [Internet page](http://localhost:8001/internet) combines simulated router health, traffic, outages and prioritization with three mesh nodes, Ethernet link changes, wired clients and Wi-Fi clients. Some devices have both AP and probe readings. The generator builds these tables locally from the synthetic devices and anchor time when it creates the UI database. This works with `--no-simulation` too. Use the default current anchor to see fresh signal readings. Collector replay is separate.
+
 ## Run the real UI without hardware
 
 Install the project's normal Python dependencies, then run from the repository root:
@@ -12,9 +14,9 @@ Install the project's normal Python dependencies, then run from the repository r
 python -m src.demo --output .cache/demo --serve
 ```
 
-Open **http://localhost:8001/**. This starts only the web server, with an isolated SQLite database and configuration. It does not start any collectors. A visible banner identifies synthetic data; mutation requests, including manual port scans, are blocked. The exceptions are the device status (known, guest, suspicious, …), presence notification settings and dismissing notifications, which only change the throwaway demo database.
+Open **http://localhost:8001/**. This starts only the web server, with an isolated SQLite database and configuration. It does not start any collectors. A visible banner identifies synthetic data; mutation requests, including manual port scans, are blocked. The exceptions are the device status (known, guest, suspicious, …), device and nearby notification settings and dismissing notifications, which only change the throwaway demo database.
 
-While serving, the demo simulates a running collector and two devices that keep coming and going (**Demo Unknown 003**, present 6 min / away 6 min, and **Demo Tv 006**, present 4 min / away 8 min), so presence notifications can be tried: turn them on for one of these devices with thresholds of 2–3 minutes. The other devices stop being seen when the demo starts. Pass `--no-simulation` for a static snapshot. The production database and collector on port 8000 are untouched. Stop the demo with Ctrl+C.
+While serving, the demo simulates a running collector and two devices that keep coming and going (**Demo Unknown 003**, present 6 min / away 6 min, and **Demo Tv 006**, present 4 min / away 8 min), so presence notifications can be tried: turn them on for one of these devices with thresholds of 2–3 minutes. The other devices stop being seen when the demo starts. On the Nearby devices page, **Demo Nearby Device 2** is present 3 min and away 6 min, so nearby notifications can be tried with their default settings. Pass `--no-simulation` for a static snapshot. The production database and collector on port 8000 are untouched. Stop the demo with Ctrl+C.
 
 The output directory must be new; the command refuses to overwrite existing files. Use another directory for another run:
 

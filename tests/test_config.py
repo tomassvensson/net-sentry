@@ -29,7 +29,7 @@ class TestScanConfigDefaults:
         assert config.interval_seconds == 60
         assert config.gap_seconds == 300
         assert config.wifi_enabled is True
-        assert config.bluetooth_enabled is True
+        assert config.bluetooth_enabled is False
         assert config.arp_enabled is True
         assert config.mdns_enabled is True
         assert config.ssdp_enabled is True

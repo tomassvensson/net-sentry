@@ -1,0 +1,387 @@
+/* A small SVG chart module: line, bar, stacked area and period charts.
+ * Every chart has a crosshair tooltip (pointer and arrow keys), a legend for two or more series and a table. */
+(() => {
+    const NS = 'http://www.w3.org/2000/svg';
+    const HEIGHT = 190;
+    const PAD = {top: 10, right: 12, bottom: 24, left: 62};
+
+    function html(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    }
+    function svg(tag, attributes = {}, parent = null) {
+        const node = document.createElementNS(NS, tag);
+        Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, value));
+        if (parent) parent.append(node);
+        return node;
+    }
+    function number(value) {
+        const size = Math.abs(value);
+        const digits = size >= 20 ? 0 : size >= 1 ? 1 : size === 0 ? 0 : 2;
+        return String(Number(value.toFixed(digits)));
+    }
+    function scaled(value, units, unitStep = 1000) {
+        let index = 0;
+        let shown = value;
+        while (Math.abs(shown) >= unitStep && index < units.length - 1) { shown /= unitStep; index++; }
+        return number(shown) + ' ' + units[index];
+    }
+    const formats = {
+        bits: value => scaled(value, ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s']),
+        kbit: value => scaled(value, ['kbit/s', 'Mbit/s', 'Gbit/s']),
+        bytes: value => scaled(value, ['B', 'kB', 'MB', 'GB', 'TB']),
+        db: value => number(value) + ' dB',
+        dbm: value => number(value) + ' dBm',
+        percent: value => number(value) + ' %',
+        count: value => scaled(value, ['', 'k', 'M', 'G']).trim(),
+    };
+    function duration(seconds) {
+        const minutes = Math.round(seconds / 60);
+        if (minutes < 1) return '<1 min';
+        if (minutes < 60) return minutes + ' min';
+        const hours = Math.floor(minutes / 60);
+        if (hours < 48) return hours + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
+        return Math.floor(hours / 24) + ' d' + (hours % 24 ? ' ' + hours % 24 + ' h' : '');
+    }
+    function when(time, long = true) {
+        const date = new Date(time);
+        return window.NetSentryTime ? window.NetSentryTime.format(date, long ? 'weekday' : 'short') : date.toISOString();
+    }
+    function ticks(low, high, whole) {
+        const raw = Math.max((high - low) / 4 || 1, whole ? 1 : 0);
+        const power = 10 ** Math.floor(Math.log10(raw));
+        const step = [1, 2, 5, 10].find(factor => factor * power >= raw) * power;
+        const result = [];
+        for (let index = Math.floor(low / step); result.length < 12; index++) {
+            result.push(index * step);
+            if (index * step >= high) break;
+        }
+        if (result.length < 2) result.push(result[0] + step);
+        return result;
+    }
+    function timeAxis(root, start, end, x, bottom, width) {
+        const span = end - start;
+        const count = Math.max(2, Math.min(7, Math.floor(width / 125)));
+        const hour = 3600000;
+        const steps = [1, 2, 3, 6, 12, 24, 48, 168, 336, 720].map(value => value * hour);
+        const step = steps.find(value => span / value <= count) || steps[steps.length - 1];
+        const at = new Date(start);
+        at.setMinutes(0, 0, 0);
+        if (step >= 24 * hour) at.setHours(0);
+        else at.setHours(Math.floor(at.getHours() / (step / hour)) * (step / hour));
+        for (let guard = 0; guard < 40 && at.getTime() <= end; guard++) {
+            const time = at.getTime();
+            if (time >= start) {
+                const label = when(time, false);
+                const text = step >= 24 * hour ? label.split(' ')[0] : span > 36 * hour ? label : label.split(' ')[1];
+                const place = x(time);
+                const half = text.length * 3.3;
+                if (place - half >= 0 && place + half <= width) {
+                    svg('text', {x: place, y: bottom + 17, 'text-anchor': 'middle', class: 'chart-tick'}, root).textContent = text;
+                }
+            }
+            if (step >= 24 * hour) at.setDate(at.getDate() + step / (24 * hour));
+            else at.setTime(time + step);
+        }
+    }
+
+    function frame(host, spec) {
+        host.replaceChildren();
+        host.classList.add('chart');
+        host.append(html('h3', 'chart-title', spec.title));
+        if (spec.note) host.append(html('p', 'chart-note', spec.note));
+        const named = spec.legend || (spec.series && spec.series.length > 1 ? spec.series : []);
+        if (named.length) {
+            const legend = html('ul', 'chart-legend');
+            named.forEach(series => {
+                const item = html('li');
+                const key = html('span', 'chart-key' + (series.dashed ? ' dashed' : ''));
+                key.style.setProperty('--key', 'var(--' + series.color + ')');
+                item.append(key, series.name);
+                legend.append(item);
+            });
+            host.append(legend);
+        }
+        const plot = html('div', 'chart-plot');
+        host.append(plot);
+        return plot;
+    }
+    function tableView(host, headings, rows, open) {
+        const details = html('details', 'chart-table');
+        details.append(html('summary', '', 'Show as table'));
+        let filled = false;
+        const fill = () => {
+            if (filled || !details.open) return;
+            filled = true;
+            const scroll = html('div', 'chart-scroll');
+            const table = html('table');
+            const head = html('tr');
+            headings.forEach(text => head.append(html('th', '', text)));
+            table.append(html('thead'), html('tbody'));
+            table.tHead.append(head);
+            rows().forEach(row => {
+                const line = html('tr');
+                row.forEach(text => line.append(html('td', '', text)));
+                table.tBodies[0].append(line);
+            });
+            scroll.append(table);
+            details.append(scroll);
+        };
+        details.addEventListener('toggle', fill);
+        host.append(details);
+        if (open) { details.open = true; fill(); }
+    }
+    function tooltip(plot, left, top, title, lines) {
+        let tip = plot.querySelector('.chart-tip');
+        if (!tip) {
+            tip = html('div', 'chart-tip');
+            tip.setAttribute('role', 'status');
+            plot.append(tip);
+        }
+        tip.replaceChildren(html('strong', '', title));
+        lines.forEach(line => {
+            const row = html('div', 'chart-tip-row');
+            if (line.color) {
+                const key = html('span', 'chart-key' + (line.dashed ? ' dashed' : ''));
+                key.style.setProperty('--key', 'var(--' + line.color + ')');
+                row.append(key);
+            }
+            row.append(html('b', '', line.value), ' ' + line.name);
+            tip.append(row);
+        });
+        tip.hidden = false;
+        const room = plot.clientWidth - tip.offsetWidth;
+        const beside = left + 12 <= room ? left + 12 : left - tip.offsetWidth - 12;
+        tip.style.left = Math.max(0, Math.min(room, beside)) + 'px';
+        tip.style.top = top + 'px';
+    }
+    function hideTip(plot) {
+        const tip = plot.querySelector('.chart-tip');
+        if (tip) tip.hidden = true;
+    }
+    function observe(plot, draw) {
+        let width = 0;
+        const redraw = () => {
+            const next = Math.floor(plot.clientWidth);
+            if (next && next !== width) { width = next; draw(next); }
+        };
+        const observer = new ResizeObserver(redraw);
+        observer.observe(plot);
+        redraw();
+        return () => observer.disconnect();
+    }
+
+    function drawSeries(plot, spec, width) {
+        const times = spec.times.map(time => Date.parse(time));
+        const step = times.length > 1 ? times[1] - times[0] : 3600000;
+        const bars = spec.kind === 'bar';
+        const stacked = spec.kind === 'stack';
+        const start = times[0];
+        const end = times[times.length - 1] + (bars ? step : 0);
+        const tops = [];
+        let below = times.map(() => 0);
+        if (stacked) {
+            spec.series.forEach(series => {
+                const top = series.values.map((value, index) => (value === null ? null : below[index] + value));
+                tops.push({base: below.slice(), top});
+                below = below.map((value, index) => value + (series.values[index] || 0));
+            });
+        }
+        const shown = stacked ? below : spec.series.flatMap(series => series.values).filter(value => value !== null);
+        let low = Math.min(...shown);
+        let high = Math.max(...shown);
+        if (bars || stacked || spec.zero) low = Math.min(0, low);
+        else {
+            const room = Math.max((high - low) * 0.15, Math.abs(high) * 0.02, 1);
+            low = low >= 0 ? Math.max(0, low - room) : low - room;
+            high = high <= 0 ? Math.min(0, high + room) : high + room;
+        }
+        if (high <= low) high = low + 1;
+        const yTicks = ticks(low, high, ['count', 'dbm'].includes(spec.format));
+        low = yTicks[0];
+        high = yTicks[yTicks.length - 1];
+        const right = width - PAD.right;
+        const bottom = HEIGHT - PAD.bottom;
+        const x = time => PAD.left + (time - start) / ((end - start) || 1) * (right - PAD.left);
+        const y = value => bottom - (value - low) / (high - low) * (bottom - PAD.top);
+        const format = formats[spec.format];
+
+        const root = svg('svg', {
+            width, height: HEIGHT, viewBox: `0 0 ${width} ${HEIGHT}`, tabindex: 0, role: 'img',
+            'aria-label': spec.title + '. Arrow keys read the values; a table follows.',
+        });
+        (spec.shade || []).forEach((on, index) => {
+            if (!on) return;
+            const from = x(times[index]);
+            const band = Math.max(2, x(times[index] + step) - from);
+            svg('rect', {x: from, y: PAD.top, width: band, height: bottom - PAD.top, class: 'chart-offline'}, root);
+        });
+        yTicks.forEach(value => {
+            svg('line', {x1: PAD.left, x2: right, y1: y(value), y2: y(value), class: 'chart-grid'}, root);
+            svg('text', {x: PAD.left - 6, y: y(value) + 4, 'text-anchor': 'end', class: 'chart-tick'}, root).textContent = format(value);
+        });
+        timeAxis(root, start, end, x, bottom, width);
+
+        if (bars) {
+            const slot = (right - PAD.left) / times.length;
+            const space = slot < 12 ? 0.5 : 2;
+            const each = Math.max(1, Math.min(24, slot * 0.85 / spec.series.length - space));
+            const group = spec.series.length * each + (spec.series.length - 1) * space;
+            spec.series.forEach((series, order) => {
+                series.values.forEach((value, index) => {
+                    if (!value) return;
+                    const left = x(times[index]) + (slot - group) / 2 + order * (each + space);
+                    const top = y(value);
+                    const r = Math.min(4, each / 2, bottom - top);
+                    const d = `M${left},${bottom}V${top + r}Q${left},${top} ${left + r},${top}` +
+                        `H${left + each - r}Q${left + each},${top} ${left + each},${top + r}V${bottom}Z`;
+                    svg('path', {d, style: `fill:var(--${series.color})`}, root);
+                });
+            });
+        } else {
+            spec.series.forEach((series, order) => {
+                const values = stacked ? tops[order].top : series.values;
+                let run = [];
+                const flush = () => {
+                    if (!run.length) return;
+                    const points = run.map(index => `${x(times[index])},${y(values[index])}`);
+                    if (stacked) {
+                        const base = run.map(index => `${x(times[index])},${y(tops[order].base[index])}`).reverse();
+                        // A lone reading would be an area without width, so give it a visible sliver.
+                        if (run.length === 1) {
+                            const index = run[0];
+                            const height = y(tops[order].base[index]) - y(values[index]);
+                            svg('rect', {x: x(times[index]) - 2, y: y(values[index]), width: 4, height, style: `fill:var(--${series.color})`}, root);
+                        } else {
+                            svg('path', {d: `M${points.join('L')}L${base.join('L')}Z`, class: times.length > 100 ? 'chart-area dense' : 'chart-area', style: `fill:var(--${series.color})`}, root);
+                        }
+                    } else if (run.length === 1) {
+                        svg('circle', {cx: x(times[run[0]]), cy: y(values[run[0]]), r: 4, class: 'chart-dot', style: `fill:var(--${series.color})`}, root);
+                    } else {
+                        const className = 'chart-line' + (series.dashed ? ' dashed' : '');
+                        svg('path', {d: 'M' + points.join('L'), class: className, style: `stroke:var(--${series.color})`}, root);
+                    }
+                    run = [];
+                };
+                values.forEach((value, index) => { if (value === null) flush(); else run.push(index); });
+                flush();
+            });
+        }
+
+        const cross = svg('line', {y1: PAD.top, y2: bottom, class: 'chart-cross', visibility: 'hidden'}, root);
+        const markers = svg('g', {}, root);
+        let chosen = times.length - 1;
+        const show = index => {
+            chosen = Math.max(0, Math.min(times.length - 1, index));
+            const place = x(times[chosen] + (bars ? step / 2 : 0));
+            cross.setAttribute('x1', place);
+            cross.setAttribute('x2', place);
+            cross.setAttribute('visibility', 'visible');
+            markers.replaceChildren();
+            const lines = spec.series.map((series, order) => {
+                const value = series.values[chosen];
+                if (!bars && value !== null) {
+                    const height = stacked ? tops[order].top[chosen] : value;
+                    svg('circle', {cx: place, cy: y(height), r: 4, class: 'chart-dot', style: `fill:var(--${series.color})`}, markers);
+                }
+                return {name: series.name, color: series.color, dashed: series.dashed, value: value === null ? 'no data' : format(value)};
+            });
+            if (stacked) lines.reverse(); // in the order they are stacked on screen
+            if (spec.shade && spec.shade[chosen]) lines.push({name: 'in this interval', value: 'Offline'});
+            tooltip(plot, place, PAD.top, when(times[chosen]), lines);
+        };
+        const hide = () => {
+            cross.setAttribute('visibility', 'hidden');
+            markers.replaceChildren();
+            hideTip(plot);
+        };
+        root.addEventListener('pointermove', event => {
+            const at = start + (event.clientX - root.getBoundingClientRect().left - PAD.left) / (right - PAD.left) * (end - start);
+            show((bars ? Math.floor : Math.round)((at - start) / step));
+        });
+        root.addEventListener('pointerleave', hide);
+        root.addEventListener('focus', () => show(chosen));
+        root.addEventListener('blur', hide);
+        root.addEventListener('keydown', event => {
+            const move = {ArrowLeft: chosen - 1, ArrowRight: chosen + 1, Home: 0, End: times.length - 1};
+            if (event.key === 'Escape') hide();
+            if (!(event.key in move)) return;
+            event.preventDefault();
+            show(move[event.key]);
+        });
+        plot.replaceChildren(root);
+    }
+
+    function render(host, spec) {
+        if (host.stopChart) host.stopChart();
+        const wasOpen = Boolean(host.querySelector('.chart-table[open]'));
+        const plot = frame(host, spec);
+        plot.style.height = HEIGHT + 'px';
+        if (!spec.series.some(series => series.values.some(value => value !== null))) {
+            plot.append(html('p', 'chart-empty', spec.empty || 'No data in this period.'));
+            host.stopChart = null;
+            return;
+        }
+        host.stopChart = observe(plot, width => drawSeries(plot, spec, width));
+        tableView(host, ['Time', ...spec.series.map(series => series.name)], () => spec.times
+            .map((time, index) => [time, spec.series.map(series => series.values[index])])
+            .filter(([, values]) => values.some(value => value !== null))
+            .reverse()
+            .map(([time, values]) => [when(time), ...values.map(value => (value === null ? '–' : formats[spec.format](value)))]), wasOpen);
+    }
+
+    /* Rows of periods on one time axis. rows: [{label, hint, color, kind, spans: [[start, end]]}] */
+    function periods(host, spec) {
+        if (host.stopChart) host.stopChart();
+        const wasOpen = Boolean(host.querySelector('.chart-table[open]'));
+        const plot = frame(host, spec);
+        if (!spec.rows.length) {
+            plot.append(html('p', 'chart-empty', spec.empty));
+            host.stopChart = null;
+            return;
+        }
+        const rowHeight = 30;
+        const height = spec.rows.length * rowHeight + PAD.bottom;
+        plot.style.height = height + 'px';
+        const start = Date.parse(spec.start);
+        const end = Date.parse(spec.end);
+        host.stopChart = observe(plot, width => {
+            const left = Math.min(190, Math.floor(width * 0.4));
+            const right = width - PAD.right;
+            const x = time => left + (time - start) / (end - start) * (right - left);
+            const root = svg('svg', {width, height, viewBox: `0 0 ${width} ${height}`, 'aria-label': spec.title, role: 'group'});
+            spec.rows.forEach((row, index) => {
+                const middle = index * rowHeight + rowHeight / 2;
+                const label = svg('text', {x: 0, y: middle + 4, class: 'chart-label'}, root);
+                const room = Math.max(6, Math.floor((left - 8) / 7));
+                label.textContent = row.label.length > room ? row.label.slice(0, room - 1) + '…' : row.label;
+                svg('title', {}, label).textContent = row.hint;
+                svg('line', {x1: left, x2: right, y1: middle, y2: middle, class: 'chart-grid'}, root);
+                row.spans.forEach(([since, until]) => {
+                    const from = x(Date.parse(since));
+                    const wide = Math.max(4, x(Date.parse(until)) - from);
+                    const bar = svg('rect', {
+                        x: Math.min(from, right - wide), y: middle - 7, width: wide, height: 14, rx: 4, tabindex: 0,
+                        class: 'chart-span', style: `fill:var(--${row.color})`,
+                        'aria-label': `${row.hint}, ${row.kind}: ${when(since)} to ${when(until)}`,
+                    }, root);
+                    const show = () => tooltip(plot, from, middle + 10, row.hint, [
+                        {name: row.kind, color: row.color, value: duration((Date.parse(until) - Date.parse(since)) / 1000)},
+                        {name: 'start', value: when(since)},
+                        {name: 'end', value: when(until)},
+                    ]);
+                    ['pointerenter', 'focus'].forEach(name => bar.addEventListener(name, show));
+                    ['pointerleave', 'blur'].forEach(name => bar.addEventListener(name, () => hideTip(plot)));
+                });
+            });
+            timeAxis(root, start, end, x, height - PAD.bottom, width);
+            plot.replaceChildren(root);
+        });
+        tableView(host, ['Device', 'Priority', 'From', 'To'], () => spec.rows.flatMap(row =>
+            row.spans.map(([since, until]) => [row.hint, row.kind, when(since), when(until)])), wasOpen);
+    }
+
+    window.NetSentryCharts = {render, periods, formats, duration, number, when};
+})();

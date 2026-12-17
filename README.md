@@ -145,7 +145,7 @@ scan:
   continuous: false          # override with --continuous / --once
   interval_seconds: 60
   wifi_enabled: true
-  bluetooth_enabled: true
+  bluetooth_enabled: false
   ble_enabled: true
   arp_enabled: true
   snmp_enabled: false
@@ -552,15 +552,68 @@ Wi-Fi details retain bounded header evidence: observed frame types, BSSIDs, requ
 
 All main-table headings toggle ascending/descending sorting over the complete device list. Text sorts ignore case, times sort by the underlying timestamp, scan counts use answered pings or sightings, and open ports sort by their count. Missing measurements stay last. The Signal sort groups ping times and dBm readings by unit, and Port scan sorts by availability/pending status. Pagination and both refresh modes retain the selected column and direction.
 
+Above the device table, **Last refreshed** shows the local date and time the listed rows were loaded from the server (not the last scan), and **Next refresh** estimates the next automatic update. The estimate moves back while the table is in use, and waits for an open status menu to close. A failed refresh, or returning to the rows as they were left with Back, keeps the earlier time.
+
+The **IP address** column shows a device's current IPv4 addresses and its most useful current IPv6 address (routable before link-local, stable before temporary), with `+N more` for the rest. Every address seen is stored per device (the 32 most recent are kept) and listed on the device page. Pings and port scans use one address, IPv4 where there is one. The column sorts numerically by the first address shown: IPv4, then IPv6, then none.
+
+A host that answers a ping sweep or SNMP without an ARP entry gets a MAC made up from its IP. When ARP, mDNS or SSDP later shows the real MAC for that IP, the made-up record is folded into the real device: hidden from the table, with its history kept and linked from the device page. This is skipped if the record was last seen over a day earlier, the host names differ, two MACs claim the IP, or one MAC answers for more than eight addresses (proxy ARP). Records that are seen by themselves again reappear. Devices with several real MACs (Wi-Fi and Ethernet, changing private addresses) are only suggested as similar, never folded automatically.
+
+The table's **Type** column shows an icon, and **ST** is the status; hover either for the full text.
+
+In the device table, signal and ping loss have one decimal below 20 and none from 20 up (`-85 dBm`, `60 ms`, `15.3 ms`); halves round away from zero. Loss reads `0%` or `100%` only if exactly none or all replies were missing, otherwise `<0.1%` or `>99%` at the edges. Hovering shows the more precise value, and sorting uses it.
+
 Web request errors include the local date/time, the operation, HTTP method and API path, and HTTP status when available. Query strings and submitted form data are omitted. Progress-poll failures keep their initial failure time until recovery; refresh errors clear after a successful retry. Notes/photo failures remain visible long enough to copy for troubleshooting.
+
+### Alerts
+
+The **Alerts** page (button above the device table) has a switch for each event, a switch that pauses all, default channels, and per alert its options, channels, priority, repeat limit and a test button. All alerts start switched off.
+
+| Alert | Fires when | Needs |
+|---|---|---|
+| New open port | a scan finds a port that was not open before; risky ports get high priority | `port_scan.enabled` for automatic rescans, otherwise manual scans |
+| Unknown device joins the LAN | an unrecognised MAC is new in ARP, IPv6 neighbour, mDNS or SSDP results, or returns | LAN scanners |
+| Possible ARP spoofing | the gateway MAC changes, or two MACs claim one IP at once or alternately | `scan.arp_enabled` |
+| Possible evil twin | your SSID comes from an unknown BSSID, or with weaker encryption | Wi-Fi scanning |
+| Suspicious device visible | a device with the chosen status becomes visible | a status set in the table |
+| Unknown nearby device lingers | a recently discovered nearby device stays or keeps returning | Windows nearby discovery |
+| Nearby device leaves | discovery misses a device for the chosen time | Windows nearby discovery |
+| Scanner keeps failing | an enabled scanner fails several times in a row or goes silent | – |
+| Ping loss or latency jumps | the router or a watched device gets much worse than its usual | `scan.network_ping_enabled` |
+| Internet down and back | the router has no internet connection or does not answer; "back" gives the duration | FRITZ!Box |
+| DSL resync or lower rate | the line syncs again, or slower than usual | FRITZ!Box with DSL |
+| DSL line quality | CRC errors rise or the noise margin falls | FRITZ!Box with DSL |
+| New opening to the internet | a new port forwarding (also via UPnP or PCP; IPv4 only) or remote access switched on | FRITZ!Box |
+| DNS server changed | DNS of the router, of what it hands out, or of this computer changes | FRITZ!Box or just this computer |
+| Second DHCP server | a client chooses a DHCP server that is not the known one | `identification.dhcp_listen` |
+| Public IP changed | the router gets another public IPv4 address | FRITZ!Box |
+| Router restarted or updated | uptime drops or the firmware changes | FRITZ!Box |
+| Mesh repeater offline | a mesh slave has no connected link | FRITZ!Box mesh |
+| Device joins the guest network | a guest host becomes active | FRITZ!Box |
+| Server, NAS or printer offline | a device of that status or category is missed | LAN scanners |
+| Daily digest | low-priority alerts arrive as one message a day | – |
+
+Alerts are evaluated by the collector after each scan and delivered by the web server, so both must run. While **New open port** is on and automatic port scanning is enabled, devices are scanned again every 24 hours (configurable); such a rescan keeps ports it does not probe and changes nothing if no port answers. The FRITZ!Box is asked once per scan, and only what the enabled alerts need (see docs/routers.md for access). After a refused login it is left alone for 30 minutes. A failed alert push is retried for 10 minutes. These alerts are hints: ARP spoofing can look like a replaced router, and an evil twin that copies BSSID and encryption exactly is not detectable this way.
+
+### Internet history
+
+With a FRITZ!Box under `routers`, the **Internet** page (and each device's page) shows history with graphs:
+
+- **Line:** sync and attainable rates, noise margin, attenuation, errors, measured throughput, outages, reconnects and resyncs.
+- **Wi-Fi per device:** signal, band and link rate; the current values are also in the Signal column of the device table, for 15 minutes after a reading. That column still sorts by ping or scanned signal.
+- **Traffic per device:** hourly download and upload, with a cross-check of the router's own total.
+- **Traffic prioritization:** the upload in four priority classes, and which devices were prioritized when.
+
+Every chart has a tooltip (pointer or arrow keys) and a table. Collection, retention and limits: see [docs/routers.md](docs/routers.md#what-is-polled-for-the-history-fritzbox). The synthetic demo has a month of made-up history.
 
 ### Windows nearby discovery
 
-Enable `scan.windows_nearby_enabled: true` on Windows to run a bounded 12-second WCN, Wi-Fi Direct and classic Bluetooth device watcher alongside each scan cycle. The **Nearby devices** link opens `/nearby`, with advertised names, manufacturers, models, reported addresses and first/last sightings, paginated at 50 rows. Windows must report an endpoint as present; cached paired devices alone are not sightings. Scan health also records successful empty scans and protocol failures.
+Enable `scan.windows_nearby_enabled: true` on Windows to watch WCN and Wi-Fi Direct endpoints. Set `scan.bluetooth_enabled: true` to also watch Classic Bluetooth and enable the periodic Classic Bluetooth device-list scan. Classic Bluetooth is off by default. BLE is controlled separately by `scan.ble_enabled`. In continuous mode, the watchers stay open between collection cycles and save sightings and diagnostics about every 12 seconds. A one-off scan listens for 12 seconds. The **Nearby devices** page shows advertised names, manufacturers, models, addresses and first/last sightings when Windows confirms an endpoint is present. Empty reports include Windows event counts to help distinguish silence from events with no confirmed presence.
 
 Discovery does not pair, provision, connect, or change adapter mode. The OS may transmit discovery queries. Phones need to expose discoverable information, so detection and names are not guaranteed. BLE and monitor-mode Wi-Fi observations remain in the main table. OS endpoints are stored separately in `nearby_devices` with hashed Windows endpoint identities; missing MACs are not invented, and observations are not proof of LAN access. Names are device-supplied. Separate protocols or changed IDs can refer to the same physical device. Historical sightings remain after a device leaves.
 
-This uses built-in Windows PowerShell, .NET and Windows Runtime metadata; there is no additional Python dependency. The PowerShell script-policy override applies only to the child process. Scanner processes have a 35-second hard timeout. See [Microsoft's protocol enumeration documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/enumerate-devices-over-a-network) and [presence property documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/device-information-properties).
+To be notified when any nearby device becomes visible, open **Notifications** on the Nearby devices page. Choose whether first sightings, returns or both count, how long discovery must have missed a returning device, an optional rate limit, and the channels: pop-up, ntfy with its own or the default topic, webhook or MQTT. Click a device in the table to let it follow that setting, give it settings of its own (these work even with the general setting off), or never be notified about it. Devices found in the same scan share one notification per setting. A device that changes its advertised ID loses its own setting. Failed discovery rounds and time with the collector stopped do not count as missed. Delivery needs the web server running.
+
+This uses built-in Windows PowerShell, .NET and Windows Runtime metadata. The PowerShell script-policy override applies only to the child process. A one-off scan times out after 35 seconds. The continuous helper restarts after 45 seconds without a report. See [Microsoft's protocol enumeration documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/enumerate-devices-over-a-network) and [presence property documentation](https://learn.microsoft.com/en-us/windows/apps/develop/devices-sensors/device-information-properties).
 
 ### Production deployment
 
