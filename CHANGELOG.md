@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 40 more device statuses (60 in all), e.g. Trusted, Kids, Laptop, Camera, Energy, Spare, Private MAC, Rogue access point and Compromised. The quick picker has three columns and scrolls on small screens. The new warning statuses are part of the default status lists of the unknown-device and suspicious-device alerts.
 - README table of the optional extras (`dev`, `monitor`, `postgres`, `observability`, `tracing`).
 - Filter the device table by text, status, type, category, last seen, open ports, IP address and notifications. Filters can be saved under a name, and one saved filter can be the default the table opens with.
 - Ping time and packet loss charts on a device's page, kept for `ping_history.days` (180 by default). Stored per 5 minutes, merged into hours after a week.

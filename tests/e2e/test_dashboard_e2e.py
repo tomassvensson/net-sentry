@@ -794,7 +794,11 @@ def test_status_can_be_changed_from_the_device_table(page: Page, base_url: str) 
     expect(menu).to_be_visible()
     expect(page.locator("#status-menu-title")).to_have_text("Status of Picker laptop")
     expect(menu.get_by_role("menuitemradio", name="Not set")).to_have_attribute("aria-checked", "true")
-    expect(menu.get_by_role("menuitemradio")).to_have_count(20)
+    expect(menu.get_by_role("menuitemradio")).to_have_count(60)
+    box = menu.bounding_box()
+    assert box and box["y"] >= 0 and box["y"] + box["height"] <= page.viewport_size["height"]  # the list scrolls
+    page.keyboard.press("End")
+    expect(menu.get_by_role("menuitemradio", name="Blocked")).to_be_focused()
     page.keyboard.press("Escape")  # closing leaves the status unchanged
     expect(menu).to_be_hidden()
     expect(icon).to_be_focused()

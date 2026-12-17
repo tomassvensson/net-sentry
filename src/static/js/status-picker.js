@@ -13,15 +13,22 @@
     const anchorFor = key => Array.from(body.querySelectorAll('button[data-status-mac]')).find(b => b.dataset.statusMac === key);
 
     function place(anchor) {
+        const list = menu.querySelector('.status-menu-items');
+        list.style.maxHeight = '';
         menu.style.left = '0px';
         menu.style.top = '0px';
         const rect = anchor.getBoundingClientRect();
         const width = menu.offsetWidth;
-        const height = menu.offsetHeight;
         const left = Math.max(8, Math.min(rect.left, document.documentElement.clientWidth - width - 8));
-        // Open below the icon, or above it when there is not enough room below.
-        const below = rect.bottom + 4;
-        const top = below + height > window.innerHeight && rect.top - height - 4 > 0 ? rect.top - height - 4 : below;
+        const screen = window.innerHeight - 16;
+        // Only a menu taller than the whole screen gets a scrolling list.
+        if (menu.offsetHeight > screen) list.style.maxHeight = Math.max(120, list.offsetHeight - (menu.offsetHeight - screen)) + 'px';
+        const height = menu.offsetHeight;
+        // Below the icon, else above it, else as close to it as the screen allows (covering the row).
+        let top;
+        if (rect.bottom + 4 + height <= window.innerHeight - 8) top = rect.bottom + 4;
+        else if (rect.top - 4 - height >= 8) top = rect.top - 4 - height;
+        else top = Math.max(8, Math.min(rect.top, window.innerHeight - 8 - height));
         menu.style.left = (left + window.scrollX) + 'px';
         menu.style.top = (top + window.scrollY) + 'px';
     }
@@ -104,7 +111,7 @@
             close(true);
             return;
         }
-        // Arrow keys move through the two-column grid; Home/End jump to the ends.
+        // Arrow keys move through the grid (one to three columns); Home/End jump to the ends.
         const list = items();
         const index = list.indexOf(document.activeElement);
         if (index < 0) return;
