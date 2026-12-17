@@ -56,7 +56,8 @@ def scan_ipv6_neighbors() -> list[Ipv6Neighbor]:
         logger.exception("IPv6 neighbor scan failed")
         report_failure("the IPv6 neighbor command failed or timed out")
         return []
-    return deduplicate_privacy_addresses(neighbors)
+    # Filter before deduplication so a stale address cannot mask a reachable one.
+    return deduplicate_privacy_addresses([n for n in neighbors if n.state.lower() == "reachable"])
 
 
 def _scan_windows() -> list[Ipv6Neighbor]:

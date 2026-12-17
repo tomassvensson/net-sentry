@@ -857,3 +857,38 @@ def test_all_main_table_headers_offer_sort_links(client):
     html = client.get("/").text
     headers = re.search(r"<thead>(.*?)</thead>", html, re.S)[1]
     assert len(re.findall(r'class="sort-link"', headers)) == 14
+
+
+def test_manual_ble_inspection(client, db_engine, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src import ble_inspection
+
+    mac = "02:00:00:00:00:02"
+    with get_session(db_engine) as session:
+        session.add(Device(mac_address=mac, device_type="bluetooth", ble_metadata={"at": "2026-01-01T10:00:00+00:00"}))
+    inspect = AsyncMock(return_value=[{"name": "Battery", "characteristics": []}])
+    monkeypatch.setattr(ble_inspection, "inspect_device", inspect)
+    page = client.get("/devices/" + mac)
+    assert "Inspect BLE device" in page.text
+    url = f"/api/v1/devices/{mac}/ble-inspection"
+    assert client.post(url, data={"confirmed": "true"}).status_code == 403
+    headers = {"X-CSRFToken": client.cookies["csrftoken"]}
+    assert client.post(url, data={"confirmed": "false"}, headers=headers).status_code == 422
+    inspect.assert_not_called()
+    response = client.post(url, data={"confirmed": "true"}, headers=headers)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json()["services"][0]["name"] == "Battery"
+    inspect.assert_awaited_once_with(mac)
+
+
+def test_ble_inspection_rejects_non_ble(seeded_client):
+    mac = "AA:BB:CC:DD:EE:FF"
+    assert "Inspect BLE device" not in seeded_client.get("/devices/" + mac).text
+    response = seeded_client.post(
+        f"/api/v1/devices/{mac}/ble-inspection",
+        data={"confirmed": "true"},
+        headers={"X-CSRFToken": seeded_client.cookies["csrftoken"]},
+    )
+    assert response.status_code == 422

@@ -88,6 +88,13 @@
             background: var(--primary); color: var(--text); cursor: pointer; font-size: 0.85rem; text-decoration: none;
             white-space: nowrap;
         }
+        #ble-inspection { overflow-wrap: anywhere; }
+        #ble-inspection p, #ble-inspection details { margin-top: .65rem; line-height: 1.45; font-size: .9rem; }
+        #ble-inspection form { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; margin-top: 1rem; font-size: .9rem; }
+        #ble-inspection summary { cursor: pointer; }
+        #ble-inspection .meta-grid { margin: 1rem 0; }
+        #ble-inspection small { display: block; color: var(--text-dim); }
+        #ble-inspection button:disabled { opacity: .6; cursor: wait; }
         .btn:hover { opacity: 0.85; }
         .btn.active { background: var(--accent); border-color: var(--accent); }
         .export-links { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
@@ -177,6 +184,8 @@
     {% if merged_records %}
     <p class="card" id="merged-records">Records merged into this device, with their earlier history:{% for record in merged_records %} <a href="/devices/{{ record.mac_address }}" style="color:inherit;">{{ record.mac_address }}</a>{% endfor %}</p>
     {% endif %}
+
+    {% include "device_observations.html" %}
 
     <!-- Presence notifications -->
     <div class="card" id="notifications">

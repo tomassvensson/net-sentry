@@ -39,9 +39,13 @@ class BluetoothDevice:
     is_randomized: bool = False
     scan_time: datetime = field(default_factory=lambda: datetime.now(UTC))
     signal_dbm: float | None = None
+    ble_metadata: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         """Post-initialization: look up vendor and check for randomization."""
+        if self.ble_metadata and self.ble_metadata.get("address_type") == "random":
+            self.is_randomized = True
+            return
         if self.vendor is None and self.mac_address:
             self.vendor = lookup_vendor(self.mac_address)
         if self.mac_address:
@@ -283,8 +287,11 @@ def _process_ble_item(
     signal_dbm = (
         float(rssi) if isinstance(rssi, (int, float)) and not isinstance(rssi, bool) and -127 <= rssi <= 20 else None
     )
+    from src.ble_metadata import advertisement_metadata
+
     return BluetoothDevice(
         mac_address=normalized_mac,
+        ble_metadata=advertisement_metadata(ble_device, advertisement),
         device_name=device_name,
         is_connected=False,
         is_paired=False,

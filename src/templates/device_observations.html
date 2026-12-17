@@ -1,0 +1,83 @@
+{% if presence.rows or presence.routers %}
+<section class="card" id="presence-evidence">
+    <h2>Presence evidence</h2>
+    <div class="meta-grid">
+        {% if presence.confirmed %}
+        <div class="meta-item">
+            <span class="meta-label">Router last confirmed</span>
+            <span>{{ presence.confirmed|local_time }}</span>
+        </div>
+        {% endif %}
+        {% for router in presence.routers %}
+        {% if router.checked %}
+        <div class="meta-item">
+            <span class="meta-label">{{ router.name }} · last poll</span>
+            <span><strong>{{ 'Online' if router.online else 'Offline' }}</strong> · {{ router.checked|local_time }}</span>
+        </div>
+        {% endif %}
+        {% if router.measured %}
+        <div class="meta-item">
+            <span class="meta-label">{{ router.name }} · router latency</span>
+            <span>{{ router.raw }} <span class="identity-detail">raw rt_latency</span></span>
+            <span>{{ router.measured|local_time }}</span>
+        </div>
+        {% endif %}
+        {% endfor %}
+    </div>
+    {% if presence.offline and presence.rows %}
+    <p><strong>Estimated departure window</strong><br>
+        After {{ presence.rows[0][1]|local_time }} and by {{ presence.offline|local_time }}.
+    </p>
+    <p class="identity-detail">From the last positive observation to the first recorded offline poll. Gaps in monitoring can widen this interval. A device can disconnect while still nearby.</p>
+    {% elif presence.routers %}
+    <p class="identity-detail">No departure window yet. It takes a positive observation followed by an offline report.</p>
+    {% endif %}
+    {% if presence.rows %}
+    <table class="identity-table">
+        <thead><tr><th scope="col">Source</th><th scope="col">Last confirmed</th></tr></thead>
+        <tbody>
+        {% for source, at in presence.rows %}
+        <tr><td>{{ source }}</td><td>{{ at|local_time }}</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+    {% if presence.confirmed %}
+    <p class="identity-detail">Router latency uses the router’s own measurement time. The router reports no unit for this value. Net Sentry’s ping is measured separately. Repeated readings with the same timestamp do not extend presence.</p>
+    {% endif %}
+</section>
+{% endif %}
+{% set ble = device.ble_metadata %}
+{% if ble %}
+<section class="card" id="bluetooth-advertisement">
+    <h2>Bluetooth advertisement</h2>
+    <div class="meta-grid" style="overflow-wrap:anywhere">
+        <div class="meta-item"><span class="meta-label">Address type</span><span>{{ (ble.address_type or 'Unknown')|capitalize }}</span></div>
+        {% if ble.companies %}
+        <div class="meta-item"><span class="meta-label">Advertised company IDs</span><span>{{ ble.companies|join(', ') }}</span></div>
+        {% endif %}
+        {% if ble.services %}
+        <div class="meta-item"><span class="meta-label">Advertised services</span><span>{{ ble.services|join(', ') }}</span></div>
+        {% endif %}
+        {% if ble.tx_power is defined %}
+        <div class="meta-item"><span class="meta-label">Transmit power</span><span>{{ ble.tx_power }} dBm</span></div>
+        {% endif %}
+        <div class="meta-item"><span class="meta-label">Observed</span><span>{{ presence.ble_at|local_time }}</span></div>
+    </div>
+    <p class="identity-detail">{% if ble.address_type == 'random' %}Random addresses can change over time, so one device can have several records. {% endif %}Company IDs and services describe what was advertised. They cannot establish the exact model or owner.</p>
+</section>
+{% endif %}
+{% if ble and device.device_type == 'bluetooth' and not device.merged_into and ble_enabled and not request.scope.get('synthetic_demo') %}
+<section class="card" id="ble-inspection" data-mac="{{ device.mac_address }}">
+    <h2>Read device information</h2>
+    <p>Connect once to <strong>{{ device.device_name or 'this device' }}</strong> at <code>{{ device.mac_address }}</code> to check its services, device information and battery. This may briefly interrupt a phone connection.</p>
+    <p class="identity-detail">No pairing requests or writes from Net Sentry. Cancel any system pairing prompt. Results may include a serial number and are not saved.</p>
+    <form>
+        <label><input type="checkbox" required autocomplete="off"> I own this device or have permission to inspect it.</label>
+        <button class="btn active" type="submit">Inspect BLE device</button>
+    </form>
+    <p role="status" aria-live="polite"></p>
+    <div data-results></div>
+</section>
+<script src="/static/js/ble-inspection.js" defer></script>
+{% endif %}

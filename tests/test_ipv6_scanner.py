@@ -152,7 +152,7 @@ class TestScanIpv6Neighbors:
         mock_subprocess.run.return_value = mock_result
 
         neighbors = scan_ipv6_neighbors()
-        assert len(neighbors) == 3
+        assert [n.state for n in neighbors] == ["REACHABLE"]
 
     @patch("src.ipv6_scanner.platform")
     @patch("src.ipv6_scanner.subprocess")

@@ -884,6 +884,36 @@ def get_device(
     return result
 
 
+@v1.post("/devices/{mac_address}/ble-inspection")
+@limiter.limit("4/minute")
+async def inspect_ble_device(
+    request: Request,
+    mac_address: str,
+    session: DbSession,
+    confirmed: Annotated[bool, Form()],
+    _user: AuthUser = None,
+) -> JSONResponse:
+    """Inspect one known BLE device on demand. No readings are saved."""
+    from src.ble_inspection import InspectionBusyError, InspectionError, inspect_device
+
+    if request.scope.get("synthetic_demo") or (_runtime_config and not _runtime_config.scan.ble_enabled):
+        raise HTTPException(403, "BLE inspection is disabled.")
+    if not confirmed:
+        raise HTTPException(422, "Confirm that you own this device or have permission to inspect it.")
+    device = session.query(Device).filter(_NOT_MERGED, Device.mac_address == mac_address).first()
+    if device is None:
+        raise HTTPException(404, _DEVICE_NOT_FOUND)
+    if device.device_type != "bluetooth" or not device.ble_metadata:
+        raise HTTPException(422, "A BLE advertisement for this address is required.")
+    try:
+        services = await inspect_device(mac_address)
+    except InspectionBusyError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except InspectionError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return JSONResponse({"services": services}, headers={"Cache-Control": "no-store"})
+
+
 @v1.get("/devices/{mac_address}/windows", responses={404: {"description": "Device not found"}})
 @limiter.limit("100/minute")
 def get_device_windows(
@@ -1987,6 +2017,7 @@ def device_detail_page(
     windows = windows_query.offset((page - 1) * page_size).limit(page_size).all()
     pages = (total_windows + page_size - 1) // page_size
     from src.device_match import find_similar_devices, last_seen_by_mac
+    from src.observations import evidence_context
 
     similar = find_similar_devices(session, device)
 
@@ -1995,6 +2026,8 @@ def device_detail_page(
         name="device_detail.html",
         context={
             "device": device,
+            "presence": evidence_context(device),
+            "ble_enabled": _runtime_config is None or _runtime_config.scan.ble_enabled,
             "similar_devices": similar,
             "addresses": addresses_by_mac(session, [device.mac_address]).get(device.mac_address, []),
             "merged_records": session.query(Device).filter_by(merged_into=device.mac_address).all(),

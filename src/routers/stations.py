@@ -162,7 +162,7 @@ def add_wifi_list(stations: list[Station], entries: list[dict[str, str]]) -> lis
         percent = whole(entry.get("X_AVM-DE_SignalStrength"))
         percent = percent if percent is not None and 0 < percent <= 100 else None
         channel = whole(entry.get("AssociatedDeviceChannel"))
-        if channel == 0:
+        if not channel or entry.get("AssociatedDeviceAuthState") in {"0", "false"}:
             continue  # listed, but not connected to an access point of this box
         index = position.get(mac)
         if index is not None:
@@ -196,3 +196,22 @@ def usage_from_mesh(topology: dict[str, Any]) -> list[Usage]:
         if macs := node_macs(node):
             found.append(Usage(macs, down, up, _node_name(node)))
     return found
+
+
+def latency_from_mesh(topology: dict[str, Any]) -> dict[str, tuple[int, int]]:
+    """Latest successful measurement (Unix milliseconds, raw rt_latency) per node MAC.
+
+    Disconnected nodes retain old results. Never use polling time as measurement time.
+    """
+    readings: dict[str, tuple[int, int]] = {}
+    for node in topology.get("nodes") or []:
+        metrics = node.get("metrics")
+        sample = metrics.get("latency_measurement") if isinstance(metrics, dict) else None
+        if not isinstance(sample, dict) or sample.get("status_code") != "SUCCESS":
+            continue
+        stamp, raw = sample.get("timestamp"), sample.get("rt_latency")
+        if type(stamp) is not int or type(raw) is not int or not 10**12 <= stamp < 10**13 or raw < 0:
+            continue
+        if (mac := _mac(node.get("device_mac_address"))) and (mac not in readings or stamp > readings[mac][0]):
+            readings[mac] = (stamp, raw)
+    return readings

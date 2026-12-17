@@ -93,6 +93,11 @@ def upsert_bluetooth_device(session: Session, bt_device: BluetoothDevice) -> Dev
         device.vendor = bt_device.vendor or device.vendor
         device.device_name = bt_device.device_name or device.device_name
 
+    if bt_device.ble_metadata is not None:
+        device.ble_metadata = {**bt_device.ble_metadata, "at": bt_device.scan_time.isoformat()}
+        if bt_device.ble_metadata.get("address_type") == "random" and device.device_type == "bluetooth":
+            device.vendor = None
+
     return device
 
 

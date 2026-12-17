@@ -226,27 +226,31 @@ def _parse_nmcli_output(output: str) -> list[WifiNetwork]:
     networks: list[WifiNetwork] = []
     current: dict[str, str] = {}
 
+    def finish_entry() -> None:
+        if current:
+            network = _build_nmcli_network(current)
+            if network is not None:
+                networks.append(network)
+            current.clear()
+
     for raw_line in output.splitlines():
         line = raw_line.strip()
         if not line:
-            if current:
-                network = _build_nmcli_network(current)
-                if network is not None:
-                    networks.append(network)
-                current = {}
+            finish_entry()
             continue
 
         if ":" not in line:
             continue
 
         key, value = line.split(":", 1)
-        current[key.strip().upper()] = value.strip()
+        key = key.strip().upper()
+        # Some nmcli versions print consecutive records without a blank separator.
+        # SSID is the first requested field, even for hidden or same-name radios.
+        if key == "SSID" and current:
+            finish_entry()
+        current[key] = value.strip()
 
-    if current:
-        network = _build_nmcli_network(current)
-        if network is not None:
-            networks.append(network)
-
+    finish_entry()
     return networks
 
 

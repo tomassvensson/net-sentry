@@ -106,6 +106,8 @@ def test_wifi_list_adds_percent_and_missing_clients() -> None:
         {"AssociatedDeviceMACAddress": LINK_MAC, "X_AVM-DE_SignalStrength": "70", "AssociatedDeviceChannel": "36"},
         {"AssociatedDeviceMACAddress": REPEATER, "X_AVM-DE_Speed": "145", "AssociatedDeviceChannel": "6"},
         {"AssociatedDeviceMACAddress": MASTER, "AssociatedDeviceChannel": "0"},
+        {"AssociatedDeviceMACAddress": MASTER, "AssociatedDeviceChannel": "6", "AssociatedDeviceAuthState": "0"},
+        {"AssociatedDeviceMACAddress": MASTER},
         {"AssociatedDeviceMACAddress": "junk"},
     ]
     known, added = add_wifi_list([Station((CLIENT, LINK_MAC), -61)], entries)

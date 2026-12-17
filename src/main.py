@@ -392,6 +392,7 @@ def _run_single_scan(
     _record_heartbeat(engine, config)
     scan_data = _execute_all_scanners(config, force_host_discovery=rescan_ports)
     gap = config.scan.gap_seconds
+    _poll_routers(engine, config, scan_data)
 
     # Fetch Home Assistant device names once per cycle (not per device)
     ha_lookup: dict[str, HaDevice] = {}
@@ -416,7 +417,6 @@ def _run_single_scan(
         session.flush()
         _display_results(session, whitelist)
 
-    _poll_routers(engine, config, scan_data)
     evaluate_events(engine, _cycle_facts(config, scan_data, datetime.fromtimestamp(scan_start, UTC)))
     web_port_scan.retry_pending(engine, config.port_scan, gap_seconds=gap)
 
@@ -724,6 +724,11 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
     if data.dhcp_devices:
         data.arp_devices = _merge_network_devices_by_mac(data.dhcp_devices, data.arp_devices)
 
+    # Keep successful sweep evidence before dropping duplicate pseudo-MACs.
+    swept = {d.ip_address for d in data.ping_sweep_devices}
+    for dev in data.arp_devices:
+        if dev.ip_address in swept:
+            dev.needs_confirmation = False
     data.ping_sweep_devices = _drop_ping_sweep_devices_with_arp_match(
         data.arp_devices,
         data.ping_sweep_devices,
@@ -809,6 +814,7 @@ def _merge_network_devices_by_mac(
         current.hostname = device.hostname or current.hostname
         current.vendor = device.vendor or current.vendor
         current.arp_type = device.arp_type or current.arp_type
+        current.needs_confirmation = device.needs_confirmation
         current.network_segment = device.network_segment or current.network_segment
 
     return ordered
@@ -948,6 +954,7 @@ def _merge_bluetooth_devices(
         existing.is_connected = existing.is_connected or device.is_connected
         existing.is_paired = existing.is_paired or device.is_paired
         existing.device_class = existing.device_class or device.device_class
+        existing.ble_metadata = device.ble_metadata or existing.ble_metadata
 
     return ordered_devices
 
@@ -1045,6 +1052,22 @@ def _store_scan_results(
     Returns:
         Tuple of (wifi_results, bt_results) for alerting.
     """
+    # Only use this cycle's router responses, never cached identification or DNS.
+    associated: set[str] = set()
+    for state in data.router_states:
+        if state.reachable and not state.error:
+            associated.update(state.active_lan_macs)
+            for station in state.stations or []:
+                associated.update(station.macs)
+    data.arp_devices = [
+        dev
+        for dev in data.arp_devices
+        if not dev.needs_confirmation
+        or dev.ping_replies
+        or dev.ping_rtt_ms is not None
+        or dev.ip_address in data.netbios_names
+        or dev.mac_address in associated
+    ]
     wifi_results = track_wifi_scan(session, data.wifi_networks, gap_seconds=gap)
     logger.info("Tracked %d WiFi networks.", len(wifi_results))
 
@@ -1093,7 +1116,18 @@ def _store_scan_results(
     for plugin_result in data.plugin_results:
         _upsert_plugin_result(session, plugin_result, whitelist, alert_mgr, gap)
 
-    record_addresses(session, _address_sightings(data), now)
+    # Router-only confirmation for known clients that have fallen out of the OS cache.
+    sightings = _address_sightings(data)
+    associated.difference_update(mac for mac, _, _ in sightings)
+    if associated:
+        for (mac,) in session.query(Device.mac_address).filter(
+            Device.mac_address.in_(associated), Device.merged_into.is_(None)
+        ):
+            update_visibility(session, mac, now, gap_seconds=gap)
+    from src.observations import record_observations
+
+    record_observations(session, data, now)
+    record_addresses(session, sightings, now)
     fold_made_up_records(session, owners, now)
 
     return wifi_results, bt_results

@@ -33,6 +33,8 @@ class Device(Base):
     channel: Mapped[int | None] = mapped_column(Integer, nullable=True)
     hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
     ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    observations: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    ble_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     ping_rtt_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
     ping_rtt_upper_bound: Mapped[bool | None] = mapped_column(nullable=True)
     ping_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

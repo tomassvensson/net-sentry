@@ -18,7 +18,7 @@ from src.routers import fritzbox
 from src.routers.base import RouterError, base_url, http_request
 from src.routers.dump import fritz_control_urls
 from src.routers.priority import DevicePriority, priorities_from_hosts
-from src.routers.stations import Station, Usage, add_wifi_list, stations_from_mesh, usage_from_mesh
+from src.routers.stations import Station, Usage, add_wifi_list, latency_from_mesh, stations_from_mesh, usage_from_mesh
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -132,6 +132,9 @@ class RouterState:
     cpu_ticks: dict[str, tuple[int, int]] = field(default_factory=dict, repr=False)
     ethernet_ports: dict[str, EthernetLink] | None = None
     wired_clients: dict[str, str | None] | None = None
+    active_lan_macs: set[str] = field(default_factory=set)
+    offline_lan_macs: set[str] = field(default_factory=set)
+    latency_by_mac: dict[str, tuple[int, int]] = field(default_factory=dict)
 
 
 def number(value: str | None) -> int | None:
@@ -235,6 +238,8 @@ def fetch_state(router: RouterConfig, label: str, wanted: Iterable[str]) -> Rout
         _read_stations(box, state)
         if (hosts := _read_hosts(box)) is not None:
             state.priorities = priorities_from_hosts(box.router, hosts)
+            state.active_lan_macs = _active_lan_macs(hosts)
+            state.offline_lan_macs = _lan_macs(hosts, "0") - state.active_lan_macs
     if MESH in parts:
         state.mesh = _read_mesh(box)
     if GUESTS in parts:
@@ -332,6 +337,7 @@ def _read_stations(box: _Box, state: RouterState) -> None:
     stations: list[Station] | None = None
     if (topology := _read_topology(box)) is not None:
         try:
+            state.latency_by_mac = latency_from_mesh(topology)
             stations, state.usage = stations_from_mesh(topology), usage_from_mesh(topology)
         except (ValueError, TypeError, AttributeError):
             logger.debug("%s: unexpected mesh topology", box.router.label, exc_info=True)
@@ -404,6 +410,23 @@ def _read_hosts(box: _Box) -> list[Any] | None:
         except RouterError:
             logger.debug("%s: unreadable host list", box.router.label, exc_info=True)
     return box.host_items
+
+
+def _active_lan_macs(items: list[Any]) -> set[str]:
+    return _lan_macs(items, "1")
+
+
+def _lan_macs(items: list[Any], flag: str) -> set[str]:
+    """Host list entries explicitly marked online or offline, excluding VPN peers."""
+    active = set()
+    for item in items:
+        entry = {fritzbox._local(child.tag): (child.text or "").strip() for child in item}
+        if entry.get("Active") == flag and entry.get("X_AVM-DE_VPN", "0") == "0":
+            try:
+                active.add(normalize_mac(entry.get("MACAddress", "")))
+            except ValueError:
+                continue
+    return active
 
 
 def _read_guests(box: _Box) -> list[GuestClient] | None:

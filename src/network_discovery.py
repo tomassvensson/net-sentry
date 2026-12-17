@@ -49,6 +49,8 @@ class NetworkDevice:
     ping_attempts: int = 0
     ping_replies: int = 0
     ping_ttl: int | None = None
+    # Cached addresses remain probe candidates, even when they cannot prove presence.
+    needs_confirmation: bool = False
 
     def __post_init__(self) -> None:
         """Post-initialization: look up vendor and check for randomization."""
@@ -196,6 +198,7 @@ def _parse_arp_entry(
         mac_address=mac,
         interface=interface,
         arp_type=arp_type,
+        needs_confirmation=True,  # Windows arp -a does not report reachability.
     )
     seen_macs[mac] = device
     return device
@@ -220,7 +223,8 @@ def _parse_ip_neigh_output(output: str) -> list[NetworkDevice]:
         r"([\da-fA-F]{2}(?::[\da-fA-F]{2}){5})\s+(\S+)",
     )
 
-    for line in output.splitlines():
+    # Pick a reachable primary address before collapsing aliases for the same MAC.
+    for line in sorted(output.splitlines(), key=lambda row: not row.rstrip().upper().endswith(" REACHABLE")):
         match = pattern.match(line.strip())
         if not match:
             continue
@@ -250,7 +254,13 @@ def _parse_ip_neigh_output(output: str) -> list[NetworkDevice]:
                 _add_address(first, ip)
             continue
 
-        seen_macs[mac] = NetworkDevice(ip_address=ip, mac_address=mac, interface=interface, arp_type=arp_type)
+        seen_macs[mac] = NetworkDevice(
+            ip_address=ip,
+            mac_address=mac,
+            interface=interface,
+            arp_type=arp_type,
+            needs_confirmation=state != "reachable",
+        )
         devices.append(seen_macs[mac])
 
     return devices
