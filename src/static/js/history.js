@@ -258,6 +258,32 @@
         const sums = buckets(used.hourly, hours);
         render(root.querySelector('[data-chart="traffic"]'), {title: 'Internet traffic', kind: 'bar', format: 'bytes', times: sums.times, series: pair(sums.down, sums.up)});
         showPing(root, data.ping, chart);
+        showRouterLatency(root, data.router_latency, chart);
+    }
+
+    /* The router's own measurement (FRITZ!Box rt_latency): AVM documents no unit, so it is shown as reported. */
+    function showRouterLatency(root, latency, chart) {
+        const {formats, when} = window.NetSentryCharts;
+        const ratio = latency.ratio_to_ping;
+        let hint = 'no ping to compare with';
+        if (ratio !== null) hint = `about ${formats.raw(ratio)} × our ping time (${latency.compared} intervals)`;
+        tile(root, 'router-latency', latency.current ? formats.raw(latency.current.raw) : '–',
+            latency.current ? `raw value, ${when(latency.current.at)}; ${hint}` : 'the router reported none in this period');
+        const box = root.querySelector('[data-chart="router-latency"]');
+        // Only routers that measure (FRITZ!Box mesh) have this: leave the space to the other charts otherwise.
+        box.hidden = !latency.series.raw.some(value => value !== null);
+        const tileBox = root.querySelector('[data-tile="router-latency"]');
+        if (tileBox) tileBox.hidden = box.hidden && !latency.current;
+        if (box.hidden) return;
+        chart('router-latency', {
+            title: 'Latency measured by the router', format: 'raw', zero: true,
+            note: 'Raw value as the router reports it: AVM documents no unit. ' +
+                (ratio !== null ? `It runs at about ${formats.raw(ratio)} × our own ping time to this device.` : ''),
+            series: [
+                {name: 'Average', values: latency.series.raw, color: 'chart-important'},
+                {name: 'Highest', values: latency.series.raw_max, color: 'chart-important', dashed: true},
+            ],
+        });
     }
 
     function showPing(root, ping, chart) {

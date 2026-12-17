@@ -144,7 +144,7 @@ On by default whenever a FRITZ!Box is configured, independent of alerts, and rea
 | Every scan | connection, uptimes, DSL rates, margins, attenuation and error counters | `GetStatusInfo`, `WANDSLInterfaceConfig` |
 | Every scan | measured throughput, byte totals | `GetCommonLinkProperties`, `GetTotalBytesReceived/Sent` |
 | Every scan | upload in four priority classes | `X_AVM-DE_GetOnlineMonitor` |
-| Every 5 minutes | Wi-Fi signal and link rate, byte counters per device | `X_AVM-DE_GetMeshListPath`, `X_AVM-DE_GetWLANDeviceListPath` |
+| Every 5 minutes | Wi-Fi signal and link rate, byte counters and the router's latency measurement per device | `X_AVM-DE_GetMeshListPath`, `X_AVM-DE_GetWLANDeviceListPath` |
 | Every 5 minutes | prioritized devices | `X_AVM-DE_GetHostListPath` |
 
 ```yaml

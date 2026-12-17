@@ -108,6 +108,11 @@ is shown separately. The latest confirmation can come from an active client, a
 Wi-Fi association or a successful measurement. A retained measurement never opens
 a visibility window or triggers an arrival notification.
 
+Each new measurement is also kept, at the router's own time, and charted on the device page as **Latency measured
+by the router**, next to Net Sentry's own ping time. As the unit is not documented, the chart shows the raw value
+and how it compares with the ping: the median of router value divided by ping time, over the intervals with both.
+About 1 suggests milliseconds, about 1000 microseconds. Kept as long as `router_history.wifi_days`.
+
 A departure estimate spans the last positive observation and the first subsequent
 explicit offline poll recorded by this feature. Missing entries, failed polls and
 unsuccessful pings cannot establish the upper bound. An interval can span an outage

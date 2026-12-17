@@ -3,7 +3,7 @@
 import logging
 from collections import defaultdict
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 
 from sqlalchemy import Engine
@@ -16,6 +16,7 @@ from src.models import (
     Device,
     LineSample,
     PriorityPeriod,
+    RouterLatencySample,
     TrafficCounter,
     TrafficHour,
     WifiSample,
@@ -107,8 +108,23 @@ def store_state(session: Session, state: RouterState, now: datetime) -> None:
         readings.setdefault(canonical[item.macs], (item.down_bytes, item.up_bytes, item.name))
     if readings:
         _store_counters(session, router, readings, at)
+    if state.latency_by_mac:
+        _store_latency(session, router, state.latency_by_mac)
     if state.priorities is not None:
         _store_priorities(session, router, state.priorities, at.replace(microsecond=0))
+
+
+def _store_latency(session: Session, router: str, readings: dict[str, tuple[int, int]]) -> None:
+    """Keep each new latency measurement once, at the router's own time: it repeats the last one until it measures."""
+    canonical = _canonical_macs(session, [(mac,) for mac in readings])
+    added: set[tuple[str, datetime, str]] = set()
+    for mac, (stamp, raw) in readings.items():
+        at = datetime.fromtimestamp(stamp / 1000, UTC).replace(tzinfo=None)
+        key = (canonical[(mac,)], at, router)
+        if key in added or session.get(RouterLatencySample, key) is not None:
+            continue
+        added.add(key)
+        session.add(RouterLatencySample(mac_address=key[0], at=at, router=router, raw=raw))
 
 
 def _store_priorities(session: Session, router: str, devices: list[DevicePriority], at: datetime) -> None:
@@ -247,6 +263,7 @@ def purge(session: Session, settings: RouterHistoryConfig, now: datetime) -> Non
     for days, model, column in (
         (settings.line_days, LineSample, LineSample.at),
         (settings.wifi_days, WifiSample, WifiSample.at),
+        (settings.wifi_days, RouterLatencySample, RouterLatencySample.at),
         (settings.traffic_days, TrafficHour, TrafficHour.hour),
         (settings.traffic_days, PriorityPeriod, PriorityPeriod.end),  # open periods have no end and stay
     ):

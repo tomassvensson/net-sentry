@@ -15,6 +15,7 @@ from src.models import (
     LineSample,
     PingSample,
     PriorityPeriod,
+    RouterLatencySample,
     ScanSample,
     TrafficHour,
     VisibilityWindow,
@@ -71,6 +72,7 @@ def extend_history(session: Session, dataset: dict[str, Any], now: datetime) -> 
         device.probe_signal_dbm = _random("probe", device.mac_address, at).randint(-88, -39)
         device.probe_signal_at = at
     _pings(session, macs, start, at)
+    _router_latency(session, macs[:6], start, at)
     _scans(session, start, at)
     _traffic(session, macs, start, at)
     if first:
@@ -184,6 +186,21 @@ def _ping(chance: random.Random, index: int, at: datetime) -> float | None:
         return None
     base = 3 + 2.5 * index if wifi else 0.4
     return round(base * chance.uniform(0.7, 1.3) + (chance.expovariate(1 / (25 * busy)) if wifi else 0), 2)
+
+
+def _router_latency(session: Session, macs: list[str], start: datetime, at: datetime) -> None:
+    """The router's own measurement every 5 minutes for the last week, about 1000 times the ping time in ms."""
+    newest = session.query(func.max(RouterLatencySample.at)).filter(RouterLatencySample.router == DEMO_ROUTER).scalar()
+    moment = max(newest + timedelta(minutes=5) if newest else start, at - _WIFI_HISTORY)
+    rows = []
+    while moment <= at:
+        for index, mac in enumerate(macs):
+            rtt = _ping(_random("router-latency", mac, moment), index, moment)
+            if rtt is not None:
+                rows.append({"mac_address": mac, "at": moment, "router": DEMO_ROUTER, "raw": int(rtt * 1000)})
+        moment += timedelta(minutes=5)
+    if rows:
+        session.execute(insert(RouterLatencySample), rows)
 
 
 def _ping_row(mac: str, index: int, at: datetime, seconds: int) -> dict[str, Any]:

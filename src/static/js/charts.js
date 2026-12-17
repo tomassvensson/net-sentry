@@ -36,6 +36,7 @@
         dbm: value => number(value) + ' dBm',
         ms: value => number(value) + ' ms',
         seconds: value => number(value) + ' s',
+        raw: value => value.toLocaleString(undefined, {maximumFractionDigits: 1}),
         percent: value => number(value) + ' %',
         count: value => scaled(value, ['', 'k', 'M', 'G']).trim(),
     };

@@ -15,6 +15,7 @@ from src.models import (
     LineSample,
     PingSample,
     PriorityPeriod,
+    RouterLatencySample,
     TrafficCounter,
     TrafficHour,
     WifiSample,
@@ -403,7 +404,8 @@ def device_history(session: Session, mac: str, hours: int, now: datetime) -> dic
         "series": series,
         "current": wifi_reading(samples[-1]) if samples and end - samples[-1].at <= CURRENT_FOR else None,
         "probe": current_probe_signal(session, [mac], end).get(mac),
-        "ping": _ping_history(session, mac, start, end, first, step, len(times)),
+        "ping": (ping := _ping_history(session, mac, start, end, first, step, len(times))),
+        "router_latency": _router_latency(session, mac, start, end, first, step, len(times), ping["series"]["rtt_ms"]),
         "traffic": {
             "hourly": _hourly(per_hour, since, end),
             "down_bytes": sum(down for down, _ in per_hour.values()) if per_hour else None,
@@ -454,6 +456,43 @@ def _ping_history(
         "rtt_ms": round(sum(sums) / timed, 2) if timed else None,
         "rtt_max_ms": round(max(peaks), 2) if peaks else None,
         "loss_percent": _loss(tried, answered),
+    }
+
+
+def _router_latency(
+    session: Session,
+    mac: str,
+    start: datetime,
+    end: datetime,
+    first: int,
+    step: int,
+    count: int,
+    rtt_ms: list[float | None],
+) -> dict[str, Any]:
+    """The router's own latency measurements (raw, unit not documented), and how they compare with our ping.
+
+    ``ratio_to_ping`` is the median of router value / ping time over the intervals with both: about 1 suggests
+    milliseconds, about 1000 microseconds.
+    """
+    values: list[list[int]] = [[] for _ in range(count)]
+    latest = None
+    rows = (
+        session.query(RouterLatencySample.at, RouterLatencySample.raw)
+        .filter(RouterLatencySample.mac_address == mac, RouterLatencySample.at >= start, RouterLatencySample.at <= end)
+        .order_by(RouterLatencySample.at)
+    )
+    for at, raw in rows:
+        index = _position(at, first, step)
+        if 0 <= index < count:
+            values[index].append(raw)
+        latest = (at, raw)
+    average = [round(sum(v) / len(v), 1) if v else None for v in values]
+    ratios = sorted(a / r for a, r in zip(average, rtt_ms, strict=True) if a is not None and r)
+    return {
+        "series": {"raw": average, "raw_max": [max(v) if v else None for v in values]},
+        "current": {"at": _iso(latest[0]), "raw": latest[1]} if latest else None,
+        "ratio_to_ping": round(ratios[len(ratios) // 2], 2) if ratios else None,
+        "compared": len(ratios),
     }
 
 
@@ -512,6 +551,8 @@ def has_device_history(session: Session, mac: str) -> bool:
     if session.query(WifiSample.id).filter_by(mac_address=mac).first():
         return True
     if session.query(PingSample.at).filter_by(mac_address=mac).first():
+        return True
+    if session.query(RouterLatencySample.at).filter_by(mac_address=mac).first():
         return True
     return session.query(TrafficHour.subject).filter_by(subject=mac).first() is not None
 

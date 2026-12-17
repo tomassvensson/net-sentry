@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The FRITZ!Box's own latency measurement to each device (mesh `rt_latency`) is kept at the router's time and charted on the device page, with how it compares with Net Sentry's ping time (the unit is not documented).
 - Bluetooth devices that change their random address keep one record: while scanning, a new address with the same name, vendor and advertisement that appears shortly after such a device went quiet, at a similar signal, counts as that device; stored records are chained and merged hourly, and old addresses are deleted after 7 days (`bluetooth_merge` in `config.yaml`).
 - A Bluetooth device's page lists records with the same name and vendor, tells which were seen at the same time (different devices), chains addresses that hand over to each other, shows all their sightings with signal, and merges a chain or selected records into the device.
 - Bluetooth devices: everything an address advertised is kept and added up over scans (company IDs, services, transmit power, and Apple and Microsoft message types such as Find My or AirPods pairing) and is searchable in the device table.

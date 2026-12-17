@@ -280,7 +280,7 @@ router_history:
   enabled: true
   # How long to keep each kind, in days. 0 = forever.
   line_days: 90      # one sample per scan
-  wifi_days: 30      # one sample per Wi-Fi device every five minutes
+  wifi_days: 30      # one sample per Wi-Fi device every five minutes; also the router's latency readings
   traffic_days: 400  # hourly totals per device, and prioritization periods
 
 # ---------------------------------------------------------------------------

@@ -182,3 +182,22 @@ def test_hourly_ping_rows_on_short_and_long_charts(session) -> None:
     long = queries.device_history(session, CLIENT, 720, NOW)  # 2-hour intervals: in the one at 08:00
     index = long["times"].index((hour - timedelta(hours=1)).replace(tzinfo=UTC).isoformat())
     assert long["ping"]["series"]["rtt_max_ms"][index] == 30.0
+
+
+def test_router_latency_and_how_it_compares_with_ping(session) -> None:
+    from src.history.pings import add_ping
+    from src.models import RouterLatencySample
+
+    for ago, raw, rtt in ((50, 2000, 2.0), (49, 4000, 4.0), (20, 10_000, 5.0)):
+        session.add(RouterLatencySample(mac_address=CLIENT, at=NOW - timedelta(minutes=ago), router=BOX, raw=raw))
+        add_ping(session, CLIENT, NOW - timedelta(minutes=ago), 1, 1, rtt)
+    session.add(RouterLatencySample(mac_address=CLIENT, at=NOW - timedelta(minutes=5), router=BOX, raw=7000))  # no ping
+    session.flush()
+    assert queries.has_device_history(session, CLIENT)
+    latency = queries.device_history(session, CLIENT, 6, NOW)["router_latency"]
+    assert [v for v in latency["series"]["raw"] if v is not None] == [3000.0, 10_000.0, 7000.0]
+    assert [v for v in latency["series"]["raw_max"] if v is not None] == [4000, 10_000, 7000]
+    assert latency["current"]["raw"] == 7000
+    assert (latency["ratio_to_ping"], latency["compared"]) == (2000.0, 2)  # 3000 / 3 ms and 10000 / 5 ms
+    nothing = queries.device_history(session, REPEATER, 6, NOW)["router_latency"]
+    assert (nothing["current"], nothing["ratio_to_ping"]) == (None, None)

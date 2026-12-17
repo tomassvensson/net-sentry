@@ -395,6 +395,22 @@ class WifiSample(Base):
     )
 
 
+class RouterLatencySample(Base):
+    """A router's own latency measurement to a device (FRITZ!Box mesh ``rt_latency``), at the router's time.
+
+    AVM does not document the unit, so the raw value is kept as reported.
+    """
+
+    __tablename__ = "router_latency_samples"
+
+    mac_address: Mapped[str] = mapped_column(String(17), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, primary_key=True)  # when the router measured, UTC
+    router: Mapped[str] = mapped_column(String(128), primary_key=True)
+    raw: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    __table_args__ = (Index("ix_router_latency_samples_at", "at"),)
+
+
 class SavedFilter(Base):
     """A named filter of the device table; at most one is the default the table opens with."""
 

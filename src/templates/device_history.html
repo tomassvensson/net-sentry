@@ -1,9 +1,9 @@
 <div class="history" data-history data-mac="{{ device.mac_address }}">
-    <h2>Wi-Fi, ping and traffic history</h2>
+    <h2>Wi-Fi, latency and traffic history</h2>
     <div class="history-filters">{% include "history_range.html" %}</div>
     <div class="history-body">
         <div class="history-tiles">
-        {% for key, label in [('signal', 'AP signal'), ('probe', 'Probe signal'), ('speed', 'Speed now'), ('access-point', 'Access point'), ('ping', 'Ping time'), ('loss', 'Packet loss'), ('traffic', 'Traffic')] %}
+        {% for key, label in [('signal', 'AP signal'), ('probe', 'Probe signal'), ('speed', 'Speed now'), ('access-point', 'Access point'), ('ping', 'Ping time'), ('loss', 'Packet loss'), ('router-latency', 'Router latency'), ('traffic', 'Traffic')] %}
             <div class="history-tile" data-tile="{{ key }}"><span>{{ label }}</span><b></b><small></small></div>
         {% endfor %}
         </div>
@@ -12,6 +12,7 @@
             <div class="chart" data-chart="speed"></div>
             <div class="chart" data-chart="ping"></div>
             <div class="chart" data-chart="loss"></div>
+            <div class="chart" data-chart="router-latency"></div>
             <div class="chart wide" data-chart="traffic"></div>
         </div>
     </div>
