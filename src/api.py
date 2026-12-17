@@ -1441,6 +1441,25 @@ def put_alert_settings(
     return {"enabled": enabled, "default_channels": _channels_value(channels)}
 
 
+class AlertPreview(BaseModel):
+    options: dict[str, Any] = Field(default_factory=dict)
+    days: int = Field(default=1, ge=1, le=30)
+
+
+@v1.post("/alerts/events/{key}/preview")
+@limiter.limit("6/minute")
+def preview_alert(
+    request: Request, key: str, update: AlertPreview, session: DbSession, _user: AuthUser = None
+) -> dict[str, Any]:
+    from src.events.preview import preview
+
+    current = resolve(session, _known_alert(key))
+    try:
+        return preview(session, current, update.options, update.days)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @v1.put("/alerts/events/{key}", responses={404: {"description": "Unknown alert"}})
 @limiter.limit("120/minute")
 def put_alert(

@@ -892,3 +892,30 @@ def test_ble_inspection_rejects_non_ble(seeded_client):
         headers={"X-CSRFToken": seeded_client.cookies["csrftoken"]},
     )
     assert response.status_code == 422
+
+
+def test_device_policy_api(client, db_engine):
+    mac = "02:00:00:00:00:09"
+    with get_session(db_engine) as session:
+        session.add(Device(mac_address=mac, device_type="bluetooth", ble_metadata={"address_type": "random"}))
+    assert "Privacy report" in client.get("/devices/" + mac).text
+    url = f"/api/v1/devices/{mac}/preferences"
+    headers = {"X-CSRFToken": client.cookies["csrftoken"]}
+    assert client.put(url, json={}).status_code == 403
+    assert client.put(url, json={"scale": 0}, headers=headers).status_code == 422
+    assert (
+        client.put(url, json={"profile": "phone", "battery": True, "threshold": 10}, headers=headers).status_code == 200
+    )
+    assert 'value="phone" selected' in client.get("/devices/" + mac).text
+    assert client.put(url, json={}, headers=headers).status_code == 200
+
+
+def test_preview_api(client):
+    from src.events.catalogue import SCANNER_FAILING
+
+    client.get("/alerts")
+    url = f"/api/v1/alerts/events/{SCANNER_FAILING}/preview"
+    headers = {"X-CSRFToken": client.cookies["csrftoken"]}
+    assert client.post(url, json={}).status_code == 403
+    assert client.post(url, json={"options": {"failures": -1}}, headers=headers).status_code == 422
+    assert client.post(url, json={}, headers=headers).json()["samples"] == 0
