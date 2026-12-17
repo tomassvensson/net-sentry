@@ -46,6 +46,7 @@
     <p>Nearby receivers can observe the address and signal strength.
     {% if ble.address_type == 'public' %}A public address makes repeated sightings easy to link.{% else %}Even when addresses rotate, a distinctive combination of fields may link sightings.{% endif %}
     {% if ble.companies or ble.services or ble.kinds %}The fields below may reveal a vendor or device function.{% endif %}
+    {% if ble.advertised_name %}At least one advertisement included a local name. A distinctive name can identify the accessory even after an address change.{% endif %}
     {% if device.device_name %}The displayed name “{{ device.device_name }}” may be cached or assigned locally. Its broadcast is unverified.{% endif %}
     This report excludes connected reads. Accessories can stay behind when their owners leave.</p>
     <div class="meta-grid" style="overflow-wrap:anywhere">

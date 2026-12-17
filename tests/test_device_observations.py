@@ -68,6 +68,7 @@ def test_future_clock(db_session):
 def test_ble_hints_without_payload_or_false_vendor(db_session):
     device = SimpleNamespace(address=MAC, details={"props": {"AddressType": "random"}})
     adv = SimpleNamespace(
+        local_name="Personal accessory",
         manufacturer_data={76: b"private"},
         tx_power=0,
         service_data={"0000181d-0000-1000-8000-00805f9b34fb": b"private"},
@@ -75,6 +76,8 @@ def test_ble_hints_without_payload_or_false_vendor(db_session):
     bt = _process_ble_item(device, adv, set())
     saved = upsert_bluetooth_device(db_session, bt)
     assert saved.vendor is None
+    assert saved.ble_metadata["advertised_name"] is True
+    assert "Personal accessory" not in str(saved.ble_metadata)
     assert saved.ble_metadata["address_type"] == "random"
     assert "Apple" in saved.ble_metadata["companies"][0]
     assert "Weight Scale" in saved.ble_metadata["services"][0]

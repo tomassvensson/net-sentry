@@ -78,6 +78,9 @@ def advertisement_metadata(device: object, advertisement: object | None) -> dict
     result: dict[str, Any] = {}
     if kind in ("public", "random"):
         result["address_type"] = kind
+    # Report the disclosure without copying a second, possibly personal name.
+    if getattr(advertisement, "local_name", None):
+        result["advertised_name"] = True
     power = getattr(advertisement, "tx_power", None)
     if type(power) is int and -127 <= power <= 126:
         result["tx_power"] = power

@@ -1757,3 +1757,19 @@ def test_bluetooth_lookalikes_chain_and_merge(page: Page, base_url: str) -> None
         with get_session(_engine) as session:
             session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()
             session.query(Device).filter(Device.mac_address.in_(macs)).delete()
+
+
+def test_policy_and_preview_do_not_require_live_scanners(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:AB:71"
+    _seed_presence(mac, "Policy test")
+    page.goto(f"{base_url}/devices/{mac}")
+    form = page.locator("#policy-settings")
+    form.locator("[name=profile]").select_option("phone")
+    with page.expect_navigation():
+        form.get_by_role("button", name="Save device settings").click()
+    expect(form.locator("[name=profile]")).to_have_value("phone")
+    page.goto(f"{base_url}/alerts")
+    card = page.locator("#alert-scanner_failing")
+    card.locator("summary").click()
+    card.get_by_role("button", name="Preview frequency").click()
+    expect(card.locator(".message")).to_contain_text("Nothing sent or saved.")
