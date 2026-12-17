@@ -130,6 +130,31 @@ def _handover(a: list[Sighting], b: list[Sighting]) -> timedelta | None:
     return min(gaps) if gaps else None
 
 
+def _timeline_record(name: str | None, vendor: str | None, metadata: dict[str, Any] | None) -> dict[str, Any]:
+    """Only fields that the device page already displays, once per address."""
+    data = metadata or {}
+    return {
+        "name": name,
+        "vendor": vendor,
+        "type": data.get("address_type"),
+        "power": data.get("tx_power"),
+        **{key: sorted(set(data.get(key) or [])) for key in _SIGNATURE_KEYS},
+    }
+
+
+def _timeline_window(s: Sighting) -> dict[str, Any]:
+    return dict(
+        mac=s.mac_address,
+        start=as_utc(s.first_seen).isoformat(),
+        end=as_utc(s.last_seen).isoformat(),
+        signal=s.signal_dbm,
+        low=s.min_signal_dbm,
+        high=s.max_signal_dbm,
+        scans=s.scans,
+        chain=s.chain,
+    )
+
+
 def find(session: Session, device: Device, selection: set[str] | None = None) -> dict[str, Any]:
     """The look-alikes of a Bluetooth device, their sightings in time order and the chains among them."""
     name, vendor = _normal(device.device_name), _normal(device.vendor)
@@ -204,7 +229,15 @@ def find(session: Session, device: Device, selection: set[str] | None = None) ->
     every = every[-MAX_SIGHTINGS:]
     names = {item.mac_address: item.name for item in listed}
     names[device.mac_address] = device.device_name
+    records = {mac: _timeline_record(n, v, m) for mac, n, m, v in rows if mac in names}
+    records[device.mac_address] = _timeline_record(device.device_name, device.vendor, device.ble_metadata)
     return {
+        "timeline": {
+            "records": records,
+            "windows": [_timeline_window(s) for s in every],
+            "gap": HANDOVER_WITHIN.total_seconds() * 1000,
+            "jump": SIGNAL_JUMP_DB,
+        },
         "review": selection is not None,
         "missing": len(selection) - len(rows) - 1 if selection else 0,
         "vendors": {row.mac_address: row.vendor for row in rows},

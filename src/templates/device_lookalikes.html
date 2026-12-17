@@ -21,9 +21,12 @@
     <p class="status-hint">This device advertises: {% if look.signature %}{{ look.signature|join(', ') }}{% else %}nothing besides its name{% endif %}.
         {{ look.same_advertisement }} of the {{ look.total }} advertise exactly the same{% if look.compatible > look.same_advertisement %}, {{ look.compatible - look.same_advertisement }} more a part of it or a little more{% endif %}{% if look.together %}; {{ look.together }} of those shown were seen at the same time as this device{% endif %}.</p>
 
+    {% if look.sightings|length > 1 %}
+    {% include "ble_timeline.html" %}
+    {% endif %}
     {% if look.chains %}
     <h3>Chains of addresses</h3>
-    <p class="status-hint">Records with the same advertisement (or a part of it) whose sightings follow each other: one address stopped being seen and within 10 minutes the next started, at a signal within 15 dB. A likely trail of one device; check the times and signals.</p>
+    <p class="status-hint">A proposed handover starts within 10 minutes of the previous sighting ending. Signals must be within 15 dB when both are available. Missing readings leave that check open. Check for overlaps and differences before merging.</p>
     {% for chain in look.chains[:10] %}
     <div class="chain">
         <div class="chain-head">
@@ -34,6 +37,7 @@
             <button type="button" class="btn" data-merge="{{ merge_macs|join(' ') }}">Merge this chain into this device</button>
             {% endif %}
         </div>
+        <details><summary>Address list and average signals</summary>
         <ol class="chain-links">
             {% for link in chain.links %}
             <li>{% if link.gap_before is not none %}<span class="chain-gap">+{{ link.gap_before|span }}</span>{% endif %}
@@ -41,7 +45,7 @@
                 <span class="identity-detail">{{ link.first_seen|local_time('minute') }} – {{ link.last_seen|local_time('minute') }}{% if link.signal_dbm is not none %}, {{ link.signal_dbm|compact_number }} dBm{% endif %}{% if link.windows > 1 %}, {{ link.windows }} sightings{% endif %}</span>
             </li>
             {% endfor %}
-        </ol>
+        </ol></details>
     </div>
     {% endfor %}
     {% if look.chains|length > 10 %}<p class="status-hint">{{ look.chains|length - 10 }} more chains not shown.</p>{% endif %}

@@ -1812,3 +1812,68 @@ def test_review_selected_bluetooth_records(page: Page, base_url: str) -> None:
     finally:
         with get_session(_engine) as session:
             session.query(Device).filter(Device.mac_address.in_(macs)).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_ble_timeline_compares_real_windows_and_changes(page: Page, base_url: str) -> None:
+    from datetime import UTC, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, VisibilityWindow
+
+    macs = [f"02:AB:CE:11:00:{step:02X}" for step in range(14)]
+    start = datetime(2026, 1, 1, 23, 30, tzinfo=UTC).replace(tzinfo=None)
+    with get_session(_engine) as session:
+        for i, mac in enumerate(macs):
+            first = start + timedelta(minutes=16 * (i % 13))
+            metadata = {
+                "address_type": "random",
+                "companies": ["Example"],
+                "services": ["Audio", "Battery"] if i in (0, 5) else ["Audio"],
+            }
+            session.add(
+                Device(mac_address=mac, device_type="bluetooth", device_name="Timeline buds", ble_metadata=metadata)
+            )
+            session.add(
+                VisibilityWindow(
+                    mac_address=mac,
+                    first_seen=first,
+                    last_seen=first + timedelta(minutes=15),
+                    signal_strength_dbm=None if i == 3 else -50 - i,
+                    scan_count=8,
+                )
+            )
+    try:
+        page.goto(f"{base_url}/devices/{macs[0]}#lookalikes")
+        timeline = page.locator("#ble-timeline")
+        expect(timeline).to_be_visible()
+        expect(timeline.locator(".bt-spark button")).to_have_count(14)
+        expect(timeline.locator("[data-bars] button")).to_have_count(14)
+        expect(timeline.locator("[data-summary]")).to_contain_text("Varies · Services")
+        details = timeline.locator("[data-comparison]")
+        expect(details).to_contain_text("Likely handover")
+        expect(details).to_contain_text("Gap 1m 0s")
+        expect(details).to_contain_text("Signal -1 dB")
+        expect(details).to_contain_text("Only here · Battery")
+        timeline.get_by_text("Matching properties", exact=False).click()
+        expect(details).to_contain_text("Timeline buds")
+        timeline.locator("[data-difference]").click()
+        expect(details).to_contain_text(macs[5])
+        timeline.locator("[data-zoom]").click()
+        expect(timeline.locator("[data-zoom]")).to_have_attribute("aria-pressed", "true")
+        timeline.locator("[data-scope]").select_option("1")
+        expect(timeline.locator("[data-bars] button")).to_have_count(13)
+        timeline.locator("[data-back]").click()
+        timeline.locator("[data-reference]").select_option("1")
+        expect(details).to_contain_text("Cannot merge")
+        timeline.locator("[data-reference]").select_option("auto")
+        timeline.locator("[data-bars] .bt-check").first.click()
+        expect(details).to_contain_text("Signal change unknown")
+        page.set_viewport_size({"width": 390, "height": 850})
+        assert timeline.evaluate("e => e.scrollWidth <= e.clientWidth")
+    finally:
+        with get_session(_engine) as session:
+            session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()
+            session.query(Device).filter(Device.mac_address.in_(macs)).delete()

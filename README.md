@@ -659,6 +659,14 @@ different names and vendors. Other device types are skipped. Select the records
 to fold into the target and confirm after reviewing their sightings. Overlapping
 sightings block a merge. The review alone changes no records.
 
+**Address timeline** shows the latest 400 sighting windows in the comparison.
+Each chain has a separate overview lane. Select a bar for the exact local times,
+signal range, gap and differences between address records. Use **Next property
+change** to skip repeated details or **Compare with** to pick a reference.
+Advertisement fields accumulate per address, so differences cannot establish
+the exact time a service appeared or disappeared. Reviewing the timeline
+does not merge anything.
+
 ### Windows nearby discovery
 
 Enable `scan.windows_nearby_enabled: true` on Windows to watch WCN and Wi-Fi Direct endpoints. Set `scan.bluetooth_enabled: true` to also watch Classic Bluetooth and enable the periodic Classic Bluetooth device-list scan. Classic Bluetooth is off by default. BLE is controlled separately by `scan.ble_enabled`. In continuous mode, the watchers stay open between collection cycles and save sightings and diagnostics about every 12 seconds. A one-off scan listens for 12 seconds. The **Nearby devices** page shows advertised names, manufacturers, models, addresses and first/last sightings when Windows confirms an endpoint is present. Empty reports include Windows event counts to help distinguish silence from events with no confirmed presence.

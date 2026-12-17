@@ -153,3 +153,27 @@ def test_table_search_finds_advertised_companies(client) -> None:
     html = client.get("/api/v1/devices-table?q=tile").text
     assert 'value="02:DE:C0:00:00:01"' in html and mac(0, 0) not in html
     assert mac(0, 0) in client.get("/api/v1/devices-table?q=0x004c").text
+
+
+def test_timeline_preserves_gaps_and_limits_disclosed_fields(session, monkeypatch):
+    address = mac(0, 3)
+    device = session.query(Device).filter_by(mac_address=address).one()
+    device.ble_metadata = {**AD, "services": ["Battery"], "tx_power": 0, "private": "never expose"}
+    session.add(
+        VisibilityWindow(
+            mac_address=address, first_seen=NOW + timedelta(days=1), last_seen=NOW + timedelta(days=1), scan_count=1
+        )
+    )
+    monkeypatch.setattr(ble_lookalikes, "MAX_SIGHTINGS", 3)
+    found = ble_lookalikes.find(session, device, {address, mac(0, 2)})
+    timeline = found["timeline"]
+    assert len(timeline["windows"]) == 3
+    assert {win["chain"] for win in timeline["windows"]} == {1}
+    assert timeline["windows"][-1]["start"] == "2030-03-05T12:00:00+00:00"
+    assert timeline["windows"][-1]["signal"] is None
+    assert timeline["windows"][-2]["signal"] == -55
+    assert set(timeline["records"]) == {address, mac(0, 2)}
+    assert timeline["records"][address]["power"] == 0
+    assert "private" not in timeline["records"][address]
+    monkeypatch.setattr(ble_lookalikes, "MAX_SIGHTINGS", 2)
+    assert not ble_lookalikes.find(session, device, {address, mac(0, 2)})["sightings_shown_all"]
