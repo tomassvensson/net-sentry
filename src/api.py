@@ -79,7 +79,7 @@ from src.auth import (
 from src.categorizer import CATEGORY_LABELS, get_category_icon, get_category_label
 from src.database import get_session, init_database, purge_old_windows
 from src.device_addresses import addresses_by_mac, shown_addresses
-from src.device_filter import DeviceFilter
+from src.device_filter import DeviceFilter, hidden_condition
 from src.device_filter import options as filter_options
 from src.device_filter import requested as filter_requested
 from src.device_status import TRUST_STATUSES, TrustStatusKey, get_trust_status
@@ -616,25 +616,33 @@ def start_port_scan(
     request: Request,
     background_tasks: BackgroundTasks,
     session: DbSession,
-    mac_address: str | None = None,
-    full: Annotated[bool, Query(description="Scan all 65,535 TCP ports of one device.")] = False,
+    mac_address: Annotated[list[str] | None, Query(description="Devices to scan; all devices when left out.")] = None,
+    full: Annotated[bool, Query(description="Scan all 65,535 TCP ports of the given devices.")] = False,
     _user: AuthUser = None,
 ) -> dict[str, Any]:
-    """Queue a scan of one known device, or all devices with usable IPs.
+    """Queue a scan of the given known devices, or of all devices with usable IPs.
 
-    With ``full=true`` (one device only), every TCP port is probed instead of the
-    configured shortlist; progress is reported in ``ports_done``/``ports_total``.
+    With ``full=true`` (given devices only), every TCP port is probed instead of the configured shortlist, one device
+    after the other; progress over all of them is reported in ``ports_done``/``ports_total``.
     """
-    if full and mac_address is None:
-        raise HTTPException(status_code=422, detail="A full port scan needs one device (mac_address)")
+    if full and not mac_address:
+        raise HTTPException(status_code=422, detail="A full port scan needs the devices to scan (mac_address)")
+    query = session.query(Device)
+    query = query.filter(Device.mac_address.in_(mac_address)) if mac_address else query.filter(_NOT_MERGED)
+    devices = query.all()
+    if mac_address and not devices:
+        raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
+    return _queue_port_scan(session, devices, full, background_tasks)
+
+
+def _queue_port_scan(
+    session: Session, devices: list[Device], full: bool, background_tasks: BackgroundTasks
+) -> dict[str, Any]:
+    """Reserve the one port-scan job for the devices with a usable IP address and start it after the response."""
     from src.config import load_config
 
-    query = session.query(Device)
-    query = query.filter_by(mac_address=mac_address) if mac_address is not None else query.filter(_NOT_MERGED)
-    devices = query.all()
-    if mac_address is not None and not devices:
-        raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
-    targets = [(d.mac_address, d.ip_address) for d in devices if d.ip_address and can_scan(d.ip_address)]
+    scannable = [d for d in devices if d.ip_address and can_scan(d.ip_address)]
+    targets = [(d.mac_address, d.ip_address) for d in scannable if d.ip_address]
     if not targets:
         raise HTTPException(status_code=422, detail="No devices with a usable IP address to scan")
     config = load_config()
@@ -646,13 +654,12 @@ def start_port_scan(
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if full:
-        background_tasks.add_task(_web_port_scan.run_full, _engine, targets[0], settings, config.scan.gap_seconds)
+        background_tasks.add_task(_web_port_scan.run_full, _engine, targets, settings, config.scan.gap_seconds)
         return status
     requested_at = datetime.now(UTC)
-    for device in devices:
-        if device.ip_address and can_scan(device.ip_address):
-            device.port_scan_requested_at = requested_at
-            device.keep_activity_time()
+    for device in scannable:
+        device.port_scan_requested_at = requested_at
+        device.keep_activity_time()
     try:
         session.commit()  # Background workers use their own sessions.
     except Exception:
@@ -1808,6 +1815,7 @@ def _dashboard_context(
     base, latest = _devices_with_latest(session)
     query = device_filter.apply(base, latest, now)
     shown = query.order_by(None).count()
+    hidden = base.filter(hidden_condition(latest)).order_by(None).count()
     if sort == "ip":
         ids = _ip_sorted_page(session, query, page, order)
         position = {device_id: index for index, device_id in enumerate(ids)}
@@ -1832,6 +1840,7 @@ def _dashboard_context(
             "addresses": shown_addresses(device.ip_address, stored.get(device.mac_address, [])),
             "wifi_now": wifi_now.get(device.mac_address),
             "probe_now": probe_now.get(device.mac_address),
+            "hidden": device.hidden_at is not None and (window is None or window.first_seen <= device.hidden_at),
         }
         for device, window in devices
     ]
@@ -1840,6 +1849,7 @@ def _dashboard_context(
     return {
         "total_devices": total,
         "shown_devices": shown,
+        "hidden_devices": hidden,
         "devices": rows,
         "show_ap_names": len({sample.via for sample in wifi_now.values() if sample.via}) > 1,
         "page": page,
@@ -1983,6 +1993,94 @@ def devices_table_fragment(
         name="devices_table.html",
         context=_dashboard_context(session, page, sort, order, DeviceFilter.from_params(request.query_params)),
     )
+
+
+# ---------------------------------------------------------------------------
+# Bulk actions on devices selected in the device table
+# ---------------------------------------------------------------------------
+BulkAction = Literal["hide", "unhide", "delete", "port_scan", "full_port_scan", "ble_inspection"]
+
+
+class BulkRequest(BaseModel):
+    """Devices by MAC address, or every device matching a device-table filter (its query string)."""
+
+    action: BulkAction
+    macs: list[Annotated[str, Field(max_length=17)]] = Field(default_factory=list, max_length=5000)
+    filter: str | None = Field(default=None, max_length=2000)
+    # Bluetooth inspection only: the operator owns the devices or may inspect them.
+    confirmed: StrictBool = False
+
+
+def _bulk_devices(session: Session, body: BulkRequest) -> list[Device]:
+    if body.filter is not None:
+        query, latest = _devices_with_latest(session)
+        rows = DeviceFilter.from_query_string(body.filter).apply(query, latest, datetime.now(UTC)).all()
+        return [device for device, _ in rows]
+    if not body.macs:
+        return []
+    return session.query(Device).filter(_NOT_MERGED, Device.mac_address.in_(set(body.macs))).all()
+
+
+@v1.post("/devices/bulk", responses={403: {"description": "Not allowed here"}, 409: {"description": "A scan runs"}})
+@limiter.limit("30/minute")
+async def bulk_devices(
+    request: Request,
+    body: BulkRequest,
+    background_tasks: BackgroundTasks,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Hide, show again, delete or scan the selected devices.
+
+    ``hide`` keeps a device out of the table until it appears again; ``delete`` removes it with all its history.
+    The scans return the status of the one shared job: ``GET /port-scan`` or ``GET /ble-inspection`` follow it.
+    """
+    from src.ble_inspection import InspectionBusyError, inspection_job
+    from src.device_removal import delete_devices, hide_devices, unhide_devices
+
+    devices = _bulk_devices(session, body)
+    if not devices:
+        raise HTTPException(status_code=422, detail="No devices selected.")
+    macs = [device.mac_address for device in devices]
+    demo = bool(request.scope.get("synthetic_demo"))
+    if body.action in ("hide", "unhide", "delete"):
+        if body.action == "hide":
+            count = hide_devices(session, macs, datetime.now(UTC))
+        elif body.action == "unhide":
+            count = unhide_devices(session, macs)
+        else:
+            count = delete_devices(session, macs)
+        session.commit()
+        return {"action": body.action, "count": count}
+    if body.action == "ble_inspection":
+        if demo or (_runtime_config and not _runtime_config.scan.ble_enabled):
+            raise HTTPException(403, "BLE inspection is disabled.")
+        if not body.confirmed:
+            raise HTTPException(422, "Confirm that you own these devices or have permission to inspect them.")
+        targets = [
+            (d.mac_address, d.device_name or d.hostname or d.mac_address)
+            for d in devices
+            if d.device_type == "bluetooth" and d.ble_metadata
+        ]
+        if not targets:
+            raise HTTPException(422, "None of the selected devices has a BLE advertisement to inspect.")
+        try:
+            status = inspection_job.start(targets)
+        except InspectionBusyError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"action": body.action, "count": len(targets), "skipped": len(devices) - len(targets), "job": status}
+    if demo:
+        raise HTTPException(403, "Port scans are disabled in the demo.")
+    status = _queue_port_scan(session, devices, body.action == "full_port_scan", background_tasks)
+    return {"action": body.action, "count": status["total"], "skipped": len(devices) - status["total"], "job": status}
+
+
+@v1.get("/ble-inspection")
+def ble_inspection_status(_user: AuthUser = None) -> JSONResponse:
+    """Progress and results of the current or last Bluetooth inspection of several devices; never stored."""
+    from src.ble_inspection import inspection_job
+
+    return JSONResponse(inspection_job.status(), headers={"Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------------------

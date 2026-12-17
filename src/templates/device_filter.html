@@ -17,8 +17,8 @@
             </div>
         </details>
         {% endfor %}
-        {% for key, label in [('seen', 'Any time'), ('ports', 'Any ports'), ('ip', 'Any address')] %}
-        <select name="{{ key }}" aria-label="{{ {'seen': 'Last seen', 'ports': 'Open ports', 'ip': 'IP address'}[key] }}" data-filter-auto{% if f[key] %} class="filter-on"{% endif %}>
+        {% for key, label in [('seen', 'Any time'), ('ports', 'Any ports'), ('ip', 'Any address'), ('hidden', 'Not hidden')] %}
+        <select name="{{ key }}" aria-label="{{ {'seen': 'Last seen', 'ports': 'Open ports', 'ip': 'IP address', 'hidden': 'Hidden devices'}[key] }}" data-filter-auto{% if f[key] %} class="filter-on"{% endif %}>
             <option value="">{{ label }}</option>
             {% for value, text in filter_options[key] %}<option value="{{ value }}"{% if f[key] == value %} selected{% endif %}>{{ text }}</option>{% endfor %}
         </select>
@@ -29,7 +29,8 @@
     </form>
     <div class="filter-summary">
         <p class="filter-result" role="status">
-            {% if f.active %}Showing <b>{{ shown_devices }}</b> of {{ total_devices }} devices: {{ f.describe()|join('; ') }}{% else %}Showing all {{ total_devices }} devices{% endif %}
+            {% if f.active or hidden_devices %}Showing <b>{{ shown_devices }}</b> of {{ total_devices }} devices{% if f.active %}: {{ f.describe()|join('; ') }}{% endif %}{% else %}Showing all {{ total_devices }} devices{% endif %}
+            {% if hidden_devices and not f.hidden %}· <a href="/?{{ (f.query_string() ~ '&') if f.query_string() else '' }}hidden=include" title="Hidden devices come back by themselves when they appear again">{{ hidden_devices }} hidden</a>{% endif %}
         </p>
         <div class="saved-filters">
             <label>Saved filters

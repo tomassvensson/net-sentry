@@ -47,9 +47,10 @@ class WebPortScan:
             "failed": 0,
             "deferred": 0,
             "full": full,
-            "ports_total": len(FULL_TCP_PORTS) if full else 0,
+            "ports_total": len(FULL_TCP_PORTS) * total if full else 0,
             "ports_done": 0,
             "open_found": 0,
+            "open_before": 0,  # open ports of the devices already done in a full scan
         }
 
     def status(self) -> dict[str, Any]:
@@ -87,11 +88,12 @@ class WebPortScan:
                 self._status["state"] = "completed" if not self._status["failed"] else "failed"
 
     def run_full(
-        self, engine: Engine, target: tuple[str, str], settings: PortScanConfig, gap_seconds: int = 300
+        self, engine: Engine, targets: list[tuple[str, str]], settings: PortScanConfig, gap_seconds: int = 300
     ) -> None:
-        """Scan every TCP port of one device, reporting per-port progress."""
+        """Scan every TCP port of each device, one device after the other, reporting per-port progress."""
         try:
-            self._scan(engine, target, settings, gap_seconds, full=True)
+            for target in targets:
+                self._scan(engine, target, settings, gap_seconds, full=True)
         finally:
             with self._lock:
                 self._status["state"] = "completed" if not self._status["failed"] else "failed"
@@ -100,8 +102,9 @@ class WebPortScan:
         if done % 256 and done != len(FULL_TCP_PORTS):
             return  # Keep lock traffic low.
         with self._lock:
-            self._status["ports_done"] = done
-            self._status["open_found"] = len(found)
+            # Over all devices of the job: the ones before this one are counted in full.
+            self._status["ports_done"] = self._status["completed"] * len(FULL_TCP_PORTS) + done
+            self._status["open_found"] = self._status["open_before"] + len(found)
 
     def retry_pending(self, engine: Engine, settings: PortScanConfig, gap_seconds: int = 300) -> None:
         """Retry durable requests after each discovery cycle, even with automatic scans disabled."""
@@ -150,6 +153,7 @@ class WebPortScan:
         mac, address = target
         failed = False
         deferred = False
+        found = 0
         try:
             if not self._reachable(engine, mac, address, gap_seconds):
                 deferred = True
@@ -169,6 +173,7 @@ class WebPortScan:
                     timeout=settings.timeout_seconds,
                     max_workers=min(settings.max_workers, 200),
                 )
+            found = len(ports)
             with get_session(engine) as session:
                 device = session.query(Device).filter_by(mac_address=mac, ip_address=address).first()
                 if device is None:
@@ -199,6 +204,10 @@ class WebPortScan:
                 self._status["completed"] += 1
                 self._status["failed"] += int(failed)
                 self._status["deferred"] += int(deferred)
+                if full:
+                    self._status["ports_done"] = self._status["completed"] * len(FULL_TCP_PORTS)
+                    self._status["open_found"] = self._status["open_before"] + found
+                    self._status["open_before"] = self._status["open_found"]
 
 
 web_port_scan = WebPortScan()

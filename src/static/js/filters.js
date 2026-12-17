@@ -2,7 +2,7 @@
 (() => {
     const form = document.getElementById('device-filter');
     if (!form) return;
-    const FILTER_KEYS = ['q', 'status', 'type', 'category', 'seen', 'ports', 'ip', 'watched'];  // as src/device_filter.py
+    const FILTER_KEYS = ['q', 'status', 'type', 'category', 'seen', 'ports', 'ip', 'watched', 'hidden'];  // as src/device_filter.py
     const select = document.getElementById('saved-filter');
     const defaultButton = document.getElementById('saved-filter-default');
     const deleteButton = document.getElementById('saved-filter-delete');

@@ -1,6 +1,7 @@
 {% set sort = sort|default('recent') %}{% set order = order|default('desc') %}{% set loss_sort_order = loss_sort_order|default('desc') %}
 {% for item in devices %}
-<tr>
+<tr{% if item.hidden %} class="row-hidden"{% endif %}>
+    <td class="select-col"><input type="checkbox" data-select value="{{ item.device.mac_address }}" aria-label="Select {{ item.device.device_name or item.device.ssid or item.device.hostname or item.device.mac_address }}"></td>
     {% set trust = item.device.trust_status|trust_status %}
     <td class="device-status"><button type="button" class="trust-icon trust-{{ trust.key }} trust-tone-{{ trust.tone }}" data-status-mac="{{ item.device.mac_address }}" data-status-name="{{ item.device.device_name or item.device.ssid or item.device.hostname or item.device.mac_address }}" data-status="{{ trust.key }}" aria-haspopup="menu" aria-expanded="false" title="{{ trust.label }}: {{ trust.description }}. Click to change." aria-label="Status: {{ trust.label }}. Change status">{{ trust.icon }}</button>{% if watched_macs and item.device.mac_address in watched_macs %}<span class="watch-bell" title="Presence notifications are on" aria-label="Notifications on">🔔</span>{% endif %}</td>
     <td><a href="/devices/{{ item.device.mac_address }}" style="color:inherit;text-decoration:underline dotted;"><code>{{ item.device.mac_address }}</code></a></td>
@@ -12,7 +13,7 @@
     <td class="device-type"><span class="type-icon type-tone-{{ tone }}" role="img" title="{{ kind }}" aria-label="{{ kind }}"><svg aria-hidden="true" focusable="false"><use href="#type-{{ icon }}"></use></svg></span></td>
     {% set category = item.device.category or 'unknown' %}
     <td class="device-category" title="Configured or inferred category">{% if 'category_icon' is filter and 'category_label' is filter %}<span aria-hidden="true">{{ category|category_icon }}</span> {{ category|category_label }}{% else %}{{ category.replace('_', ' ').title() }}{% endif %}</td>
-    <td class="device-name">{{ item.device.device_name or item.device.ssid or item.device.hostname or '-' }}</td>
+    <td class="device-name">{{ item.device.device_name or item.device.ssid or item.device.hostname or '-' }}{% if item.hidden %} <span class="hidden-badge" data-local-title title="Hidden {{ item.device.hidden_at|time_marker }}, until the device appears again">Hidden</span>{% endif %}</td>
     <td class="device-vendor">{% if item.device.vendor %}{{ item.device.vendor }}{% elif item.device.ble_metadata and item.device.ble_metadata.companies %}<span title="Company ID in the Bluetooth advertisement. The device manufacturer may differ.">{{ item.device.ble_metadata.companies[0].split(' (0x')[0] }} · BLE</span>{% elif item.device.os_guess %}<span class="os-guess" title="No manufacturer known (private MAC address); operating system guessed. Details on the device page.">{{ item.device.os_guess }}</span>{% else %}-{% endif %}</td>
     <td class="device-signal">
         {% if item.device.device_type == 'network' %}
@@ -51,12 +52,12 @@
     <td>{% if item.device.ip_address|can_scan %}<button class="btn" data-port-scan="{{ item.device.mac_address }}" title="Scan {{ item.device.ip_address }}">Scan ports</button>{% else %}<span title="A reachable IP address is required">No IP address</span>{% endif %}{% if item.device.port_scan_requested_at %} <span data-local-title title="Requested {{ item.device.port_scan_requested_at|time_marker }}. Automatically retried after discovery cycles.">Waiting for device</span>{% endif %}</td>
 </tr>
 {% else %}
-<tr class="no-match"><td colspan="14">{% if device_filter and device_filter.active %}No devices match this filter.{% else %}No devices yet.{% endif %}</td></tr>
+<tr class="no-match"><td colspan="15">{% if device_filter and device_filter.active %}No devices match this filter.{% else %}No devices yet.{% endif %}</td></tr>
 {% endfor %}
 
 {% if pages > 1 %}
 <tr>
-    <td colspan="14">
+    <td colspan="15">
         <div class="pagination">
             {% for p in range(1, pages + 1) %}
             <button class="btn {% if p == page %}active{% endif %}"

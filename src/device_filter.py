@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 from urllib.parse import parse_qsl, urlencode
 
-from sqlalchemy import exists, func, or_
+from sqlalchemy import and_, exists, func, or_
 from sqlalchemy.orm import Query, Session
 
 from src.categorizer import get_category_label as category_label
@@ -26,7 +26,9 @@ SEEN: dict[str, tuple[str, str, timedelta]] = {
 }
 PORTS = {"open": "Open TCP ports", "none": "No open ports found", "unscanned": "Not port-scanned"}
 ADDRESS = {"yes": "Has an IP address", "no": "No IP address"}
-FILTER_KEYS = ("q", "status", "type", "category", "seen", "ports", "ip", "watched")
+# Without this, hidden devices are left out: hiding is not a filter, but it is undone the same way.
+HIDDEN = {"include": "Including hidden devices", "only": "Only hidden devices"}
+FILTER_KEYS = ("q", "status", "type", "category", "seen", "ports", "ip", "watched", "hidden")
 # An explicit "no filter", so that a saved default filter is not applied.
 SHOW_ALL = "show"
 _STATUS_KEYS = {status.key for status in TRUST_STATUSES}
@@ -52,6 +54,7 @@ class DeviceFilter:
     ports: str = ""
     ip: str = ""
     watched: bool = False
+    hidden: str = ""
 
     @classmethod
     def from_params(cls, params: _Params) -> "DeviceFilter":
@@ -74,6 +77,7 @@ class DeviceFilter:
             seen=one("seen", SEEN),
             ports=one("ports", PORTS),
             ip=one("ip", ADDRESS),
+            hidden=one("hidden", HIDDEN),
             watched=bool(params.getlist("watched")) and params.getlist("watched")[-1] in ("1", "on", "true"),
         )
 
@@ -94,7 +98,7 @@ class DeviceFilter:
             pairs.append(("q", self.q))
         for key in ("status", "type", "category"):
             pairs.extend((key, value) for value in getattr(self, key))
-        for key in ("seen", "ports", "ip"):
+        for key in ("seen", "ports", "ip", "hidden"):
             if value := getattr(self, key):
                 pairs.append((key, value))
         if self.watched:
@@ -121,6 +125,8 @@ class DeviceFilter:
             parts.append(ADDRESS[self.ip].lower())
         if self.watched:
             parts.append("notifications on")
+        if self.hidden:
+            parts.append(HIDDEN[self.hidden].lower())
         return parts
 
     def apply(self, query: Query[Any], latest: Any, now: datetime) -> Query[Any]:
@@ -161,7 +167,22 @@ class DeviceFilter:
             query = query.filter(~has_ip)
         if self.watched:
             query = query.filter(exists().where(PresenceWatch.mac_address == Device.mac_address))
+        if self.hidden == "only":
+            query = query.filter(hidden_condition(latest))
+        elif self.hidden != "include":
+            query = query.filter(~hidden_condition(latest))
         return query
+
+
+def hidden_condition(latest: Any) -> Any:
+    """Hidden, and not seen again since: its latest visibility window started at or before the hiding.
+
+    A device hidden while still in range stays hidden; one that goes away and comes back shows again.
+    """
+    return and_(
+        Device.hidden_at.is_not(None),
+        or_(latest.first_seen.is_(None), latest.first_seen <= Device.hidden_at),
+    )
 
 
 class _QueryParams:
@@ -221,4 +242,5 @@ def options(session: Session) -> dict[str, list[tuple[str, str]]]:
         "seen": list((key, label) for key, (label, _, _) in SEEN.items()),
         "ports": list(PORTS.items()),
         "ip": list(ADDRESS.items()),
+        "hidden": list(HIDDEN.items()),
     }

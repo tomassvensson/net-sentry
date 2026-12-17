@@ -155,13 +155,13 @@ class TestDashboard:
     def test_device_table_rendered(self, page: Page, base_url: str) -> None:
         """The device table wrapper should be present in the DOM."""
         page.goto(base_url)
-        table = page.locator("table")
+        table = page.locator("table:has(#device-table-body)")  # not the Bluetooth results table
         expect(table).to_be_visible()
 
     def test_table_has_expected_columns(self, page: Page, base_url: str) -> None:
         """The table header should contain the required column names."""
         page.goto(base_url)
-        header_row = page.locator("thead tr")
+        header_row = page.locator("table:has(#device-table-body) thead tr")
         expected_columns = ["MAC Address", "Type", "Vendor", "Last Seen"]
         for col in expected_columns:
             expect(header_row).to_contain_text(col)
@@ -1621,3 +1621,49 @@ def test_filter_save_and_open_with_default(page: Page, base_url: str) -> None:
         with get_session(_engine) as session:
             session.query(SavedFilter).delete()
             session.query(Device).filter(Device.mac_address.like("02:F1:17:E2:00:%")).delete(synchronize_session=False)
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_select_hide_show_again_and_delete(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, VisibilityWindow
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    macs = [f"02:B0:1C:00:00:{index:02X}" for index in range(3)]
+    with get_session(_engine) as session:
+        for index, mac in enumerate(macs):
+            session.add(Device(mac_address=mac, device_type="network", device_name=f"Bulk test {index}"))
+            session.add(VisibilityWindow(mac_address=mac, first_seen=now, last_seen=now))
+    page.on("dialog", lambda dialog: dialog.accept())
+    try:
+        page.goto(base_url + "/?q=bulk+test")
+        expect(page.locator("#bulk-bar")).to_be_hidden()
+        boxes = page.locator("input[data-select]")
+        boxes.nth(0).click()
+        boxes.nth(2).click(modifiers=["Shift"])  # a range
+        expect(page.locator("#bulk-count")).to_have_text("3 devices selected")
+        boxes.nth(1).click()
+        page.get_by_role("button", name="Hide", exact=True).click()
+        expect(page.locator("#port-scan-status")).to_contain_text("Hid 2 devices")
+        expect(page.locator("#device-table-body tr")).to_have_count(1)
+        page.locator(".filter-result a", has_text="2 hidden").click()
+        expect(page.locator(".hidden-badge")).to_have_count(2)
+
+        page.locator("select[name=hidden]").select_option("only")
+        page.locator("#select-page").check()
+        page.get_by_role("button", name="Show again").click()
+        expect(page.locator("#port-scan-status")).to_contain_text("2 devices shown again")
+
+        page.goto(base_url + "/?q=bulk+test")
+        page.locator("#select-page").check()
+        page.get_by_role("button", name="Delete…").click()
+        expect(page.locator("#port-scan-status")).to_contain_text("Deleted 3 devices")
+        expect(page.locator("#device-table-body")).to_contain_text("No devices match this filter.")
+    finally:
+        with get_session(_engine) as session:
+            session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()
+            session.query(Device).filter(Device.mac_address.in_(macs)).delete()

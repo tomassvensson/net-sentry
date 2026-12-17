@@ -848,7 +848,7 @@ def test_ip_sort_is_global_across_pages(client, db_engine):
         html = client.get(f"/api/v1/devices-table?sort=ip&order=asc&page={page}").text
         assert re.findall(r"192\.0\.2\.(\d+)</span>", html) == [str(i) for i in expected]
         if html.strip():
-            assert 'colspan="14"' in html
+            assert 'colspan="15"' in html
 
 
 def test_all_main_table_headers_offer_sort_links(client):

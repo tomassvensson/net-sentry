@@ -605,6 +605,7 @@ def _seed_demo_addresses(session: Session, dataset: dict[str, Any]) -> None:
 _ALLOWED_DEMO_CHANGES = (
     ("PATCH", re.compile(r"/api/v1/devices/[^/]+/status")),
     ("POST", re.compile(r"/api/v1/filters")),
+    ("POST", re.compile(r"/api/v1/devices/bulk")),  # scans are refused inside
     ("PATCH", re.compile(r"/api/v1/filters/\d+")),
     ("DELETE", re.compile(r"/api/v1/filters/\d+")),
     ("PUT", re.compile(r"/api/v1/devices/[^/]+/watch")),
@@ -630,7 +631,7 @@ SIMULATED_NEARBY = (1, 3, 6)
 
 
 def _is_allowed_demo_change(request: Request) -> bool:
-    """Device status, notification settings and dismissing notifications are allowed in the demo."""
+    """Allowed in the demo: device status and hiding or deleting, saved filters, notification settings."""
     return any(
         request.method == method and pattern.fullmatch(request.url.path) for method, pattern in _ALLOWED_DEMO_CHANGES
     )

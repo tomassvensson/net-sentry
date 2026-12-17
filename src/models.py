@@ -65,6 +65,9 @@ class Device(Base):
     # The record is kept for audit purposes; the canonical device holds the
     # aggregated visibility history.
     merged_into: Mapped[str | None] = mapped_column(String(17), nullable=True)
+    # Hidden from the device table by the operator at this time, until the device appears again: hidden while its
+    # latest visibility window started at or before this time (see src/device_filter.py).
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Human-readable label / alias for the device set by the operator.
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Free-form operator notes about this device.

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Select devices in the device table (Shift-click for a range, all devices a filter matches across pages) to hide them until they appear again, show them again, delete them with all their history, scan their ports (also a full scan of several devices in a row), or inspect several Bluetooth LE devices; Bluetooth results are shown, not saved.
 - 40 more device statuses (60 in all), e.g. Trusted, Kids, Laptop, Camera, Energy, Spare, Private MAC, Rogue access point and Compromised. The quick picker has three columns and scrolls on small screens. The new warning statuses are part of the default status lists of the unknown-device and suspicious-device alerts.
 - README table of the optional extras (`dev`, `monitor`, `postgres`, `observability`, `tracing`).
 - Filter the device table by text, status, type, category, last seen, open ports, IP address and notifications. Filters can be saved under a name, and one saved filter can be the default the table opens with.

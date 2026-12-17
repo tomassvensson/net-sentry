@@ -11,7 +11,7 @@
     <title>Net Sentry Device Tracker</title>
     <link rel="icon" href="data:,">
     {% include "page_assets.html" %}
-    <style>{{ static_text('css/filters.css') }}</style>
+    <style>{{ static_text('css/filters.css') }}{{ static_text('css/bulk.css') }}</style>
     <style>
         :root {
             --bg: #1a1a2e;
@@ -255,6 +255,7 @@
         <table>
             <thead>
                 <tr>
+                    <th class="select-col" scope="col"><input type="checkbox" id="select-page" aria-label="Select all devices on this page" title="Select all devices on this page (Shift-click a row's box to select a range)"></th>
                     {% for key, label, description, initial_order in [
                         ('status', 'ST', 'Status: sort by your device status (click an icon to change it)', 'desc'),
                         ('mac', 'MAC Address', 'Sort by MAC address', 'asc'),
@@ -289,7 +290,7 @@
                     if (performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return;
                     const saved = JSON.parse(sessionStorage.getItem('ns-device-table') || 'null');
                     if (!saved || saved.url !== location.pathname + location.search || Date.now() - saved.at > 3600000) return;
-                    if (saved.columns !== document.querySelectorAll('thead th').length) return;  // saved by a version with other columns
+                    if (saved.columns !== document.getElementById('device-table-body').closest('table').tHead.rows[0].cells.length) return;  // saved by a version with other columns
                     const body = document.getElementById('device-table-body');
                     body.innerHTML = saved.html;
                     body.dataset.refreshUrl = saved.refreshUrl;
@@ -299,6 +300,7 @@
                 } catch (_) { /* storage unavailable: show the fresh table */ }
             })();
         </script>
+        {% include "bulk_actions.html" %}
     </div>
     </main>
     <div class="page-messages" id="page-messages">
@@ -340,6 +342,7 @@
 <script src="/static/js/port-scan.js" defer></script>
 <script src="/static/js/dashboard.js" defer></script>
 <script src="/static/js/filters.js" defer></script>
+<script src="/static/js/bulk.js" defer></script>
 <script src="/static/js/status-picker.js" defer></script>
 </body>
 </html>
