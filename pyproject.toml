@@ -23,6 +23,7 @@ dependencies = [
     "PyJWT[crypto]>=2.15.1",
     "bcrypt>=4.0",
     "bleak>=0.22.3",
+    "dbus-fast>=2.0; sys_platform == 'linux'",
     "pysnmp>=7.1.36",
     "python-multipart>=0.0.31",
     "python-json-logger>=3.0",

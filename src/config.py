@@ -32,6 +32,8 @@ class ScanConfig:
     wifi_enabled: bool = True
     bluetooth_enabled: bool = False
     windows_nearby_enabled: bool = False
+    linux_nearby_enabled: bool = False
+    linux_nearby_interface: str = ""
     ble_enabled: bool = True
     ble_scanning_mode: Literal["active", "passive"] = "passive"
     arp_enabled: bool = True
@@ -513,6 +515,8 @@ def _parse_raw_config(raw: dict) -> AppConfig:
             wifi_enabled=s.get("wifi_enabled", config.scan.wifi_enabled),
             bluetooth_enabled=s.get("bluetooth_enabled", config.scan.bluetooth_enabled),
             windows_nearby_enabled=s.get("windows_nearby_enabled", config.scan.windows_nearby_enabled),
+            linux_nearby_enabled=s.get("linux_nearby_enabled") is True,
+            linux_nearby_interface=str(s.get("linux_nearby_interface") or "").strip(),
             ble_enabled=s.get("ble_enabled", config.scan.ble_enabled),
             arp_enabled=s.get("arp_enabled", config.scan.arp_enabled),
             network_ping_enabled=s.get("network_ping_enabled", config.scan.network_ping_enabled),

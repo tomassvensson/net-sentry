@@ -495,6 +495,10 @@ def _build_scanner_tasks(
         tasks["WiFi"] = scan_wifi_networks
     if config.scan.bluetooth_enabled:
         tasks["Bluetooth"] = scan_bluetooth_devices
+    if config.scan.linux_nearby_enabled and platform.system() == "Linux":
+        from src.linux_nearby import scan_linux_nearby
+
+        tasks["Nearby Linux"] = functools.partial(scan_linux_nearby, config.scan.linux_nearby_interface)
     if config.scan.windows_nearby_enabled and not config.scan.continuous and platform.system() == "Windows":
         tasks["Nearby Windows"] = functools.partial(
             scan_windows_nearby, bluetooth_enabled=config.scan.bluetooth_enabled
@@ -540,7 +544,7 @@ def _dispatch_scanner_result(name: str, result: list, data: "_ScanData") -> None
         data.wifi_networks = result
     elif name in ("Bluetooth", "BLE"):
         data.bt_devices = _merge_bluetooth_devices(data.bt_devices, result)
-    elif name == "Nearby Windows" and isinstance(result, NearbyCapture):
+    elif name in ("Nearby Windows", "Nearby Linux") and isinstance(result, NearbyCapture):
         data.nearby_devices = result
     elif name == "ARP":
         data.arp_devices = result

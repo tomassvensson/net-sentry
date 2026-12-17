@@ -101,7 +101,7 @@ class TestNearbyDiscovery:
     def test_empty_nearby_page_explains_discovery(self, client):
         response = client.get("/nearby")
         assert response.status_code == 200
-        assert "No Windows nearby scan has completed" in response.text
+        assert "No nearby scan has completed" in response.text
         assert "not proof of LAN access" in response.text
 
     def test_nearby_pagination_escaping_and_diagnostics(self, client, db_engine):

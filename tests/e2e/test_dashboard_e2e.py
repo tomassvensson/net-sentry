@@ -45,7 +45,7 @@ def test_nearby_discovery_page(page: Page, base_url: str):
     page.goto(base_url)
     page.get_by_role("link", name="Nearby devices", exact=True).click()
     expect(page.get_by_role("heading", name="Nearby devices", exact=True)).to_be_visible()
-    expect(page.locator("#nearby-status")).to_contain_text("No Windows nearby scan has completed")
+    expect(page.locator("#nearby-status")).to_contain_text("No nearby scan has completed")
     expect(page.get_by_role("columnheader", name="Reported address")).to_be_visible()
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

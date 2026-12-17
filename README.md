@@ -639,6 +639,26 @@ With a FRITZ!Box under `routers`, the **Internet** page (and each device's page)
 
 Every chart has a tooltip (pointer or arrow keys) and a table. Collection, retention and limits: see [docs/routers.md](docs/routers.md#what-is-polled-for-the-history-fritzbox). The synthetic demo has a month of made-up history.
 
+### Linux nearby discovery
+
+On Linux, Nearby devices can show Wi-Fi Direct peers reported by NetworkManager.
+The feature defaults to off. To opt in, set `scan.linux_nearby_interface` to the
+`wifi-p2p` interface listed by NetworkManager and set `scan.linux_nearby_enabled`
+to `true`. Restart the collector to apply changes. Each cycle requests eight
+seconds of peer discovery. This can transmit discovery requests and contend
+with a Wi-Fi connection. It does not pair or join a group. Only peers with
+a fresh NetworkManager sighting are stored. No monitor mode is required.
+Windows Connect Now remains Windows-specific.
+
+### Reviewing selected Bluetooth records
+
+Select two or more Bluetooth rows and choose **Review Bluetooth merge**.
+The first selected Bluetooth record is the initial target. **Keep this instead**
+changes the target. Compare up to 100 Bluetooth records, including records with
+different names and vendors. Other device types are skipped. Select the records
+to fold into the target and confirm after reviewing their sightings. Overlapping
+sightings block a merge. The review alone changes no records.
+
 ### Windows nearby discovery
 
 Enable `scan.windows_nearby_enabled: true` on Windows to watch WCN and Wi-Fi Direct endpoints. Set `scan.bluetooth_enabled: true` to also watch Classic Bluetooth and enable the periodic Classic Bluetooth device-list scan. Classic Bluetooth is off by default. BLE is controlled separately by `scan.ble_enabled`. In continuous mode, the watchers stay open between collection cycles and save sightings and diagnostics about every 12 seconds. A one-off scan listens for 12 seconds. The **Nearby devices** page shows advertised names, manufacturers, models, addresses and first/last sightings when Windows confirms an endpoint is present. Empty reports include Windows event counts to help distinguish silence from events with no confirmed presence.

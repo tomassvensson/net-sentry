@@ -13,6 +13,7 @@ Provides:
 
 import json
 import logging
+import platform
 import re
 import secrets
 import stat
@@ -2327,6 +2328,8 @@ def nearby_devices_page(
         context={
             "devices": devices,
             "latest": latest,
+            "linux_host": platform.system() == "Linux",
+            "linux_nearby": _notification_config().scan.linux_nearby_enabled,
             "total": total,
             "page": page,
             "pages": pages,
@@ -2391,8 +2394,8 @@ def _alert_warnings(config: Any) -> dict[str, str]:
         warnings["arp_spoofing"] = "scan.arp_enabled is off, so this cannot work."
     if not (config.scan.wifi_enabled or config.scan.monitor_mode_enabled):
         warnings["evil_twin"] = "Wi-Fi scanning is off (scan.wifi_enabled), so this cannot work."
-    if not config.scan.windows_nearby_enabled:
-        message = "Nearby discovery is off (scan.windows_nearby_enabled; needs Windows), so this cannot work."
+    if not (config.scan.windows_nearby_enabled or config.scan.linux_nearby_enabled):
+        message = "Nearby discovery is off. Enable scan.windows_nearby_enabled or scan.linux_nearby_enabled."
         warnings["nearby_lingers"] = warnings["nearby_leaves"] = message
     router_types = {router.type for router in config.routers}
     for key, part in ROUTER_PARTS.items():

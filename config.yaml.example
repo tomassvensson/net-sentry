@@ -24,6 +24,8 @@ scan:
   # Enable/disable individual scan types
   wifi_enabled: true        # Windows: netsh, Linux: nmcli/iw
   bluetooth_enabled: false  # Opt in to Classic Bluetooth scans and the Windows nearby Bluetooth watcher
+  linux_nearby_enabled: false # Opt-in Wi-Fi Direct discovery using NetworkManager
+  linux_nearby_interface: ""  # The wifi-p2p device in nmcli device status
   windows_nearby_enabled: false # Windows WCN and Wi-Fi Direct watching
   ble_enabled: true         # BLE scanning on Linux (BlueZ) and Windows via bleak
   arp_enabled: true
