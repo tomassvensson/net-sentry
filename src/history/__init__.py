@@ -1,4 +1,4 @@
-"""History from the router: line quality, Wi-Fi per device and traffic per device.
+"""History from the router: line quality, Wi-Fi per device and traffic per device; and ping history.
 
-``record`` stores what each poll returns, ``queries`` prepares it for the charts.
+``record`` stores what each poll returns, ``pings`` keeps the ping results, ``queries`` prepares both for the charts.
 """

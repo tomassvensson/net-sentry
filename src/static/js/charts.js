@@ -34,6 +34,7 @@
         bytes: value => scaled(value, ['B', 'kB', 'MB', 'GB', 'TB']),
         db: value => number(value) + ' dB',
         dbm: value => number(value) + ' dBm',
+        ms: value => number(value) + ' ms',
         percent: value => number(value) + ' %',
         count: value => scaled(value, ['', 'k', 'M', 'G']).trim(),
     };

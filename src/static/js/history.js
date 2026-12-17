@@ -257,6 +257,23 @@
         chart('speed', {title: 'Wi-Fi link rate', format: 'kbit', zero: true, series: pair(data.series.speed_down_kbit, data.series.speed_up_kbit)});
         const sums = buckets(used.hourly, hours);
         render(root.querySelector('[data-chart="traffic"]'), {title: 'Internet traffic', kind: 'bar', format: 'bytes', times: sums.times, series: pair(sums.down, sums.up)});
+        showPing(root, data.ping, chart);
+    }
+
+    function showPing(root, ping, chart) {
+        const {formats} = window.NetSentryCharts;
+        tile(root, 'ping', ping.rtt_ms === null ? '–' : formats.ms(ping.rtt_ms),
+            ping.rtt_max_ms === null ? 'no replies in this period' : 'average, highest ' + formats.ms(ping.rtt_max_ms));
+        tile(root, 'loss', ping.loss_percent === null ? '–' : formats.percent(ping.loss_percent),
+            ping.attempts ? `${formats.count(ping.attempts - ping.replies)} of ${formats.count(ping.attempts)} pings lost` : 'not pinged in this period');
+        const empty = 'Not pinged in this period.';
+        chart('ping', {title: 'Ping time', format: 'ms', zero: true, empty, series: [
+            {name: 'Average', values: ping.series.rtt_ms, color: 'chart-down'},
+            {name: 'Highest', values: ping.series.rtt_max_ms, color: 'chart-down', dashed: true},
+        ]});
+        chart('loss', {title: 'Packet loss', format: 'percent', zero: true, empty, series: [
+            {name: 'Lost', values: ping.series.loss_percent, color: 'chart-up'},
+        ]});
     }
 
     function start(root) {

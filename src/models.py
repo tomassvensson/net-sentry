@@ -392,6 +392,25 @@ class WifiSample(Base):
     )
 
 
+class PingSample(Base):
+    """A device's pings in one interval: 5 minutes, merged into hours after a week (src/history/pings.py)."""
+
+    __tablename__ = "ping_samples"
+
+    # The key in this order also serves the charts, which read one device's rows by time.
+    mac_address: Mapped[str] = mapped_column(String(17), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, primary_key=True)  # start of the interval, UTC
+    seconds: Mapped[int] = mapped_column(Integer, primary_key=True)  # 300 or 3600
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    replies: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Reply times, for the average and the highest; a "<1 ms" reply counts as 1 ms.
+    rtt_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    rtt_sum_ms: Mapped[float] = mapped_column(Float, nullable=False)
+    rtt_max_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    __table_args__ = (Index("ix_ping_samples_seconds_at", "seconds", "at"),)  # for merging and purging
+
+
 class TrafficCounter(Base):
     """The last reading of a byte counter; ``subject`` is a MAC, or "*" for the router's total."""
 

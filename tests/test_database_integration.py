@@ -344,3 +344,60 @@ class TestAlembicMigrationsPostgres:
         finally:
             self._drop_migrated_tables(engine)
             engine.dispose()
+
+
+# ---------------------------------------------------------------------------
+# Ping history on PostgreSQL
+# ---------------------------------------------------------------------------
+
+
+class TestPostgresPingHistory:
+    """5-minute ping rows are counted with an upsert; PostgreSQL must agree with SQLite."""
+
+    @pytest.mark.timeout(120)
+    def test_parallel_checks_count_into_one_row(self, pg_engine) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        from datetime import datetime
+
+        from sqlalchemy.orm import Session
+
+        from src.history import pings
+        from src.models import PingSample
+
+        at = datetime(2030, 3, 20, 12, 1)
+
+        def check(index: int) -> None:
+            with Session(pg_engine) as session:
+                pings.add_ping(session, "02:00:5E:00:00:31", at, 1, index % 2, float(index) if index % 2 else None)
+                session.commit()
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(check, range(40)))
+        with Session(pg_engine) as session:
+            row = session.query(PingSample).one()
+            assert (row.attempts, row.replies, row.rtt_count, row.rtt_sum_ms, row.rtt_max_ms) == (
+                40,
+                20,
+                20,
+                400.0,
+                39.0,
+            )
+
+    @pytest.mark.timeout(120)
+    def test_compact_and_purge(self, pg_engine) -> None:
+        from datetime import datetime, timedelta
+
+        from sqlalchemy.orm import Session
+
+        from src.history import pings
+        from src.models import PingSample
+
+        now = datetime(2030, 3, 20, 12, 34)
+        with Session(pg_engine) as session:
+            for days, minutes in ((8, 0), (8, 30), (1, 0), (200, 0)):
+                pings.add_ping(session, "02:00:5E:00:00:32", now - timedelta(days=days, minutes=minutes), 1, 1, 2.0)
+            session.commit()
+            pings.purge(session, 180, now)
+            assert pings.compact(session, now) == 2
+            session.commit()
+            assert sorted((row.seconds, row.attempts) for row in session.query(PingSample)) == [(300, 1), (3600, 2)]

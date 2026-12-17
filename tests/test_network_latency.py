@@ -159,3 +159,26 @@ def test_window_lookup_obeys_configured_presence_gap(in_memory_engine):
         record_ping(session, device, PingResult(1), now + timedelta(seconds=100), gap_seconds=120)
         assert window.ping_attempts == 1
         assert device.ping_attempts == 2
+
+
+def test_each_check_is_kept_for_the_history(in_memory_engine):
+    from datetime import UTC, datetime
+
+    from src.database import get_session
+    from src.models import Device, PingSample
+
+    now = datetime(2030, 3, 4, 12, 0, tzinfo=UTC)
+    with get_session(in_memory_engine) as session:
+        device = Device(mac_address="00:11:22:33:44:55", device_type="network")
+        session.add(device)
+        session.flush()
+        record_ping(session, device, PingResult(2.5), now)
+        record_ping(session, device, PingResult(None), now)
+        record_ping(session, device, PingResult(None, attempted=False), now)  # a local error is no lost ping
+        record_ping(session, device, PingResult(7), now, attempts=4, replies=3)
+        record_ping(session, device, PingResult(1), datetime(2030, 3, 4, 12, 5, tzinfo=UTC))  # the next 5 minutes
+    with get_session(in_memory_engine) as session:
+        first, second = session.query(PingSample).order_by(PingSample.at).all()
+        assert (first.mac_address, first.seconds, first.at) == ("00:11:22:33:44:55", 300, datetime(2030, 3, 4, 12, 0))
+        assert (first.attempts, first.replies, first.rtt_count, first.rtt_sum_ms, first.rtt_max_ms) == (6, 4, 2, 9.5, 7)
+        assert (second.attempts, second.replies, second.rtt_max_ms) == (1, 1, 1)

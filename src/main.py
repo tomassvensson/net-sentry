@@ -417,6 +417,7 @@ def _run_single_scan(
         session.flush()
         _display_results(session, whitelist)
 
+    recorder.maintain_pings(engine, config.ping_history.days, datetime.now(UTC))
     evaluate_events(engine, _cycle_facts(config, scan_data, datetime.fromtimestamp(scan_start, UTC)))
     web_port_scan.retry_pending(engine, config.port_scan, gap_seconds=gap)
 

@@ -1,15 +1,23 @@
-"""Clearly synthetic router history for the demo: line, Wi-Fi, traffic and prioritization."""
+"""Clearly synthetic history for the demo: line, Wi-Fi, ping, traffic and prioritization."""
 
 import math
 import random
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import func, insert
 from sqlalchemy.orm import Session
 
+from src.history import pings
 from src.history.record import TOTAL, spread_over_hours
-from src.models import Device, LineSample, PriorityPeriod, TrafficHour, WifiSample
+from src.models import (
+    Device,
+    LineSample,
+    PingSample,
+    PriorityPeriod,
+    TrafficHour,
+    WifiSample,
+)
 from src.presence_calendar import as_naive_utc, as_utc
 
 DEMO_ROUTER = "Demo router (simulated)"
@@ -60,6 +68,7 @@ def extend_history(session: Session, dataset: dict[str, Any], now: datetime) -> 
     for device in session.query(Device).filter(Device.mac_address.in_(macs[:4])):
         device.probe_signal_dbm = _random("probe", device.mac_address, at).randint(-88, -39)
         device.probe_signal_at = at
+    _pings(session, macs, start, at)
     _traffic(session, macs, start, at)
     if first:
         _periods(session, macs, at)
@@ -159,6 +168,54 @@ def _wifi(session: Session, macs: list[str], start: datetime, at: datetime) -> N
                 connected_seconds=900 + index * 913 + int((seen - datetime(2025, 1, 1)).total_seconds()) % 86400,
             )
             session.add(sample)
+
+
+def _ping(chance: random.Random, index: int, at: datetime) -> float | None:
+    """Wired devices answer in about a millisecond, Wi-Fi ones slower; busy evenings add delay and some loss."""
+    busy = _activity(at)
+    wifi = index < 6
+    if chance.random() < (0.002 + 0.06 * busy**4 * (index + 1) / 6 if wifi else 0.001) or (_outage(at) and index == 2):
+        return None
+    base = 3 + 2.5 * index if wifi else 0.4
+    return round(base * chance.uniform(0.7, 1.3) + (chance.expovariate(1 / (25 * busy)) if wifi else 0), 2)
+
+
+def _ping_row(mac: str, index: int, at: datetime, seconds: int) -> dict[str, Any]:
+    """One ping a minute through the interval, as the collector would; an hour is drawn from 12 of them, times 5."""
+    chance = _random("ping", mac, at, seconds)
+    every = 5 if seconds > pings.FINE else 1
+    times = [_ping(chance, index, at + timedelta(minutes=minute)) for minute in range(0, seconds // 60, every)]
+    replied = [rtt for rtt in times if rtt is not None]
+    return {
+        "mac_address": mac,
+        "seconds": seconds,
+        "at": at,
+        "attempts": len(times) * every,
+        "replies": len(replied) * every,
+        "rtt_count": len(replied) * every,
+        "rtt_sum_ms": sum(replied) * every,
+        "rtt_max_ms": max(replied, default=None),
+    }
+
+
+def _pings(session: Session, macs: list[str], start: datetime, at: datetime) -> None:
+    """Hourly rows for the part older than a week and 5-minute rows after it, as after merging."""
+    newest = session.query(func.max(PingSample.at)).filter(PingSample.mac_address.in_(macs)).scalar()
+    begin = max(pings.interval_start(start, pings.FINE), newest + timedelta(seconds=pings.FINE) if newest else start)
+    week = pings.interval_start(at - pings.FINE_FOR, pings.COARSE)
+    hour = pings.interval_start(begin, pings.COARSE)
+    moment = (hour if hour == begin else hour + timedelta(hours=1)) if begin < week else begin
+    rows = []
+    while moment < week:
+        rows += [_ping_row(mac, index, moment, pings.COARSE) for index, mac in enumerate(macs)]
+        moment += timedelta(hours=1)
+    moment = max(moment, pings.interval_start(begin, pings.FINE))
+    while moment + timedelta(seconds=pings.FINE) <= at:
+        rows += [_ping_row(mac, index, moment, pings.FINE) for index, mac in enumerate(macs)]
+        moment += timedelta(seconds=pings.FINE)
+    if rows:
+        session.execute(insert(PingSample), rows)
+    pings.compact(session, at)
 
 
 def _traffic(session: Session, macs: list[str], start: datetime, at: datetime) -> None:

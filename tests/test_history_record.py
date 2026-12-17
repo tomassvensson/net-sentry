@@ -152,3 +152,13 @@ def test_collected_without_any_alert(engine, box, enabled, stored) -> None:
         assert check.query(LineSample).count() == stored
         assert check.query(WifiSample).count() == stored
     assert bool(box.actions) is enabled  # switched off = the router is not asked at all
+
+
+def test_ping_history_config(tmp_path) -> None:
+    path = tmp_path / "config.yaml"
+    assert load_config(str(path)).ping_history.days == 180
+    path.write_text("ping_history:\n  days: 7\n")
+    assert load_config(str(path)).ping_history.days == 7
+    path.write_text("ping_history:\n  days: -1\n")
+    with pytest.raises(ValueError, match="ping_history.days"):
+        load_config(str(path))

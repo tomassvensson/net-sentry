@@ -39,6 +39,7 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 | **OUI vendor lookup** | Maps MAC OUI prefix to manufacturer name |
 | **Device identification** | Names, OS and model for devices with private (randomized) MACs: router client lists (FRITZ!Box, ASUS/ZenWiFi), DHCP requests, router DNS, mDNS, LLMNR, NetBIOS, WS-Discovery, open ports and ping TTL; see [device identification](docs/device-identification.md) |
 | **Synthetic development data** | Hardware-free UI demo and collector replay; see [synthetic examples](examples/synthetic/README.md) |
+| **Ping history** | Ping time and packet loss over time on each device's page |
 | **Visibility windows** | Only start/end of each presence window is stored (efficient, not every ping) |
 | **REST API** | Versioned FastAPI at `/api/v1/` with JSON endpoints |
 | **Web dashboard** | HTMX-powered live table at `http://localhost:8000/` |

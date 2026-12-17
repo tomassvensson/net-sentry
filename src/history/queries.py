@@ -10,7 +10,15 @@ from sqlalchemy.orm import Session
 
 from src.events.store import table_name
 from src.history.record import TOTAL
-from src.models import Device, LineSample, PriorityPeriod, TrafficCounter, TrafficHour, WifiSample
+from src.models import (
+    Device,
+    LineSample,
+    PingSample,
+    PriorityPeriod,
+    TrafficCounter,
+    TrafficHour,
+    WifiSample,
+)
 from src.presence_calendar import as_naive_utc, as_utc
 
 RANGES = (6, 24, 168, 720, 2160)  # hours
@@ -357,7 +365,7 @@ def _hourly(values: dict[datetime, tuple[int, int]], start: datetime, end: datet
 
 
 def device_history(session: Session, mac: str, hours: int, now: datetime) -> dict[str, Any]:
-    """One device's signal, speed and traffic."""
+    """One device's signal, speed, ping and traffic."""
     end = as_naive_utc(as_utc(now))
     start = end - timedelta(hours=hours)
     step = step_seconds(timedelta(hours=hours), 900)  # sampled every five minutes
@@ -395,12 +403,62 @@ def device_history(session: Session, mac: str, hours: int, now: datetime) -> dic
         "series": series,
         "current": wifi_reading(samples[-1]) if samples and end - samples[-1].at <= CURRENT_FOR else None,
         "probe": current_probe_signal(session, [mac], end).get(mac),
+        "ping": _ping_history(session, mac, start, end, first, step, len(times)),
         "traffic": {
             "hourly": _hourly(per_hour, since, end),
             "down_bytes": sum(down for down, _ in per_hour.values()) if per_hour else None,
             "up_bytes": sum(up for _, up in per_hour.values()) if per_hour else None,
         },
     }
+
+
+def _ping_history(
+    session: Session, mac: str, start: datetime, end: datetime, first: int, step: int, count: int
+) -> dict[str, Any]:
+    """Average and highest ping time and the share of lost pings in each interval, and over the period."""
+    attempts, replies, counts = [0] * count, [0] * count, [0] * count
+    sums: list[float] = [0.0] * count
+    highest: list[float | None] = [None] * count
+    rows = session.query(
+        PingSample.at,
+        PingSample.seconds,
+        PingSample.attempts,
+        PingSample.replies,
+        PingSample.rtt_count,
+        PingSample.rtt_sum_ms,
+        PingSample.rtt_max_ms,
+    ).filter(PingSample.mac_address == mac, PingSample.at >= start - timedelta(hours=1), PingSample.at <= end)
+    for at, seconds, tried, answered, replies_timed, total, peak in rows:
+        if at + timedelta(seconds=seconds) <= start:
+            continue
+        # A row longer than the chart's intervals (an hour, on a 6-hour chart) counts where its middle is.
+        index = _position(at + timedelta(seconds=seconds // 2 if seconds > step else 0), first, step)
+        if 0 <= index < count:
+            attempts[index] += tried
+            replies[index] += answered
+            counts[index] += replies_timed
+            sums[index] += total
+            current = highest[index]
+            if peak is not None and (current is None or peak > current):
+                highest[index] = peak
+    timed, peaks = sum(counts), [peak for peak in highest if peak is not None]
+    tried, answered = sum(attempts), sum(replies)
+    return {
+        "series": {
+            "rtt_ms": [round(s / n, 2) if n else None for s, n in zip(sums, counts, strict=True)],
+            "rtt_max_ms": [round(peak, 2) if peak is not None else None for peak in highest],
+            "loss_percent": [_loss(a, r) for a, r in zip(attempts, replies, strict=True)],
+        },
+        "attempts": tried,
+        "replies": answered,
+        "rtt_ms": round(sum(sums) / timed, 2) if timed else None,
+        "rtt_max_ms": round(max(peaks), 2) if peaks else None,
+        "loss_percent": _loss(tried, answered),
+    }
+
+
+def _loss(attempts: int, replies: int) -> float | None:
+    return round(100 * max(0, attempts - replies) / attempts, 1) if attempts else None
 
 
 def wifi_reading(sample: WifiSample) -> dict[str, Any]:
@@ -452,6 +510,8 @@ def current_probe_signal(session: Session, macs: list[str], now: datetime) -> di
 def has_device_history(session: Session, mac: str) -> bool:
     """Whether the device page has anything to chart."""
     if session.query(WifiSample.id).filter_by(mac_address=mac).first():
+        return True
+    if session.query(PingSample.at).filter_by(mac_address=mac).first():
         return True
     return session.query(TrafficHour.subject).filter_by(subject=mac).first() is not None
 

@@ -326,6 +326,13 @@ class RouterHistoryConfig:
 
 
 @dataclass
+class PingHistoryConfig:
+    """Ping time and packet loss of each device, for the charts on its page. 0 days = keep forever."""
+
+    days: int = 180
+
+
+@dataclass
 class MetricsConfig:
     """Prometheus metrics settings."""
 
@@ -361,6 +368,7 @@ class AppConfig:
     home_assistant: HomeAssistantConfig = field(default_factory=HomeAssistantConfig)
     routers: list[RouterConfig] = field(default_factory=list)
     router_history: RouterHistoryConfig = field(default_factory=RouterHistoryConfig)
+    ping_history: PingHistoryConfig = field(default_factory=PingHistoryConfig)
     identification: IdentificationConfig = field(default_factory=IdentificationConfig)
     json_logging: bool = False
     tracing: TracingConfig = field(default_factory=TracingConfig)
@@ -584,6 +592,10 @@ def _parse_raw_config(raw: dict) -> AppConfig:
                 for name in RouterHistoryConfig.__dataclass_fields__
             }
         )
+
+    if "ping_history" in raw:
+        pings = raw["ping_history"] or {}
+        config.ping_history = PingHistoryConfig(days=pings.get("days", config.ping_history.days))
 
     if "mdns" in raw:
         md = raw["mdns"]
@@ -917,6 +929,8 @@ def validate_config(config: AppConfig) -> None:
         days = getattr(config.router_history, name)
         if type(days) is not int or days < 0:
             raise ValueError(f"router_history.{name} must be a whole number of days, 0 or more")
+    if type(config.ping_history.days) is not int or config.ping_history.days < 0:
+        raise ValueError("ping_history.days must be a whole number of days, 0 or more")
 
     for field_name, configured_url in (
         ("alert.webhook_url", config.alert.webhook_url),

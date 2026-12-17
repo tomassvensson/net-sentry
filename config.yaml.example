@@ -280,3 +280,11 @@ router_history:
   line_days: 90      # one sample per scan
   wifi_days: 30      # one sample per Wi-Fi device every five minutes
   traffic_days: 400  # hourly totals per device, and prioritization periods
+# ---------------------------------------------------------------------------
+# Ping history
+# ---------------------------------------------------------------------------
+# Ping time and packet loss of each network device, charted on its page. Stored as one row per device and
+# 5 minutes for the last week, then merged into one row per hour. With 180 days that is about 6,200 rows and
+# 1.1 MB per pinged device (measured with SQLite), so about 1.1 GB for 1,000 devices.
+ping_history:
+  days: 180  # 0 = forever

@@ -11,7 +11,15 @@ from sqlalchemy.orm import Session
 
 from src.config import RouterHistoryConfig
 from src.database import get_session
-from src.models import Device, LineSample, PriorityPeriod, TrafficCounter, TrafficHour, WifiSample
+from src.history import pings
+from src.models import (
+    Device,
+    LineSample,
+    PriorityPeriod,
+    TrafficCounter,
+    TrafficHour,
+    WifiSample,
+)
 from src.presence_calendar import as_naive_utc, as_utc
 from src.routers.priority import DevicePriority
 from src.routers.status import RouterState
@@ -252,6 +260,19 @@ class HistoryRecorder:
     def __init__(self, clock: Callable[[], float] = monotonic) -> None:
         self._clock = clock
         self._purged_at: float | None = None
+        self._pings_purged_at: float | None = None
+
+    def maintain_pings(self, engine: Engine, days: int, now: datetime) -> None:
+        """Once an hour, whether or not a router is configured: merge week-old rows into hours, purge; never raises."""
+        if self._pings_purged_at is not None and self._clock() - self._pings_purged_at < _PURGE_EVERY_SECONDS:
+            return
+        self._pings_purged_at = self._clock()
+        try:
+            with get_session(engine) as session:
+                pings.purge(session, days, now)
+                pings.compact(session, now)
+        except Exception:
+            logger.exception("Could not merge or purge old ping history.")
 
     def record(self, engine: Engine, settings: RouterHistoryConfig, states: list[RouterState], now: datetime) -> None:
         """Never raises: history must not stop a scan. Each router has its own transaction."""
