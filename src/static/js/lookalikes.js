@@ -7,6 +7,8 @@
     const picks = () => [...section.querySelectorAll('[data-merge-pick]')];
     const all = section.querySelector('[data-merge-all]');
 
+    if (!selectedButton) return;
+
     function update() {
         const chosen = picks().filter(box => box.checked).length;
         selectedButton.disabled = !chosen;
@@ -18,7 +20,7 @@
     }
     async function merge(sources) {
         const n = sources.length;
-        if (!window.confirm(`Merge ${n} record${n === 1 ? '' : 's'} into this device?\n\nTheir sightings move to this device and they leave the device table. The records are kept, marked as merged, but their sightings are not split off again.`)) return;
+        if (!window.confirm(`Merge ${n} record${n === 1 ? '' : 's'} into ${section.dataset.mac}?\n\nTheir sightings move to this device and they leave the device table. The records are kept, marked as merged, but their sightings are not split off again.`)) return;
         section.querySelectorAll('button').forEach(button => { button.disabled = true; });
         status.textContent = 'Merging…';
         try {
@@ -26,7 +28,14 @@
                 method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({sources}),
             });
             status.textContent = `Merged ${result.merged}. Reloading…`;
-            window.location.reload();
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('compare')) {
+                url.searchParams.delete('compare');
+                url.hash = 'merged-records';
+                window.location.replace(url.href);
+            } else {
+                window.location.reload();
+            }
         } catch (error) {
             status.textContent = error.message;
             section.querySelectorAll('button').forEach(button => { button.disabled = false; });

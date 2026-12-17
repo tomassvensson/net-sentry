@@ -8,7 +8,8 @@
     const selectAll = document.getElementById('bulk-select-all');
     const message = document.getElementById('bulk-message');
     const shown = Number(bar.dataset.shown) || 0;
-    const selected = new Set();
+    const selected = new Map(); // Keep each selected device's type across page changes.
+    const review = bar.querySelector('[data-bulk="merge_review"]');
     let allMatching = false;  // every device the filter matches, also on other pages
     let lastClicked = null;
 
@@ -23,6 +24,8 @@
         pageBox.checked = list.length > 0 && ticked === list.length;
         pageBox.indeterminate = ticked > 0 && ticked < list.length;
         bar.hidden = total() === 0;
+        const bluetooth = [...selected.values()].filter(kind => kind === 'bluetooth').length;
+        review.hidden = allMatching ? shown < 2 : bluetooth < 2;
         count.textContent = allMatching ? `All ${plural(shown, 'matching device')} selected` : `${plural(selected.size, 'device')} selected`;
         // The whole page is ticked but the filter matches more: offer all of them.
         const more = !allMatching && pageBox.checked && shown > selected.size;
@@ -32,7 +35,7 @@
     function leaveAllMatching() {
         if (!allMatching) return;
         allMatching = false;
-        boxes().forEach(box => selected.add(box.value));
+        boxes().forEach(box => selected.set(box.value, box.dataset.kind));
     }
 
     body.addEventListener('click', event => {
@@ -44,14 +47,14 @@
         const range = event.shiftKey && lastClicked && list.includes(lastClicked)
             ? list.slice(Math.min(list.indexOf(lastClicked), list.indexOf(box)), Math.max(list.indexOf(lastClicked), list.indexOf(box)) + 1)
             : [box];
-        range.forEach(item => (box.checked ? selected.add(item.value) : selected.delete(item.value)));
+        range.forEach(item => (box.checked ? selected.set(item.value, item.dataset.kind) : selected.delete(item.value)));
         lastClicked = box;
         message.textContent = '';
         sync();
     });
     pageBox.addEventListener('change', () => {
         leaveAllMatching();
-        boxes().forEach(box => (pageBox.checked ? selected.add(box.value) : selected.delete(box.value)));
+        boxes().forEach(box => (pageBox.checked ? selected.set(box.value, box.dataset.kind) : selected.delete(box.value)));
         if (!pageBox.checked) allMatching = false;
         sync();
     });
@@ -91,11 +94,16 @@
                 headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({
                     action,
-                    macs: allMatching ? [] : [...selected],
+                    macs: allMatching ? [] : [...selected.keys()],
                     filter: allMatching ? bar.dataset.filter : null,
                     confirmed: action === 'ble_inspection',
                 }),
             });
+            if (action === 'merge_review') {
+                const query = new URLSearchParams({compare: result.macs.join(',')});
+                window.location.assign('/devices/' + encodeURIComponent(result.macs[0]) + '?' + query + '#lookalikes');
+                return;
+            }
             const skipped = result.skipped ? ` ${plural(result.skipped, 'device')} skipped.` : '';
             if (done[action]) {
                 // The page message survives the reload that updates the table and its counts.

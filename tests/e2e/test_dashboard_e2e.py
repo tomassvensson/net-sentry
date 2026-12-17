@@ -1775,3 +1775,40 @@ def test_policy_and_preview_do_not_require_live_scanners(page: Page, base_url: s
     card.locator("summary").click()
     card.get_by_role("button", name="Preview frequency").click()
     expect(card.locator(".message")).to_contain_text("Nothing sent or saved.")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_review_selected_bluetooth_records(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    macs = [f"02:B1:E3:00:00:{step:02X}" for step in range(3)]
+    with get_session(_engine) as session:
+        for i, mac in enumerate(macs):
+            session.add(
+                Device(mac_address=mac, device_type="bluetooth", device_name=f"ReviewCase {i}", vendor=f"Company {i}")
+            )
+    try:
+        page.goto(base_url + "/?q=ReviewCase")
+        review = page.get_by_role("button", name="Review Bluetooth merge")
+        page.locator(f'input[data-select][value="{macs[1]}"]').click()
+        expect(review).to_be_hidden()
+        page.locator(f'input[data-select][value="{macs[0]}"]').click()
+        review.click()
+        section = page.locator("#lookalikes")
+        expect(section).to_have_attribute("data-mac", macs[1])
+        expect(section).not_to_contain_text("ReviewCase 2")
+        section.get_by_text("Keep this instead").click()
+        expect(section).to_have_attribute("data-mac", macs[0])
+        section.locator("[data-merge-pick]").check()
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        section.locator("[data-merge-selected]").click()
+        expect(section.locator("[data-merge-pick]")).to_be_checked()
+        page.once("dialog", lambda dialog: dialog.accept())
+        section.locator("[data-merge-selected]").click()
+        expect(page.locator("#merged-records")).to_contain_text(macs[1])
+    finally:
+        with get_session(_engine) as session:
+            session.query(Device).filter(Device.mac_address.in_(macs)).delete()

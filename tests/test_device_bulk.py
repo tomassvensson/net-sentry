@@ -246,3 +246,22 @@ def test_inspection_job_keeps_going_after_a_failure(monkeypatch) -> None:
         ("B", "Bluetooth inspection failed."),
         ("C", None),
     ]
+
+
+def test_merge_review_limits_comparison_to_selected_bluetooth(client, engine):
+    other = "02:00:00:00:01:05"
+    with get_session(engine) as session:
+        session.add(Device(mac_address=other, device_type="bluetooth", device_name="Other", vendor="Another vendor"))
+    assert bulk(client, action="merge_review", macs=[BUDS, TV]).status_code == 422
+    response = bulk(client, action="merge_review", macs=[other, TV, BUDS, other])
+    assert response.json()["macs"] == [other, BUDS]
+    assert set(bulk(client, action="merge_review", filter="show=all").json()["macs"]) == {BUDS, other}
+    page = client.get(f"/devices/{other}?compare={other},{BUDS}").text
+    assert "Review Bluetooth merge" in page and "Bulk buds" in page
+    assert "Keep this instead" in page
+    assert client.get(f"/devices/{other}?compare={BUDS}").status_code == 422
+    refused = client.post(
+        f"/api/v1/devices/{BUDS}/merge", json={"sources": [TV]}, headers={"X-CSRFToken": client.cookies["csrftoken"]}
+    )
+    assert refused.status_code == 409 and "Bluetooth" in refused.text
+    assert listed(client) == {TV, PHONE, BUDS}

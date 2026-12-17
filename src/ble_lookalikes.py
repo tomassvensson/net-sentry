@@ -130,25 +130,24 @@ def _handover(a: list[Sighting], b: list[Sighting]) -> timedelta | None:
     return min(gaps) if gaps else None
 
 
-def find(session: Session, device: Device) -> dict[str, Any]:
+def find(session: Session, device: Device, selection: set[str] | None = None) -> dict[str, Any]:
     """The look-alikes of a Bluetooth device, their sightings in time order and the chains among them."""
     name, vendor = _normal(device.device_name), _normal(device.vendor)
     own_signature = signature(device.ble_metadata)
-    rows = (
-        session.query(Device.mac_address, Device.device_name, Device.ble_metadata)
-        .filter(
-            Device.device_type == "bluetooth",
-            Device.merged_into.is_(None),
-            Device.mac_address != device.mac_address,
-            _same(Device.device_name, name),
-            _same(Device.vendor, vendor),
-        )
-        .all()
+    query = session.query(Device.mac_address, Device.device_name, Device.ble_metadata, Device.vendor).filter(
+        Device.device_type == "bluetooth",
+        Device.merged_into.is_(None),
+        Device.mac_address != device.mac_address,
     )
+    if selection is None:
+        query = query.filter(_same(Device.device_name, name), _same(Device.vendor, vendor))
+    else:
+        query = query.filter(Device.mac_address.in_(selection))
+    rows = query.all()
     seen = _first_last(session, [device.mac_address, *(row.mac_address for row in rows)])
     own_first = seen.get(device.mac_address, (None, None))[0]
     candidates = []
-    for mac, other_name, metadata in rows:
+    for mac, other_name, metadata, _vendor in rows:
         advertised = signature(metadata)
         first, last = seen.get(mac, (None, None))
         candidates.append(
@@ -206,6 +205,9 @@ def find(session: Session, device: Device) -> dict[str, Any]:
     names = {item.mac_address: item.name for item in listed}
     names[device.mac_address] = device.device_name
     return {
+        "review": selection is not None,
+        "missing": len(selection) - len(rows) - 1 if selection else 0,
+        "vendors": {row.mac_address: row.vendor for row in rows},
         "total": len(candidates),
         "lookalikes": listed,
         "sightings": every,
@@ -363,6 +365,8 @@ def merge_into(session: Session, target_mac: str, sources: list[str]) -> int:
         raise MergeRefusedError("Some of the records are gone or were merged already. Reload the page.")
     if not records:
         return 0
+    if target.device_type != "bluetooth" or any(row.device_type != "bluetooth" for row in records):
+        raise MergeRefusedError("Only Bluetooth records can be merged here.")
     if any((row.preferences or {}).get("battery") for row in records):
         raise MergeRefusedError("Disable battery tracking before merging an enrolled address.")
     sightings = _sightings(session, [target_mac, *wanted])

@@ -1832,7 +1832,7 @@ def devices_table_fragment(
 # ---------------------------------------------------------------------------
 # Bulk actions on devices selected in the device table
 # ---------------------------------------------------------------------------
-BulkAction = Literal["hide", "unhide", "delete", "port_scan", "full_port_scan", "ble_inspection"]
+BulkAction = Literal["hide", "unhide", "delete", "port_scan", "full_port_scan", "ble_inspection", "merge_review"]
 
 
 class BulkRequest(BaseModel):
@@ -1878,6 +1878,14 @@ async def bulk_devices(
         raise HTTPException(status_code=422, detail="No devices selected.")
     macs = [device.mac_address for device in devices]
     demo = bool(request.scope.get("synthetic_demo"))
+    if body.action == "merge_review":
+        from src.ble_lookalikes import MAX_LISTED
+
+        bluetooth = {d.mac_address for d in devices if d.device_type == "bluetooth"}
+        if not 2 <= len(bluetooth) <= MAX_LISTED:
+            raise HTTPException(422, f"Select between 2 and {MAX_LISTED} Bluetooth records to compare.")
+        ordered = dict.fromkeys(body.macs) if body.filter is None else sorted(bluetooth)
+        return {"action": body.action, "macs": [mac for mac in ordered if mac in bluetooth]}
     if body.action in ("hide", "unhide", "delete"):
         if body.action == "hide":
             count = hide_devices(session, macs, datetime.now(UTC))
@@ -2035,7 +2043,13 @@ def device_detail_page(
     if device.device_type == "bluetooth" and not device.merged_into:
         from src import ble_lookalikes
 
-        lookalikes = ble_lookalikes.find(session, device)
+        compare = request.query_params.get("compare")
+        selection = None
+        if compare is not None:
+            selection = set(compare.split(","))
+            if device.mac_address not in selection or not 2 <= len(selection) <= ble_lookalikes.MAX_LISTED:
+                raise HTTPException(422, "Choose Bluetooth records from the device table again.")
+        lookalikes = ble_lookalikes.find(session, device, selection)
 
     return templates.TemplateResponse(
         request=request,
