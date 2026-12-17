@@ -589,6 +589,17 @@ Web request errors include the local date/time, the operation, HTTP method and A
 
 ### Alerts
 
+Open a device to review [presence evidence, Bluetooth privacy and battery tracking](docs/device-identification.md#battery-history).
+
+**Preview frequency** on an alert uses the last 24 hours, 7 days or 30 days.
+Scanner failures, possible evil twins, internet outages, DSL sync and quality,
+router changes and resource alerts run against retained observations with your
+unsaved options and fresh alert memory. The preview sends nothing and keeps no
+settings. It uses at most the latest 2,500 observations, and divides the count
+by the requested days, including gaps. Wi-Fi history uses current security
+and trust labels once per visibility window. Other alert types show recorded
+frequency only because their historical inputs are incomplete.
+
 The **Alerts** page (button above the device table) has a switch for each event, a switch that pauses all, default channels, and per alert its options, channels, priority, repeat limit and a test button. All alerts start switched off.
 
 | Alert | Fires when | Needs |

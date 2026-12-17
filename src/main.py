@@ -4,14 +4,12 @@ Scans for WiFi networks, Bluetooth devices, and local network devices,
 then stores results in the database and displays a human-readable table.
 """
 
-import csv
 import functools
 import ipaddress
 import json
 import logging
 import os
 import platform
-import re
 import signal
 import sys
 import time
@@ -22,14 +20,19 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import Engine, func
 from sqlalchemy.orm import Session as DbSession
-from tabulate import tabulate
 
 from src.alert import AlertManager
 from src.bluetooth_scanner import BLE_PLATFORMS, BluetoothDevice, scan_ble_devices, scan_bluetooth_devices
-from src.categorizer import categorize_device, get_category_label
+from src.cli_export import _run_cli_export as _run_cli_export
 from src.config import AppConfig, load_config
+from src.console_report import _best_name as _best_name
+from src.console_report import _display_results as _display_results
+from src.console_report import _format_signal as _format_signal
+from src.console_report import _format_time as _format_time
+from src.console_report import _friendly_vendor as _friendly_vendor
+from src.console_report import _shorten_vendor_name as _shorten_vendor_name
 from src.database import get_session, init_database
-from src.device_addresses import normalise, record_addresses
+from src.device_addresses import record_addresses
 from src.device_dedup import (
     fold_made_up_records,
     is_live,
@@ -38,7 +41,9 @@ from src.device_dedup import (
     resolve_unmatched_pings,
 )
 from src.device_tracker import (
-    get_all_devices_with_latest_window,
+    get_all_devices_with_latest_window as get_all_devices_with_latest_window,
+)
+from src.device_tracker import (
     track_bluetooth_scan,
     track_wifi_scan,
     update_visibility,
@@ -47,7 +52,6 @@ from src.events.catalogue import NEW_PORT
 from src.events.engine import evaluate_events, wanted_router_parts
 from src.events.facts import CycleFacts, PortScanObservation
 from src.events.store import active_option
-from src.export_utils import sanitize_csv_value
 from src.history.record import recorder
 from src.home_assistant import HaDevice, build_ha_lookup, enrich_from_ha, fetch_ha_devices
 from src.ipv6_scanner import Ipv6Neighbor, scan_ipv6_neighbors
@@ -62,14 +66,19 @@ from src.network_discovery import (
     ping_sweep,
     scan_arp_table,
 )
-from src.network_latency import PingResult, measure_network_latency, record_ping
-from src.oui_lookup import is_multicast_mac, is_randomized_mac, lookup_vendor, normalize_mac
+from src.network_latency import measure_network_latency
+from src.oui_lookup import is_randomized_mac, lookup_vendor, normalize_mac
 from src.platform_utils import configure_output_streams
 from src.port_scanner import OpenPort, decode_open_ports, encode_open_ports, scan_host_ports
 from src.presence_calendar import as_utc, record_collector_heartbeat
 from src.presence_monitor import PresenceMonitor
 from src.routers.status import LINE, STATIONS, RouterState, poller
 from src.scan_health import collect_failures
+from src.scan_storage import _categorize_all_devices as _categorize_all_devices
+from src.scan_storage import _upsert_ipv6_device as _upsert_ipv6_device
+from src.scan_storage import _upsert_mdns_device as _upsert_mdns_device
+from src.scan_storage import _upsert_network_device as _upsert_network_device
+from src.scan_storage import _upsert_ssdp_device as _upsert_ssdp_device
 from src.scanner_plugin import ScannerPlugin, ScanResult, load_scanner_plugins
 from src.ssdp_scanner import SsdpDevice
 from src.tracing import setup_tracing
@@ -108,141 +117,6 @@ def _handle_shutdown(signum: int, frame: object) -> None:
 def _is_shutdown_requested() -> bool:
     """Return True once a shutdown signal has been received."""
     return _shutdown_requested
-
-
-def _friendly_vendor(vendor: str | None, mac: str) -> str:
-    """Return a human-friendly vendor name, shortening common verbose names.
-
-    Instead of using a hardcoded lookup table, this uses regex-based
-    shortening rules to normalize verbose vendor strings automatically.
-
-    Args:
-        vendor: Raw vendor string from OUI database.
-        mac: MAC address of the device.
-
-    Returns:
-        Friendly vendor string for display.
-    """
-    if vendor:
-        return _shorten_vendor_name(vendor)
-
-    try:
-        if is_randomized_mac(mac):
-            return "(Randomized MAC)"
-    except ValueError:
-        pass
-
-    return "(Unknown vendor)"
-
-
-# Regex rules for shortening verbose vendor names automatically
-_VENDOR_SHORTEN_RULES: list[tuple[str, str]] = [
-    # Remove common suffixes
-    (
-        r"\s*,?\s*(?:Inc\.?|Incorporated|Corp(?:oration)?\.?|Co\.\s*,?\s*Ltd\.?"
-        r"|Ltd\.?|LLC|GmbH|SA|AB|AG|SE|BV|NV|PLC|SRL|SpA|Pty|OY|AS|Aps)\s*$",
-        "",
-    ),
-    # Remove "Technologies" / "Technology" at end
-    (r"\s+Technolog(?:y|ies)\s*$", ""),
-    # Remove " Electronics" at end if preceded by brand
-    (r"\s+Electronics?\s*$", ""),
-    # Remove trailing parenthetical details
-    (r"\s*\(.*\)\s*$", ""),
-    # Strip trailing commas and whitespace
-    (r",\s*$", ""),
-]
-
-
-def _shorten_vendor_name(vendor: str) -> str:
-    """Shorten a verbose vendor name to a concise brand name.
-
-    Applies regex rules to strip common legal suffixes and verbose
-    qualifiers from vendor strings returned by the OUI database.
-
-    Args:
-        vendor: Raw vendor name.
-
-    Returns:
-        Shortened/cleaned vendor name.
-    """
-    result = vendor
-    # Apply two passes to handle nested patterns
-    for _ in range(2):
-        for pattern, replacement in _VENDOR_SHORTEN_RULES:
-            result = re.sub(pattern, replacement, result, flags=re.IGNORECASE)
-
-    return result.strip() or vendor
-
-
-def _best_name(
-    device: Device,
-    whitelist: WhitelistManager | None = None,
-) -> str:
-    """Get the best human-readable name for a device.
-
-    Priority: whitelist name > device_name > hostname > ssid > vendor > mac.
-
-    Args:
-        device: Device record.
-        whitelist: Optional whitelist manager for custom names.
-
-    Returns:
-        Best available name.
-    """
-    # Check whitelist for custom name
-    if whitelist:
-        custom = whitelist.get_custom_name(device.mac_address)
-        if custom:
-            return custom
-
-    if device.device_name:
-        return device.device_name
-    if device.hostname:
-        return device.hostname
-    if device.ssid and device.ssid != "<Hidden>":
-        return device.ssid
-    if device.vendor:
-        return f"{_shorten_vendor_name(device.vendor)} device"
-    return device.mac_address
-
-
-def _format_signal(signal_dbm: float | None) -> str:
-    """Format signal strength for display.
-
-    Args:
-        signal_dbm: Signal in dBm, or None.
-
-    Returns:
-        Human-readable signal string.
-    """
-    if signal_dbm is None:
-        return "N/A"
-    if signal_dbm >= -50:
-        quality = "Excellent"
-    elif signal_dbm >= -60:
-        quality = "Good"
-    elif signal_dbm >= -70:
-        quality = "Fair"
-    elif signal_dbm >= -80:
-        quality = "Weak"
-    else:
-        quality = "Very Weak"
-    return f"{signal_dbm:.0f} dBm ({quality})"
-
-
-def _format_time(dt: datetime | None) -> str:
-    """Format a datetime for display.
-
-    Args:
-        dt: Datetime to format.
-
-    Returns:
-        Formatted string.
-    """
-    if dt is None:
-        return "N/A"
-    return dt.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def run_scan(config: AppConfig | None = None, rescan_ports: bool = False) -> None:
@@ -1334,105 +1208,6 @@ def _alert_new_tracked_devices(
                 )
 
 
-def _upsert_network_device(
-    session: DbSession,
-    arp_dev: NetworkDevice,
-    whitelist: WhitelistManager,
-    alert_mgr: AlertManager,
-    netbios_names: dict[str, str],
-    gap_seconds: int,
-    config: AppConfig | None = None,
-    ha_lookup: dict[str, HaDevice] | None = None,
-) -> Device:
-    """Insert/update a network device from ARP scan.
-
-    Args:
-        session: Database session.
-        arp_dev: NetworkDevice from ARP scan.
-        whitelist: Whitelist manager.
-        alert_mgr: Alert manager.
-        netbios_names: Map of IP to NetBIOS name.
-        gap_seconds: Visibility gap threshold.
-        config: Application config (for port scan settings).
-        ha_lookup: Pre-fetched Home Assistant entity lookup.
-
-    Returns:
-        The inserted or updated Device row.
-    """
-    existing = session.query(Device).filter_by(mac_address=arp_dev.mac_address).first()
-    address_changed = existing is not None and existing.ip_address != arp_dev.ip_address
-
-    # Resolve NetBIOS name
-    nb_name = netbios_names.get(arp_dev.ip_address, "")
-    hostname = arp_dev.hostname or nb_name or None
-
-    # Check Home Assistant for a friendly name / area
-    ha_match = enrich_from_ha(arp_dev.mac_address, arp_dev.ip_address, ha_lookup or {})
-    ha_name: str | None = ha_match.friendly_name if ha_match else None
-    ha_area: str | None = ha_match.area if ha_match else None
-
-    # Determine extra_info string
-    extra_parts: list[str] = [f"IP: {arp_dev.ip_address}"]
-    if ha_area:
-        extra_parts.append(f"Area: {ha_area}")
-    extra_info = " | ".join(extra_parts)
-
-    if existing is None:
-        device = Device(
-            mac_address=arp_dev.mac_address,
-            device_type="network",
-            vendor=arp_dev.vendor,
-            device_name=ha_name or hostname,
-            hostname=hostname,
-            ip_address=arp_dev.ip_address,
-            extra_info=extra_info,
-            network_segment=arp_dev.network_segment,
-        )
-        session.add(device)
-        session.flush()  # populate device.id so we can update open_ports below
-
-        alert_mgr.on_new_device(
-            mac_address=arp_dev.mac_address,
-            device_type="network",
-            vendor=arp_dev.vendor,
-            device_name=ha_name or hostname,
-            is_whitelisted=whitelist.is_known(arp_dev.mac_address),
-        )
-    else:
-        existing.device_name = ha_name or hostname or existing.device_name
-        existing.hostname = hostname or existing.hostname
-        existing.vendor = arp_dev.vendor or existing.vendor
-        existing.ip_address = arp_dev.ip_address
-        existing.extra_info = extra_info
-        if arp_dev.network_segment:
-            existing.network_segment = arp_dev.network_segment
-        device = existing
-
-    window, _, _ = update_visibility(
-        session,
-        mac_address=arp_dev.mac_address,
-        scan_time=arp_dev.scan_time,
-        gap_seconds=gap_seconds,
-    )
-    if address_changed:
-        device.ping_rtt_ms = None
-        device.ping_rtt_upper_bound = None
-        device.ping_checked_at = None
-    if arp_dev.ping_ttl is not None:
-        device.ping_ttl = arp_dev.ping_ttl
-    if arp_dev.ping_checked_at is not None:
-        record_ping(
-            session,
-            device,
-            PingResult(arp_dev.ping_rtt_ms, arp_dev.ping_rtt_upper_bound),
-            arp_dev.ping_checked_at,
-            attempts=arp_dev.ping_attempts,
-            replies=arp_dev.ping_replies,
-            window=window,
-        )
-    return device
-
-
 def _scan_port_targets_parallel(
     targets: list[_PortScanTarget],
     config: AppConfig,
@@ -1484,122 +1259,6 @@ def _scan_port_target(target: _PortScanTarget, config: AppConfig) -> _PortScanRe
         ip_address=target.ip_address,
         open_ports=open_ports,
         elapsed_seconds=time.time() - scan_start,
-    )
-
-
-def _upsert_mdns_device(
-    session: DbSession,
-    mdns_dev: MdnsDevice,
-    whitelist: WhitelistManager,
-    alert_mgr: AlertManager,
-    gap_seconds: int,
-) -> None:
-    """Insert/update a device from mDNS discovery.
-
-    Args:
-        session: Database session.
-        mdns_dev: MdnsDevice from mDNS scan.
-        whitelist: Whitelist manager.
-        alert_mgr: Alert manager.
-        gap_seconds: Visibility gap threshold.
-    """
-    if not mdns_dev.mac_address:
-        return
-
-    existing = session.query(Device).filter_by(mac_address=mdns_dev.mac_address).first()
-
-    if existing is None:
-        device = Device(
-            mac_address=mdns_dev.mac_address,
-            device_type="network",
-            vendor=mdns_dev.vendor,
-            device_name=mdns_dev.hostname,
-            hostname=mdns_dev.hostname,
-            ip_address=mdns_dev.ip_address,
-            extra_info=f"mDNS: {mdns_dev.service_type} | IP: {mdns_dev.ip_address}",
-        )
-        session.add(device)
-
-        alert_mgr.on_new_device(
-            mac_address=mdns_dev.mac_address,
-            device_type="network",
-            vendor=mdns_dev.vendor,
-            device_name=mdns_dev.hostname,
-            is_whitelisted=whitelist.is_known(mdns_dev.mac_address),
-        )
-    else:
-        existing.hostname = mdns_dev.hostname or existing.hostname
-        existing.vendor = mdns_dev.vendor or existing.vendor
-        existing.ip_address = mdns_dev.ip_address or existing.ip_address
-        if mdns_dev.service_type:
-            svc = f"mDNS: {mdns_dev.service_type}"
-            if existing.extra_info and svc not in existing.extra_info:
-                existing.extra_info = f"{existing.extra_info} | {svc}"
-            elif not existing.extra_info:
-                existing.extra_info = svc
-
-    update_visibility(
-        session,
-        mac_address=mdns_dev.mac_address,
-        scan_time=mdns_dev.scan_time,
-        gap_seconds=gap_seconds,
-    )
-
-
-def _upsert_ssdp_device(
-    session: DbSession,
-    ssdp_dev: SsdpDevice,
-    whitelist: WhitelistManager,
-    alert_mgr: AlertManager,
-    gap_seconds: int,
-) -> None:
-    """Insert/update a device from SSDP discovery.
-
-    Args:
-        session: Database session.
-        ssdp_dev: SsdpDevice from SSDP scan.
-        whitelist: Whitelist manager.
-        alert_mgr: Alert manager.
-        gap_seconds: Visibility gap threshold.
-    """
-    if not ssdp_dev.mac_address:
-        return
-
-    existing = session.query(Device).filter_by(mac_address=ssdp_dev.mac_address).first()
-
-    if existing is None:
-        device = Device(
-            mac_address=ssdp_dev.mac_address,
-            device_type="network",
-            vendor=ssdp_dev.vendor,
-            device_name=ssdp_dev.server or None,
-            ip_address=ssdp_dev.ip_address,
-            extra_info=f"SSDP: {ssdp_dev.server} | IP: {ssdp_dev.ip_address}",
-        )
-        session.add(device)
-
-        alert_mgr.on_new_device(
-            mac_address=ssdp_dev.mac_address,
-            device_type="network",
-            vendor=ssdp_dev.vendor,
-            device_name=ssdp_dev.server,
-            is_whitelisted=whitelist.is_known(ssdp_dev.mac_address),
-        )
-    else:
-        existing.vendor = ssdp_dev.vendor or existing.vendor
-        existing.ip_address = ssdp_dev.ip_address or existing.ip_address
-        if ssdp_dev.server:
-            svc = f"SSDP: {ssdp_dev.server}"
-            if existing.extra_info and svc not in existing.extra_info:
-                existing.extra_info = f"{existing.extra_info} | {svc}"
-            elif not existing.extra_info:
-                existing.extra_info = svc
-
-    update_visibility(
-        session,
-        mac_address=ssdp_dev.mac_address,
-        scan_time=ssdp_dev.scan_time,
-        gap_seconds=gap_seconds,
     )
 
 
@@ -1742,261 +1401,6 @@ def _upsert_plugin_result(
     )
 
 
-def _upsert_ipv6_device(
-    session: DbSession,
-    ipv6_dev: Ipv6Neighbor,
-    whitelist: WhitelistManager,
-    alert_mgr: AlertManager,
-    gap_seconds: int,
-) -> None:
-    """Insert/update a device from IPv6 neighbor discovery.
-
-    Args:
-        session: Database session.
-        ipv6_dev: Ipv6Neighbor from IPv6 scan.
-        whitelist: Whitelist manager.
-        alert_mgr: Alert manager.
-        gap_seconds: Visibility gap threshold.
-    """
-    existing = session.query(Device).filter_by(mac_address=ipv6_dev.mac_address).first()
-
-    if existing is None:
-        device = Device(
-            mac_address=ipv6_dev.mac_address,
-            device_type="network",
-            ip_address=normalise(ipv6_dev.ipv6_address),
-            extra_info=f"IPv6: {ipv6_dev.ipv6_address} ({ipv6_dev.state})",
-        )
-        session.add(device)
-
-        alert_mgr.on_new_device(
-            mac_address=ipv6_dev.mac_address,
-            device_type="network",
-            device_name=None,
-            is_whitelisted=whitelist.is_known(ipv6_dev.mac_address),
-        )
-    else:
-        # Enrich with IPv6 info if not already present
-        ipv6_info = f"IPv6: {ipv6_dev.ipv6_address}"
-        if existing.extra_info and ipv6_info not in existing.extra_info:
-            existing.extra_info = f"{existing.extra_info} | {ipv6_info}"
-        elif not existing.extra_info:
-            existing.extra_info = ipv6_info
-        # Update IP if not already set (prefer IPv4)
-        if not existing.ip_address:
-            existing.ip_address = normalise(ipv6_dev.ipv6_address)
-
-    update_visibility(
-        session,
-        mac_address=ipv6_dev.mac_address,
-        scan_time=ipv6_dev.scan_time,
-        gap_seconds=gap_seconds,
-    )
-
-
-def _categorize_all_devices(session: DbSession, whitelist: WhitelistManager) -> None:
-    """Categorize all devices that don't have a category yet.
-
-    Args:
-        session: Database session.
-        whitelist: Whitelist manager for custom categories.
-    """
-    # Unknown devices are looked at again: identification may have found a name or model since.
-    devices = session.query(Device).filter(Device.category.is_(None) | (Device.category == "unknown")).all()
-    for device in devices:
-        entry = whitelist.get_entry(device.mac_address)
-        if entry and entry.category:
-            device.category = entry.category
-            device.is_whitelisted = True
-        else:
-            device.category = categorize_device(
-                vendor=device.vendor,
-                hostname=device.hostname or device.device_name,
-                device_name=device.device_name,
-                ssid=device.ssid,
-                mac_address=device.mac_address,
-                device_type=device.device_type,
-            )
-            device.is_whitelisted = whitelist.is_known(device.mac_address)
-
-
-_DEVICE_TYPE_LABELS: dict[str, str] = {
-    "wifi_ap": "WiFi AP",
-    "wifi_client": "WiFi Client",
-    "bluetooth": "Bluetooth",
-    "network": "Network",
-}
-
-
-_CATEGORY_RELEVANCE: dict[str, int] = {
-    "router": 0,
-    "access_point": 1,
-    "computer": 2,
-    "mobile": 3,
-    "tablet": 4,
-    "nas": 5,
-    "printer": 6,
-    "tv": 7,
-    "speaker": 8,
-    "gaming": 9,
-    "camera": 10,
-    "iot": 11,
-    "wearable": 12,
-    "appliance": 13,
-    "network": 14,
-    "virtual": 15,
-    "unknown": 16,
-}
-
-
-def _device_sort_key(
-    item: tuple[Device, VisibilityWindow | None],
-) -> tuple[int, int, int, str]:
-    """Sort key: whitelisted first, then category relevance, then named, then MAC."""
-    device, _window = item
-    is_wl = 0 if device.is_whitelisted else 1
-    cat_rank = _CATEGORY_RELEVANCE.get(device.category or "unknown", 16)
-    has_name = 0 if (device.device_name or device.hostname) else 1
-    return (is_wl, cat_rank, has_name, device.mac_address)
-
-
-def _display_results(session: DbSession, whitelist: WhitelistManager | None = None) -> None:
-    """Display all tracked devices in a human-readable table.
-
-    Args:
-        session: Active database session.
-        whitelist: Optional whitelist manager for custom names.
-    """
-    results = get_all_devices_with_latest_window(session)
-    results = [(device, window) for device, window in results if not is_multicast_mac(device.mac_address)]
-
-    if not results:
-        print("\nNo devices found.")
-        return
-
-    results.sort(key=_device_sort_key)
-
-    headers = [
-        "Type",
-        "Category",
-        "Name / SSID",
-        "Vendor",
-        "MAC Address",
-        "Signal",
-        "Segment",
-        "Open Ports",
-        "First Seen",
-        "Last Seen",
-        "Details",
-    ]
-
-    rows = [_build_device_row(device, window, whitelist) for device, window in results]
-
-    _print_device_table(rows, headers)
-
-
-def _build_device_row(
-    device: Device,
-    window: VisibilityWindow | None,
-    whitelist: WhitelistManager | None,
-) -> list[str]:
-    """Build a single table row for a device.
-
-    Args:
-        device: Device record.
-        window: Visibility window (may be None).
-        whitelist: Optional whitelist manager.
-
-    Returns:
-        List of column values for the table row.
-    """
-    type_label = _DEVICE_TYPE_LABELS.get(device.device_type, device.device_type)
-    category = get_category_label(device.category) if device.category else ""
-    name = _best_name(device, whitelist)
-    vendor = _friendly_vendor(device.vendor, device.mac_address)
-
-    if device.is_whitelisted:
-        name = f"✓ {name}"
-
-    signal_str = _format_signal(window.signal_strength_dbm if window else None)
-    first_seen = _format_time(window.first_seen if window else None)
-    last_seen = _format_time(window.last_seen if window else None)
-    details = _format_details(device)
-    segment = device.network_segment or ""
-    open_ports = _format_open_ports(device.open_ports)
-
-    return [
-        type_label,
-        category,
-        name,
-        vendor,
-        device.mac_address,
-        signal_str,
-        segment,
-        open_ports,
-        first_seen,
-        last_seen,
-        details,
-    ]
-
-
-def _format_open_ports(encoded: str | None) -> str:
-    """Format the open_ports column for display.
-
-    Args:
-        encoded: Comma-separated ``port/service`` string from the database,
-            or None if not yet scanned.
-
-    Returns:
-        Human-readable port list (e.g. ``"22/ssh 80/http"``) or empty string.
-    """
-    if not encoded:
-        return ""
-    ports = decode_open_ports(encoded)
-    return " ".join(p.label for p in ports)
-
-
-def _format_details(device: Device) -> str:
-    """Format the details column for a device row.
-
-    Args:
-        device: Device record.
-
-    Returns:
-        Pipe-separated detail string.
-    """
-    parts: list[str] = []
-    if device.authentication and device.authentication != "Open":
-        parts.append(f"Auth: {device.authentication}")
-    if device.encryption and device.encryption != "None":
-        parts.append(f"Enc: {device.encryption}")
-    if device.radio_type:
-        parts.append(device.radio_type)
-    if device.channel:
-        parts.append(f"Ch {device.channel}")
-    if device.extra_info:
-        parts.append(device.extra_info)
-    return " | ".join(parts)
-
-
-def _print_device_table(rows: list[list[str]], headers: list[str]) -> None:
-    """Print the device table and summary statistics.
-
-    Args:
-        rows: Table rows.
-        headers: Column headers.
-    """
-    print("\n" + "=" * 140)
-    print("  DISCOVERED DEVICES")
-    print("=" * 140)
-    print(tabulate(rows, headers=headers, tablefmt="grid"))
-    print(f"\nTotal devices: {len(rows)}")
-    print(f"  WiFi APs:         {sum(1 for r in rows if r[0] == 'WiFi AP')}")
-    print(f"  Bluetooth:        {sum(1 for r in rows if r[0] == 'Bluetooth')}")
-    print(f"  Network devices:  {sum(1 for r in rows if r[0] == 'Network')}")
-    print()
-
-
 def main() -> None:
     """Main entry point.
 
@@ -2137,86 +1541,7 @@ def main() -> None:
         sys.exit(1)
 
 
-# ---------------------------------------------------------------------------
-# CLI export helpers
-# ---------------------------------------------------------------------------
-
-_EXPORT_CSV_FIELDS = [
-    "mac_address",
-    "device_type",
-    "device_name",
-    "ssid",
-    "vendor",
-    "hostname",
-    "ip_address",
-    "category",
-    "is_whitelisted",
-    "reconnect_count",
-    "channel",
-    "authentication",
-    "encryption",
-    "radio_type",
-    "extra_info",
-    "created_at",
-    "updated_at",
-]
-
-
-def _run_cli_export() -> None:  # noqa: PLR0912
-    """Handle the ``--export`` CLI sub-command."""
-    import argparse
-
-    parser = argparse.ArgumentParser(
-        prog="net-sentry --export",
-        description="Export device data to CSV or JSON.",
-    )
-    parser.add_argument(
-        "--export",
-        choices=["csv", "json"],
-        required=True,
-        help="Output format.",
-    )
-    parser.add_argument(
-        "--output",
-        default="-",
-        help="Output file path. Use '-' for stdout (default).",
-    )
-    args = parser.parse_args()
-
-    config = load_config()
-    engine = init_database(config.database.url)
-
-    with get_session(engine) as session:
-        from src.models import Device
-
-        devices = session.query(Device).order_by(Device.mac_address).all()
-
-        import contextlib
-        import io
-
-        with contextlib.ExitStack() as stack:
-            if args.output == "-":
-                buf: io.StringIO | io.TextIOWrapper = io.StringIO()
-            else:
-                buf = stack.enter_context(
-                    open(args.output, "w", newline="", encoding="utf-8")  # noqa: SIM115  # NOSONAR — operator's own CLI path
-                )
-
-            if args.export == "csv":
-                writer = csv.DictWriter(buf, fieldnames=_EXPORT_CSV_FIELDS, extrasaction="ignore")
-                writer.writeheader()
-                for dev in devices:
-                    writer.writerow({f: sanitize_csv_value(getattr(dev, f, None) or "") for f in _EXPORT_CSV_FIELDS})
-            else:
-                rows = [{f: str(getattr(dev, f, None) or "") for f in _EXPORT_CSV_FIELDS} for dev in devices]
-                json.dump(rows, buf, indent=2, default=str)
-                buf.write("\n")
-
-            if args.output == "-":
-                print(buf.getvalue())  # type: ignore[union-attr]
-            else:
-                logger.info("Exported %d devices to %s", len(devices), args.output)
-
+#
 
 if __name__ == "__main__":
     main()

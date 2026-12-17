@@ -1,3 +1,4 @@
+{% include "device_policy.html" %}
 {% if presence.rows or presence.routers %}
 <section class="card" id="presence-evidence">
     <h2>Presence evidence</h2>
@@ -32,16 +33,6 @@
     {% elif presence.routers %}
     <p class="identity-detail">No departure window yet. It takes a positive observation followed by an offline report.</p>
     {% endif %}
-    {% if presence.rows %}
-    <table class="identity-table">
-        <thead><tr><th scope="col">Source</th><th scope="col">Last confirmed</th></tr></thead>
-        <tbody>
-        {% for source, at in presence.rows %}
-        <tr><td>{{ source }}</td><td>{{ at|local_time }}</td></tr>
-        {% endfor %}
-        </tbody>
-    </table>
-    {% endif %}
     {% if presence.confirmed %}
     <p class="identity-detail">Router latency uses the router’s own measurement time. The router reports no unit for this value. Net Sentry’s ping is measured separately. Repeated readings with the same timestamp do not extend presence.</p>
     {% endif %}
@@ -51,6 +42,13 @@
 {% if ble %}
 <section class="card" id="bluetooth-advertisement">
     <h2>Bluetooth advertisement</h2>
+    <h3>Privacy report · visible without pairing</h3>
+    <p>Nearby receivers can observe the address and signal strength.
+    {% if ble.address_type == 'public' %}A public address makes repeated sightings easy to link.{% else %}Even when addresses rotate, a distinctive combination of fields may link sightings.{% endif %}
+    {% if ble.companies or ble.services or ble.kinds %}The fields below may reveal a vendor or device function.{% endif %}
+    {% if ble.advertised_name %}At least one advertisement included a local name. A distinctive name can identify the accessory even after an address change.{% endif %}
+    {% if device.device_name %}The displayed name “{{ device.device_name }}” may be cached or assigned locally. Its broadcast is unverified.{% endif %}
+    This report excludes connected reads. Accessories can stay behind when their owners leave.</p>
     <div class="meta-grid" style="overflow-wrap:anywhere">
         <div class="meta-item"><span class="meta-label">Address type</span><span>{{ (ble.address_type or 'Unknown')|capitalize }}</span></div>
         {% if ble.companies %}
@@ -74,7 +72,7 @@
 <section class="card" id="ble-inspection" data-mac="{{ device.mac_address }}">
     <h2>Read device information</h2>
     <p>Connect once to <strong>{{ device.device_name or 'this device' }}</strong> at <code>{{ device.mac_address }}</code> to check its services, device information and battery. This may briefly interrupt a phone connection.</p>
-    <p class="identity-detail">No pairing requests or writes from Net Sentry. Cancel any system pairing prompt. Results may include a serial number and are not saved.</p>
+    <p class="identity-detail">No pairing requests or writes from Net Sentry. Cancel any system pairing prompt. Serial numbers are not saved. Only enrolled battery levels are retained.</p>
     <form>
         <label><input type="checkbox" required autocomplete="off"> I own this device or have permission to inspect it.</label>
         <button class="btn active" type="submit">Inspect BLE device</button>

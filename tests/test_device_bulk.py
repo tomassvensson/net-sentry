@@ -207,6 +207,8 @@ def test_bluetooth_inspection_of_the_selection(client, monkeypatch) -> None:
         if job["state"] == "completed":
             break
         asyncio.run(asyncio.sleep(0.01))
+    client.cookies.clear()
+    assert client.get("/api/v1/ble-inspection").status_code == 404
     assert job["results"] == [
         {
             "mac_address": BUDS,

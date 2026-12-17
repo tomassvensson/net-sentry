@@ -14,6 +14,11 @@
 {% include "demo_banner.html" %}
 <header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Internet</h1><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
 <main>
+    {% for box in vpn %}
+    <section class="card"><h2>{{ box.router }} · VPN peers</h2>
+    <p>Last poll {{ box.at|local_time }}. Remote connections do not count as local presence.</p>
+    {% if box.peers is none %}Status unknown · last poll is stale{% else %}{{ box.peers|join(", ") or "No active VPN peers" }}{% endif %}</section>
+    {% endfor %}
 {% if not routers %}
     <p>There is no router history yet.</p>
     {% if not configured %}

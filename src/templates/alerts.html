@@ -129,6 +129,8 @@
             {% endif %}
             {% if spec.note %}<p class="hint">{{ spec.note }}</p>{% endif %}
             <div class="row">
+                <label>History <select data-days><option value="1">24 hours</option><option value="7">7 days</option><option value="30">30 days</option></select></label>
+                <button type="button" data-preview>Preview frequency</button>
                 <button type="button" data-save>Save options</button>
                 <button type="button" data-test title="Sends a sample now via the channels chosen here, saved or not">Send test</button>
                 <button type="button" data-forget title="Forget what this alert has learned and start from the next scan">Forget what it learned</button>

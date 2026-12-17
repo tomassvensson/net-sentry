@@ -118,9 +118,9 @@
             buttons.forEach(item => { item.disabled = false; });
         }
     }
-    bar.addEventListener('click', event => {
+    bar.addEventListener('click', async event => {
         const button = event.target.closest('[data-bulk]');
-        if (button && total()) run(button.dataset.bulk, button);
+        if (button && total()) await run(button.dataset.bulk, button);
     });
 
     // Bluetooth results: polled while the job runs, kept only in this dialog.

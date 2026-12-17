@@ -41,6 +41,7 @@
         {% endif %}
     </td>
     <td class="time-ago">
+        {% set live = item.device|presence_decision %}<small title="{{ live.reason }}">{{ live.label }}</small><br>
         {% if item.window %}<time class="compact-age" datetime="{{ item.window.last_seen|iso_utc }}" data-local-title title="{{ item.window.last_seen|time_marker }}">{{ item.window.last_seen.strftime('%Y-%m-%d %H:%M') }}</time>{% else %}-{% endif %}
     </td>
     <td class="time-ago">

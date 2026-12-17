@@ -34,6 +34,7 @@ class Device(Base):
     hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
     ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
     observations: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    preferences: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     ble_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     ping_rtt_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
     ping_rtt_upper_bound: Mapped[bool | None] = mapped_column(nullable=True)
@@ -510,3 +511,17 @@ class RadioEvent(Base):
     reported_time: Mapped[str | None] = mapped_column(String(80), nullable=True)
     channel: Mapped[int | None] = mapped_column(Integer, nullable=True)
     message: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class BatterySample(Base):
+    __tablename__ = "battery_samples"
+    mac_address: Mapped[str] = mapped_column(String(17), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    level: Mapped[int] = mapped_column(Integer)
+
+
+class VpnSnapshot(Base):
+    __tablename__ = "vpn_snapshots"
+    router: Mapped[str] = mapped_column(String(128), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime)
+    peers: Mapped[list[str]] = mapped_column(JSON)

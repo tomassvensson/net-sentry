@@ -137,6 +137,19 @@
             }
             showActive();
         });
+        const preview = card.querySelector('[data-preview]');
+        preview.addEventListener('click', async () => {
+            const days = Number(card.querySelector('[data-days]').value);
+            preview.disabled = true;
+            const result = await send(card, 'Preview alert', path + '/preview', 'POST', {options: options(card), days});
+            preview.disabled = false;
+            if (!result) return;
+            const mode = result.replay ? 'Dry run with fresh alert memory' : 'Recorded history';
+            const frequency = result.samples
+                ? result.total + ' alerts · ' + result.per_day + '/day over ' + days + ' day(s) · ' + result.samples + ' records'
+                : 'No records in this period';
+            say(card, [mode, frequency, result.note, ...result.latest, 'Nothing sent or saved.'].join(' · '), true);
+        });
         card.querySelector('[data-save]').addEventListener('click', async () => {
             const body = settings();
             if (!body) return;
