@@ -11,6 +11,7 @@
     <title>Net Sentry Device Tracker</title>
     <link rel="icon" href="data:,">
     {% include "page_assets.html" %}
+    <style>{{ static_text('css/filters.css') }}</style>
     <style>
         :root {
             --bg: #1a1a2e;
@@ -246,6 +247,7 @@
                 <span title="Estimate. The table refreshes every 30 seconds, but waits while you use it: until the pointer leaves it, or after a minute without activity.">Next refresh: <time id="table-next-refresh">…</time></span>
             </p>
         </div>
+        {% include "device_filter.html" %}
         <div class="table-scroll" role="region" aria-label="Devices">
         <table>
             <thead>
@@ -267,12 +269,12 @@
                         ('port_scan', 'Port scan', 'Sort by scan availability and pending requests', 'asc')
                     ] %}
                     {% set next_order = ('desc' if order == 'asc' else 'asc') if sort == key else initial_order %}
-                    <th{% if key == 'signal' %} class="device-signal"{% elif key in ('status', 'ip', 'type', 'last_seen', 'first_seen', 'ping_loss') %} class="narrow"{% endif %} scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == key else 'none' }}"><a class="sort-link" href="/?sort={{ key }}&amp;order={{ next_order }}" title="{{ description }}"{% if key == 'status' %} aria-label="ST: status"{% endif %}>{{ label }}{% if sort == key %}&nbsp;{{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>
+                    <th{% if key == 'signal' %} class="device-signal"{% elif key in ('status', 'ip', 'type', 'last_seen', 'first_seen', 'ping_loss') %} class="narrow"{% endif %} scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == key else 'none' }}"><a class="sort-link" href="/?{{ filter_prefix }}sort={{ key }}&amp;order={{ next_order }}" title="{{ description }}"{% if key == 'status' %} aria-label="ST: status"{% endif %}>{{ label }}{% if sort == key %}&nbsp;{{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>
                     {% endfor %}
                 </tr>
             </thead>
             <tbody id="device-table-body"
-                   data-refresh-url="/api/v1/devices-table?page={{ page }}&amp;sort={{ sort }}&amp;order={{ order }}">
+                   data-refresh-url="/api/v1/devices-table?{{ filter_prefix }}page={{ page }}&amp;sort={{ sort }}&amp;order={{ order }}">
                 {% include "devices_table.html" %}
             </tbody>
         </table>
@@ -334,6 +336,7 @@
     </script>
 <script src="/static/js/port-scan.js" defer></script>
 <script src="/static/js/dashboard.js" defer></script>
+<script src="/static/js/filters.js" defer></script>
 <script src="/static/js/status-picker.js" defer></script>
 </body>
 </html>

@@ -1567,3 +1567,53 @@ def test_internet_history_and_prioritization(page: Page, base_url: str) -> None:
             for model in (LineSample, WifiSample, TrafficHour, PriorityPeriod):
                 session.query(model).filter_by(router=router).delete()
             session.query(Device).filter_by(mac_address=mac).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_filter_save_and_open_with_default(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, SavedFilter
+
+    with get_session(_engine) as session:
+        for index, status in enumerate(("family", "family", "guest")):
+            session.add(
+                Device(
+                    mac_address=f"02:F1:17:E2:00:{index:02X}",
+                    device_type="network",
+                    device_name=f"Filter test {index}",
+                    trust_status=status,
+                )
+            )
+    try:
+        page.goto(base_url + "/?show=all")
+        page.get_by_role("searchbox", name="Search").fill("filter test")
+        page.keyboard.press("Enter")
+        expect(page.locator(".filter-result")).to_contain_text("Showing 3 of")
+        page.locator("summary", has_text="Status").click()
+        page.get_by_role("checkbox", name="Family").check()
+        page.locator(".filter-result").click()  # closing the list applies it
+        expect(page.locator(".filter-result")).to_contain_text("Showing 2 of")
+        expect(page.locator("#device-table-body tr")).to_have_count(2)
+
+        page.get_by_text("Save filter…").click()
+        page.get_by_role("textbox", name="Name").fill("Family test")
+        page.get_by_role("checkbox", name="Open the table with this filter").check()
+        page.get_by_role("button", name="Save", exact=True).click()
+        expect(page.locator("#saved-filter")).to_contain_text("Family test ★ default")
+
+        page.goto(base_url)
+        expect(page).to_have_url(re.compile(r"q=filter\+test&status=family$"))
+        page.get_by_role("link", name="Clear filter").click()
+        expect(page.locator(".filter-result")).to_contain_text("Showing all")
+        page.get_by_role("button", name="Stop opening with this").wait_for(state="hidden")
+        page.locator("#saved-filter").select_option(label="Family test ★ default")
+        page.get_by_role("button", name="Stop opening with this").click()
+        expect(page.locator("#saved-filter")).not_to_contain_text("★ default")
+        page.goto(base_url)
+        expect(page.locator(".filter-result")).to_contain_text("Showing all")
+    finally:
+        with get_session(_engine) as session:
+            session.query(SavedFilter).delete()
+            session.query(Device).filter(Device.mac_address.like("02:F1:17:E2:00:%")).delete(synchronize_session=False)

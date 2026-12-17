@@ -347,7 +347,7 @@ class TestAlembicMigrationsPostgres:
 
 
 # ---------------------------------------------------------------------------
-# Ping history on PostgreSQL
+# Ping history and device filters on PostgreSQL
 # ---------------------------------------------------------------------------
 
 
@@ -401,3 +401,29 @@ class TestPostgresPingHistory:
             assert pings.compact(session, now) == 2
             session.commit()
             assert sorted((row.seconds, row.attempts) for row in session.query(PingSample)) == [(300, 1), (3600, 2)]
+
+
+class TestPostgresDeviceFilter:
+    @pytest.mark.timeout(120)
+    def test_filter_query(self, pg_engine) -> None:
+        from datetime import datetime
+
+        from sqlalchemy.orm import Session
+
+        from src.device_filter import DeviceFilter
+        from src.models import Device
+
+        with Session(pg_engine) as session:
+            session.add(
+                Device(mac_address="02:00:5E:00:00:41", device_type="network", device_name="TV_1", open_ports="")
+            )
+            session.add(Device(mac_address="02:00:5E:00:00:42", device_type="bluetooth", vendor="Simulated"))
+            session.commit()
+            query = session.query(Device, Device)  # the second entity stands in for the latest window
+            found = DeviceFilter.from_query_string("q=-simulated+tv_&ports=none&ip=no&category=unknown")
+
+            class Latest:
+                first_seen = last_seen = Device.updated_at
+
+            names = [device.device_name for device, _ in found.apply(query, Latest, datetime.now()).all()]
+            assert names == ["TV_1"]

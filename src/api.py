@@ -79,6 +79,9 @@ from src.auth import (
 from src.categorizer import CATEGORY_LABELS, get_category_icon, get_category_label
 from src.database import get_session, init_database, purge_old_windows
 from src.device_addresses import addresses_by_mac, shown_addresses
+from src.device_filter import DeviceFilter
+from src.device_filter import options as filter_options
+from src.device_filter import requested as filter_requested
 from src.device_status import TRUST_STATUSES, TrustStatusKey, get_trust_status
 from src.events.catalogue import (
     ARP_SPOOFING,
@@ -107,6 +110,7 @@ from src.models import (
     PresenceWatch,
     RadioCapture,
     RadioEvent,
+    SavedFilter,
     VisibilityWindow,
 )
 from src.nearby_notifications import ANY_DEVICE, create_nearby_test, display_name, is_muted
@@ -200,6 +204,8 @@ templates.env.filters["time_marker"] = _time_marker
 templates.env.filters["epoch"] = lambda value: _utc_value(value).timestamp()
 templates.env.filters["iso_utc"] = lambda value: _utc_value(value).isoformat()
 templates.env.filters["port_label"] = lambda port: port.label
+
+
 templates.env.globals["TRUST_STATUSES"] = TRUST_STATUSES
 
 # Module-level engine reference (set during lifespan)
@@ -1770,7 +1776,7 @@ def _ping_loss_order(model: type[Device] | type[VisibilityWindow], order: str) -
     return ((model.ping_attempts > 0).desc(), loss.asc() if order == "asc" else loss.desc(), model.id.asc())
 
 
-def _ip_sorted_page(session: Session, page: int, order: str) -> list[int]:
+def _ip_sorted_page(session: Session, query: Any, page: int, order: str) -> list[int]:
     """Device ids of one page in numeric address order: IPv4, then IPv6, then missing or invalid addresses.
 
     Sorted here because SQLite has no address type, and as text 192.0.2.10 comes before 192.0.2.2.
@@ -1778,7 +1784,7 @@ def _ip_sorted_page(session: Session, page: int, order: str) -> list[int]:
     valid: list[tuple[int, int, int]] = []
     unknown: list[int] = []
     stored = addresses_by_mac(session)
-    devices = session.query(Device.id, Device.mac_address, Device.ip_address).filter(_NOT_MERGED).order_by(Device.id)
+    devices = query.with_entities(Device.id, Device.mac_address, Device.ip_address).order_by(Device.id)
     for device_id, mac, primary in devices:
         try:
             address = ip_address(shown_addresses(primary, stored.get(mac, [])).first or "")
@@ -1792,21 +1798,18 @@ def _ip_sorted_page(session: Session, page: int, order: str) -> list[int]:
     return ([item[2] for item in valid] + unknown)[start : start + _DASHBOARD_PAGE_SIZE]
 
 
-def _dashboard_context(session: Session, page: int, sort: str, order: str) -> dict[str, Any]:
-    """Share ordering and pagination between full-page and fragment rendering."""
+def _dashboard_context(
+    session: Session, page: int, sort: str, order: str, device_filter: DeviceFilter | None = None
+) -> dict[str, Any]:
+    """Share filtering, ordering and pagination between full-page and fragment rendering."""
+    device_filter = device_filter or DeviceFilter()
+    now = datetime.now(UTC)
     total = session.query(func.count(Device.id)).filter(_NOT_MERGED).scalar() or 0
-    latest = aliased(VisibilityWindow)
-    latest_id = (
-        select(VisibilityWindow.id)
-        .where(VisibilityWindow.mac_address == Device.mac_address)
-        .order_by(VisibilityWindow.last_seen.desc(), VisibilityWindow.id.desc())
-        .limit(1)
-        .correlate(Device)
-        .scalar_subquery()
-    )
-    query = session.query(Device, latest).outerjoin(latest, latest.id == latest_id).filter(_NOT_MERGED)
+    base, latest = _devices_with_latest(session)
+    query = device_filter.apply(base, latest, now)
+    shown = query.order_by(None).count()
     if sort == "ip":
-        ids = _ip_sorted_page(session, page, order)
+        ids = _ip_sorted_page(session, query, page, order)
         position = {device_id: index for index, device_id in enumerate(ids)}
         devices = sorted(query.filter(Device.id.in_(ids)).all(), key=lambda row: position[row[0].id])
     else:
@@ -1819,7 +1822,6 @@ def _dashboard_context(session: Session, page: int, sort: str, order: str) -> di
         devices = query.order_by(*ordering).offset((page - 1) * _DASHBOARD_PAGE_SIZE).limit(_DASHBOARD_PAGE_SIZE).all()
     macs = [device.mac_address for device, _ in devices]
     stored = addresses_by_mac(session, macs)
-    now = datetime.now(UTC)
     # Decide across the whole dashboard, so pagination cannot hide a second AP.
     wifi_now = history.current_wifi(session, None, now)
     probe_now = history.current_probe_signal(session, macs, now)
@@ -1833,18 +1835,39 @@ def _dashboard_context(session: Session, page: int, sort: str, order: str) -> di
         }
         for device, window in devices
     ]
+    has_default = session.query(SavedFilter.id).filter_by(is_default=True).first() is not None
+    filter_query = device_filter.query_string() or ("show=all" if has_default else "")
     return {
         "total_devices": total,
+        "shown_devices": shown,
         "devices": rows,
         "show_ap_names": len({sample.via for sample in wifi_now.values() if sample.via}) > 1,
         "page": page,
-        "pages": (total + _DASHBOARD_PAGE_SIZE - 1) // _DASHBOARD_PAGE_SIZE,
+        "pages": (shown + _DASHBOARD_PAGE_SIZE - 1) // _DASHBOARD_PAGE_SIZE,
+        "device_filter": device_filter,
+        # Prefix for the table's own links, so sorting and paging keep the filter.
+        "filter_prefix": filter_query + "&" if filter_query else "",
         "sort": sort,
         "order": order,
         "loss_sort_order": "asc" if sort == "ping_loss" and order == "desc" else "desc",
         "now": datetime.now(UTC),
         "watched_macs": {mac for (mac,) in session.query(PresenceWatch.mac_address).all()},
     }
+
+
+def _devices_with_latest(session: Session) -> tuple[Any, Any]:
+    """Devices that are not merged into another, each with its latest visibility window (or None)."""
+    latest = aliased(VisibilityWindow)
+    latest_id = (
+        select(VisibilityWindow.id)
+        .where(VisibilityWindow.mac_address == Device.mac_address)
+        .order_by(VisibilityWindow.last_seen.desc(), VisibilityWindow.id.desc())
+        .limit(1)
+        .correlate(Device)
+        .scalar_subquery()
+    )
+    query = session.query(Device, latest).outerjoin(latest, latest.id == latest_id).filter(_NOT_MERGED)
+    return query, latest
 
 
 def _device_column_order(latest: Any, sort: str, order: str) -> tuple[Any, ...]:
@@ -1906,8 +1929,8 @@ def dashboard(
     order: Literal["asc", "desc"] = "desc",
     session: DbSession = None,  # type: ignore[assignment]
     _user: UiAuthUser = None,
-) -> HTMLResponse:
-    """Render the live dashboard.
+) -> StarletteResponse:
+    """Render the live dashboard, filtered as asked or by the saved default filter.
 
     Args:
         request: FastAPI request.
@@ -1916,10 +1939,23 @@ def dashboard(
     Returns:
         Rendered HTML dashboard.
     """
+    if not filter_requested(request.query_params):
+        default = session.query(SavedFilter).filter_by(is_default=True).first()
+        if default is not None and (query := DeviceFilter.from_query_string(default.query).query_string()):
+            ordering = "" if sort == "recent" and order == "desc" else f"&sort={sort}&order={order}"
+            return RedirectResponse(url=f"/?{query}{ordering}", status_code=303)
+    device_filter = DeviceFilter.from_params(request.query_params)
+    saved = session.query(SavedFilter).order_by(func.lower(SavedFilter.name)).all()
     return templates.TemplateResponse(
         request=request,
         name="dashboard.html",
-        context={**_dashboard_context(session, page, sort, order), "auth_enabled": is_auth_enabled()},
+        context={
+            **_dashboard_context(session, page, sort, order, device_filter),
+            "auth_enabled": is_auth_enabled(),
+            "filter_options": filter_options(session),
+            "saved_filters": saved,
+            "current_saved": next((f for f in saved if f.query == device_filter.query_string()), None),
+        },
     )
 
 
@@ -1945,8 +1981,106 @@ def devices_table_fragment(
     return templates.TemplateResponse(
         request=request,
         name="devices_table.html",
-        context=_dashboard_context(session, page, sort, order),
+        context=_dashboard_context(session, page, sort, order, DeviceFilter.from_params(request.query_params)),
     )
+
+
+# ---------------------------------------------------------------------------
+# Saved filters of the device table
+# ---------------------------------------------------------------------------
+class SavedFilterIn(BaseModel):
+    """A filter to save; an existing name is overwritten."""
+
+    name: str = Field(min_length=1, max_length=80)
+    query: str = Field(max_length=2000)
+    default: StrictBool = False
+
+
+class SavedFilterUpdate(BaseModel):
+    """Make a saved filter the default, or stop it being the default."""
+
+    default: StrictBool
+
+
+def _serialize_filter(saved: SavedFilter) -> dict[str, Any]:
+    return {"id": saved.id, "name": saved.name, "query": saved.query, "default": saved.is_default}
+
+
+def _make_default(session: Session, saved: SavedFilter, default: bool) -> None:
+    if default:
+        session.query(SavedFilter).filter(SavedFilter.id != saved.id).update({"is_default": False})
+    saved.is_default = default
+
+
+@v1.get("/filters")
+def list_saved_filters(
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> list[dict[str, Any]]:
+    """The saved filters of the device table, by name."""
+    return [_serialize_filter(f) for f in session.query(SavedFilter).order_by(func.lower(SavedFilter.name))]
+
+
+@v1.post("/filters", responses={422: {"description": "Empty name or filter"}})
+@limiter.limit("60/minute")
+def save_filter(
+    request: Request,
+    body: SavedFilterIn,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Save the filter under a name; saving under an existing name replaces that filter."""
+    name = " ".join(body.name.split())
+    query = DeviceFilter.from_query_string(body.query).query_string()
+    if not name:
+        raise HTTPException(status_code=422, detail="Give the filter a name.")
+    if not query:
+        raise HTTPException(status_code=422, detail="Choose something to filter before saving.")
+    saved = session.query(SavedFilter).filter(func.lower(SavedFilter.name) == name.lower()).first()
+    if saved is None:
+        saved = SavedFilter(name=name, query=query)
+        session.add(saved)
+    saved.name, saved.query = name, query
+    session.flush()
+    if body.default:
+        _make_default(session, saved, True)
+    session.commit()
+    return _serialize_filter(saved)
+
+
+@v1.patch("/filters/{filter_id}", responses={404: {"description": "Filter not found"}})
+@limiter.limit("60/minute")
+def update_saved_filter(
+    request: Request,
+    filter_id: int,
+    body: SavedFilterUpdate,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Make the filter the one the device table opens with, or not."""
+    saved = session.get(SavedFilter, filter_id)
+    if saved is None:
+        raise HTTPException(status_code=404, detail="Filter not found")
+    _make_default(session, saved, body.default)
+    session.commit()
+    return _serialize_filter(saved)
+
+
+@v1.delete("/filters/{filter_id}", responses={404: {"description": "Filter not found"}})
+@limiter.limit("60/minute")
+def delete_saved_filter(
+    request: Request,
+    filter_id: int,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, int]:
+    """Delete a saved filter."""
+    saved = session.get(SavedFilter, filter_id)
+    if saved is None:
+        raise HTTPException(status_code=404, detail="Filter not found")
+    session.delete(saved)
+    session.commit()
+    return {"deleted": filter_id}
 
 
 # ---------------------------------------------------------------------------

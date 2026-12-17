@@ -392,6 +392,18 @@ class WifiSample(Base):
     )
 
 
+class SavedFilter(Base):
+    """A named filter of the device table; at most one is the default the table opens with."""
+
+    __tablename__ = "saved_filters"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    query: Mapped[str] = mapped_column(Text, nullable=False)  # canonical query string, see src/device_filter.py
+    is_default: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+
+
 class PingSample(Base):
     """A device's pings in one interval: 5 minutes, merged into hours after a week (src/history/pings.py)."""
 

@@ -604,6 +604,9 @@ def _seed_demo_addresses(session: Session, dataset: dict[str, Any]) -> None:
 # Changes that only touch the throwaway demo database stay enabled so the UI can be tried out.
 _ALLOWED_DEMO_CHANGES = (
     ("PATCH", re.compile(r"/api/v1/devices/[^/]+/status")),
+    ("POST", re.compile(r"/api/v1/filters")),
+    ("PATCH", re.compile(r"/api/v1/filters/\d+")),
+    ("DELETE", re.compile(r"/api/v1/filters/\d+")),
     ("PUT", re.compile(r"/api/v1/devices/[^/]+/watch")),
     ("DELETE", re.compile(r"/api/v1/devices/[^/]+/watch")),
     ("POST", re.compile(r"/api/v1/notifications/read")),
