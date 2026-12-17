@@ -35,6 +35,7 @@
         db: value => number(value) + ' dB',
         dbm: value => number(value) + ' dBm',
         ms: value => number(value) + ' ms',
+        seconds: value => number(value) + ' s',
         percent: value => number(value) + ' %',
         count: value => scaled(value, ['', 'k', 'M', 'G']).trim(),
     };
@@ -333,7 +334,8 @@
             .map(([time, values]) => [when(time), ...values.map(value => (value === null ? '–' : formats[spec.format](value)))]), wasOpen);
     }
 
-    /* Rows of periods on one time axis. rows: [{label, hint, color, kind, spans: [[start, end]]}] */
+    /* Rows of periods on one time axis. rows: [{label, hint, color, kind, spans: [[start, end, kind?, color?]]}];
+     * a span's own kind and color win over the row's. columns: headings of the table (default: device, priority). */
     function periods(host, spec) {
         if (host.stopChart) host.stopChart();
         const wasOpen = Boolean(host.querySelector('.chart-table[open]'));
@@ -360,16 +362,18 @@
                 label.textContent = row.label.length > room ? row.label.slice(0, room - 1) + '…' : row.label;
                 svg('title', {}, label).textContent = row.hint;
                 svg('line', {x1: left, x2: right, y1: middle, y2: middle, class: 'chart-grid'}, root);
-                row.spans.forEach(([since, until]) => {
+                row.spans.forEach(([since, until, spanKind, spanColor]) => {
+                    const kind = spanKind || row.kind;
+                    const color = spanColor || row.color;
                     const from = x(Date.parse(since));
                     const wide = Math.max(4, x(Date.parse(until)) - from);
                     const bar = svg('rect', {
                         x: Math.min(from, right - wide), y: middle - 7, width: wide, height: 14, rx: 4, tabindex: 0,
-                        class: 'chart-span', style: `fill:var(--${row.color})`,
-                        'aria-label': `${row.hint}, ${row.kind}: ${when(since)} to ${when(until)}`,
+                        class: 'chart-span', style: `fill:var(--${color})`,
+                        'aria-label': `${row.hint}, ${kind}: ${when(since)} to ${when(until)}`,
                     }, root);
                     const show = () => tooltip(plot, from, middle + 10, row.hint, [
-                        {name: row.kind, color: row.color, value: duration((Date.parse(until) - Date.parse(since)) / 1000)},
+                        {name: kind, color, value: duration((Date.parse(until) - Date.parse(since)) / 1000)},
                         {name: 'start', value: when(since)},
                         {name: 'end', value: when(until)},
                     ]);
@@ -380,9 +384,173 @@
             timeAxis(root, start, end, x, height - PAD.bottom, width);
             plot.replaceChildren(root);
         });
-        tableView(host, ['Device', 'Priority', 'From', 'To'], () => spec.rows.flatMap(row =>
-            row.spans.map(([since, until]) => [row.hint, row.kind, when(since), when(until)])), wasOpen);
+        tableView(host, spec.columns || ['Device', 'Priority', 'From', 'To'], () => spec.rows.flatMap(row =>
+            row.spans.map(([since, until, kind]) => [row.hint, kind || row.kind, when(since), when(until)])), wasOpen);
     }
 
-    window.NetSentryCharts = {render, periods, formats, duration, number, when};
+    /* A grid of values, e.g. weekdays by hours. values: rows of numbers or null; darker = more. */
+    function heatmap(host, spec) {
+        if (host.stopChart) host.stopChart();
+        const wasOpen = Boolean(host.querySelector('.chart-table[open]'));
+        const plot = frame(host, spec);
+        const format = formats[spec.format];
+        const all = spec.values.flat().filter(value => value !== null);
+        if (!all.length) {
+            plot.append(html('p', 'chart-empty', spec.empty || 'No data in this period.'));
+            host.stopChart = null;
+            return;
+        }
+        const high = Math.max(...all) || 1;
+        const rows = spec.rows.length;
+        const columns = spec.columns.length;
+        const cellHeight = 22;
+        const top = 4;
+        const height = top + rows * cellHeight + PAD.bottom;
+        plot.style.height = height + 'px';
+        let chosen = [0, 0];
+        host.stopChart = observe(plot, width => {
+            const left = 40;
+            const cell = (width - left - PAD.right) / columns;
+            const root = svg('svg', {
+                width, height, viewBox: `0 0 ${width} ${height}`, tabindex: 0, role: 'img',
+                'aria-label': spec.title + '. Arrow keys read the values; a table follows.',
+            });
+            const cells = [];
+            spec.values.forEach((line, row) => {
+                svg('text', {x: 0, y: top + row * cellHeight + 15, class: 'chart-tick'}, root).textContent = spec.rows[row];
+                line.forEach((value, column) => {
+                    const share = value === null ? 0 : Math.round(8 + 87 * value / high);
+                    const rect = svg('rect', {
+                        x: left + column * cell + 1, y: top + row * cellHeight + 1, width: Math.max(1, cell - 2), height: cellHeight - 2, rx: 3,
+                        class: value === null ? 'chart-heat empty' : 'chart-heat',
+                        style: value === null ? '' : `fill:color-mix(in srgb, var(--${spec.color || 'chart-down'}) ${share}%, var(--chart-surface))`,
+                    }, root);
+                    cells.push(rect);
+                });
+            });
+            const every = cell < 18 ? 3 : 1;
+            spec.columns.forEach((label, column) => {
+                if (column % every) return;
+                svg('text', {x: left + column * cell + cell / 2, y: top + rows * cellHeight + 15, 'text-anchor': 'middle', class: 'chart-tick'}, root).textContent = label;
+            });
+            const focus = svg('rect', {class: 'chart-heat-focus', visibility: 'hidden', rx: 3}, root);
+            const show = (row, column) => {
+                chosen = [Math.max(0, Math.min(rows - 1, row)), Math.max(0, Math.min(columns - 1, column))];
+                const [r, c] = chosen;
+                Object.entries({x: left + c * cell, y: top + r * cellHeight, width: cell, height: cellHeight}).forEach(([k, v]) => focus.setAttribute(k, v));
+                focus.setAttribute('visibility', 'visible');
+                const value = spec.values[r][c];
+                tooltip(plot, left + c * cell + cell / 2, top + (r + 1) * cellHeight, `${spec.rows[r]} ${spec.columns[c]}`,
+                    [{name: spec.unit || '', value: value === null ? 'no data' : format(value)}]);
+            };
+            const hide = () => { focus.setAttribute('visibility', 'hidden'); hideTip(plot); };
+            root.addEventListener('pointermove', event => {
+                const box = root.getBoundingClientRect();
+                const column = Math.floor((event.clientX - box.left - left) / cell);
+                const row = Math.floor((event.clientY - box.top - top) / cellHeight);
+                if (column < 0 || column >= columns || row < 0 || row >= rows) hide();
+                else show(row, column);
+            });
+            root.addEventListener('pointerleave', hide);
+            root.addEventListener('focus', () => show(...chosen));
+            root.addEventListener('blur', hide);
+            root.addEventListener('keydown', event => {
+                const [r, c] = chosen;
+                const move = {ArrowLeft: [r, c - 1], ArrowRight: [r, c + 1], ArrowUp: [r - 1, c], ArrowDown: [r + 1, c]};
+                if (event.key === 'Escape') hide();
+                if (!(event.key in move)) return;
+                event.preventDefault();
+                show(...move[event.key]);
+            });
+            plot.replaceChildren(root);
+        });
+        tableView(host, ['', ...spec.columns], () => spec.values.map((line, row) =>
+            [spec.rows[row], ...line.map(value => (value === null ? '–' : format(value)))]), wasOpen);
+    }
+
+    /* Points on two numeric axes. points: [{x, y, size, label}]; bigger dots stand for more readings. */
+    function scatter(host, spec) {
+        if (host.stopChart) host.stopChart();
+        const wasOpen = Boolean(host.querySelector('.chart-table[open]'));
+        const plot = frame(host, spec);
+        plot.style.height = HEIGHT + 'px';
+        const points = spec.points.filter(point => point.x !== null && point.y !== null).sort((a, b) => a.x - b.x);
+        if (!points.length) {
+            plot.append(html('p', 'chart-empty', spec.empty || 'No data in this period.'));
+            host.stopChart = null;
+            return;
+        }
+        const xFormat = formats[spec.x.format];
+        const yFormat = formats[spec.y.format];
+        const biggest = Math.max(...points.map(point => point.size || 1));
+        host.stopChart = observe(plot, width => {
+            const xs = points.map(point => point.x);
+            const ys = points.map(point => point.y);
+            const xTicks = ticks(Math.min(...xs) - 1, Math.max(...xs) + 1, true);
+            const yTicks = ticks(spec.y.zero ? 0 : Math.min(...ys), Math.max(...ys) || 1, false);
+            const [xLow, xHigh] = [xTicks[0], xTicks[xTicks.length - 1]];
+            const [yLow, yHigh] = [yTicks[0], yTicks[yTicks.length - 1]];
+            const right = width - PAD.right;
+            const bottom = HEIGHT - PAD.bottom;
+            const x = value => PAD.left + (value - xLow) / ((xHigh - xLow) || 1) * (right - PAD.left);
+            const y = value => bottom - (value - yLow) / ((yHigh - yLow) || 1) * (bottom - PAD.top);
+            const root = svg('svg', {
+                width, height: HEIGHT, viewBox: `0 0 ${width} ${HEIGHT}`, tabindex: 0, role: 'img',
+                'aria-label': spec.title + '. Arrow keys read the points; a table follows.',
+            });
+            yTicks.forEach(value => {
+                svg('line', {x1: PAD.left, x2: right, y1: y(value), y2: y(value), class: 'chart-grid'}, root);
+                svg('text', {x: PAD.left - 6, y: y(value) + 4, 'text-anchor': 'end', class: 'chart-tick'}, root).textContent = yFormat(value);
+            });
+            const every = Math.ceil(xTicks.length / Math.max(2, Math.floor(width / 70)));
+            xTicks.forEach((value, index) => {
+                if (index % every) return;
+                svg('text', {x: x(value), y: bottom + 17, 'text-anchor': 'middle', class: 'chart-tick'}, root).textContent = xFormat(value);
+            });
+            points.forEach(point => {
+                const radius = 2.5 + 4.5 * Math.sqrt((point.size || 1) / biggest);
+                svg('circle', {cx: x(point.x), cy: y(point.y), r: radius, class: 'chart-point', style: `fill:var(--${spec.color || 'chart-down'})`}, root);
+            });
+            const ring = svg('circle', {r: 8, class: 'chart-point-focus', visibility: 'hidden'}, root);
+            let chosen = 0;
+            const show = index => {
+                chosen = Math.max(0, Math.min(points.length - 1, index));
+                const point = points[chosen];
+                ring.setAttribute('cx', x(point.x));
+                ring.setAttribute('cy', y(point.y));
+                ring.setAttribute('visibility', 'visible');
+                const lines = [{name: spec.x.label, value: xFormat(point.x)}, {name: spec.y.label, value: yFormat(point.y)}];
+                if (point.size > 1) lines.push({name: spec.sizeLabel || 'readings', value: String(point.size)});
+                tooltip(plot, x(point.x), PAD.top, point.label || '', lines);
+            };
+            const hide = () => { ring.setAttribute('visibility', 'hidden'); hideTip(plot); };
+            root.addEventListener('pointermove', event => {
+                const box = root.getBoundingClientRect();
+                const px = event.clientX - box.left;
+                const py = event.clientY - box.top;
+                let best = 0;
+                let distance = Infinity;
+                points.forEach((point, index) => {
+                    const d = (x(point.x) - px) ** 2 + (y(point.y) - py) ** 2;
+                    if (d < distance) { distance = d; best = index; }
+                });
+                if (distance > 900) hide(); else show(best);
+            });
+            root.addEventListener('pointerleave', hide);
+            root.addEventListener('focus', () => show(chosen));
+            root.addEventListener('blur', hide);
+            root.addEventListener('keydown', event => {
+                const move = {ArrowLeft: chosen - 1, ArrowRight: chosen + 1, Home: 0, End: points.length - 1};
+                if (event.key === 'Escape') hide();
+                if (!(event.key in move)) return;
+                event.preventDefault();
+                show(move[event.key]);
+            });
+            plot.replaceChildren(root);
+        });
+        tableView(host, [...(points.some(point => point.label) ? ['Device'] : []), spec.x.label, spec.y.label, spec.sizeLabel || 'Readings'],
+            () => points.map(point => [...(points.some(p => p.label) ? [point.label || ''] : []), xFormat(point.x), yFormat(point.y), String(point.size || 1)]), wasOpen);
+    }
+
+    window.NetSentryCharts = {render, periods, heatmap, scatter, formats, duration, number, when};
 })();

@@ -271,6 +271,7 @@ class HistoryRecorder:
             with get_session(engine) as session:
                 pings.purge(session, days, now)
                 pings.compact(session, now)
+                pings.purge_scans(session, now)
         except Exception:
             logger.exception("Could not merge or purge old ping history.")
 

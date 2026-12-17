@@ -40,6 +40,7 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 | **Device identification** | Names, OS and model for devices with private (randomized) MACs: router client lists (FRITZ!Box, ASUS/ZenWiFi), DHCP requests, router DNS, mDNS, LLMNR, NetBIOS, WS-Discovery, open ports and ping TTL; see [device identification](docs/device-identification.md) |
 | **Synthetic development data** | Hardware-free UI demo and collector replay; see [synthetic examples](examples/synthetic/README.md) |
 | **Device table filters** | Search and filter the table (status, type, category, last seen, ports, address, notifications); save filters by name and pick one to open the table with |
+| **Statistics** | Devices around over time, weekly heatmaps, signal vs ping and loss, worst connections, Wi-Fi roaming, busiest devices and scanner health |
 | **Bulk actions** | Select devices in the table to hide them until they appear again, delete them with their history, or scan ports or Bluetooth info together |
 | **Ping history** | Ping time and packet loss over time on each device's page |
 | **Visibility windows** | Only start/end of each presence window is stored (efficient, not every ping) |

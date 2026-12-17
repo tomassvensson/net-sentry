@@ -426,6 +426,21 @@ class PingSample(Base):
     __table_args__ = (Index("ix_ping_samples_seconds_at", "seconds", "at"),)  # for merging and purging
 
 
+class ScanSample(Base):
+    """One scan cycle of the collector: how long it took, what it found and which scanners failed."""
+
+    __tablename__ = "scan_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)  # when the cycle started, UTC
+    duration_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    wifi: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # results per scanner
+    bluetooth: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    network: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Scanner name -> reason, for the scanners that failed in this cycle.
+    failures: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+
+
 class TrafficCounter(Base):
     """The last reading of a byte counter; ``subject`` is a MAC, or "*" for the router's total."""
 

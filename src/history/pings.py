@@ -1,4 +1,4 @@
-"""Ping history: one row per device and 5 minutes, merged into one row per hour after a week.
+"""Ping history: one row per device and 5 minutes, merged into one row per hour after a week; and scan cycles.
 
 At one scan a minute, a pinged device takes 288 rows a day for the last week and 24 a day before that, instead of
 1440 a day with one row per scan.
@@ -13,12 +13,13 @@ from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from src.models import PingSample
+from src.models import PingSample, ScanSample
 from src.presence_calendar import as_naive_utc, as_utc
 
 FINE = 300
 COARSE = 3600
 FINE_FOR = timedelta(days=7)
+SCANS_FOR = timedelta(days=90)
 
 
 def interval_start(at: datetime, seconds: int) -> datetime:
@@ -149,3 +150,25 @@ def purge(session: Session, days: int, now: datetime) -> None:
     if days:
         cutoff = as_naive_utc(as_utc(now)) - timedelta(days=days)
         session.query(PingSample).filter(PingSample.at < cutoff).delete(synchronize_session=False)
+
+
+def record_scan(
+    session: Session, at: datetime, duration: float, counts: dict[str, int], failures: dict[str, str]
+) -> None:
+    """Keep one scan cycle for the scanner health charts."""
+    session.add(
+        ScanSample(
+            at=as_naive_utc(as_utc(at)),
+            duration_seconds=round(duration, 2),
+            wifi=counts.get("wifi", 0),
+            bluetooth=counts.get("bluetooth", 0),
+            network=counts.get("network", 0),
+            failures={name[:60]: reason[:200] for name, reason in failures.items()} or None,
+        )
+    )
+
+
+def purge_scans(session: Session, now: datetime) -> None:
+    """Scan cycles are kept 90 days."""
+    cutoff = as_naive_utc(as_utc(now)) - SCANS_FOR
+    session.query(ScanSample).filter(ScanSample.at < cutoff).delete(synchronize_session=False)

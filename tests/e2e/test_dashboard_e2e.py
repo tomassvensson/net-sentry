@@ -1667,3 +1667,53 @@ def test_select_hide_show_again_and_delete(page: Page, base_url: str) -> None:
         with get_session(_engine) as session:
             session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()
             session.query(Device).filter(Device.mac_address.in_(macs)).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_statistics_page(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.history.pings import record_scan
+    from src.models import CollectorRun, Device, VisibilityWindow
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    mac = "02:5A:A7:00:00:01"
+    with get_session(_engine) as session:
+        # Hours without the collector are left out of the heatmap: let it have run for a day.
+        run = CollectorRun(started_at=now - timedelta(days=1), last_heartbeat_at=now, interval_seconds=60)
+        session.add(run)
+        session.flush()
+        run_id = run.id
+        session.add(Device(mac_address=mac, device_type="bluetooth", device_name="Statistics buds"))
+        session.add(VisibilityWindow(mac_address=mac, first_seen=now - timedelta(hours=3), last_seen=now))
+        record_scan(session, datetime.now(UTC) - timedelta(minutes=10), 7.5, {"bluetooth": 1}, {"SSDP": "test failure"})
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        page.goto(base_url)
+        page.get_by_role("link", name="Statistics", exact=True).click()
+        expect(page.get_by_role("heading", name="Statistics", exact=True)).to_be_visible()
+        expect(page.locator("[data-status]")).to_contain_text("Updated")
+        for name in ("seen", "bluetooth", "presence-heat", "duration"):
+            expect(page.locator(f'[data-chart="{name}"] svg')).to_have_count(1)
+        heat = page.locator('[data-chart="presence-heat"] svg')
+        heat.focus()
+        page.keyboard.press("ArrowDown")
+        expect(page.locator('[data-chart="presence-heat"] .chart-tip')).to_contain_text("Tue 00")
+        page.locator("[data-heat-kind]").select_option("bluetooth")
+        expect(page.locator('[data-table="failed"]')).to_contain_text("test failure")
+        expect(page.locator('[data-tile="scans"] b')).to_have_text("1")
+        page.set_viewport_size({"width": 360, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        assert not errors
+    finally:
+        from src.models import ScanSample
+
+        with get_session(_engine) as session:
+            session.query(VisibilityWindow).filter_by(mac_address=mac).delete()
+            session.query(Device).filter_by(mac_address=mac).delete()
+            session.query(ScanSample).delete()
+            session.query(CollectorRun).filter_by(id=run_id).delete()

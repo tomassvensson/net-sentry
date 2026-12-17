@@ -700,6 +700,35 @@ def priority_history_api(
     return history.priority_history(session, router, hours, datetime.now(UTC))
 
 
+StatisticsPart = Literal["presence", "signal", "connections", "roaming", "traffic", "scanner"]
+
+
+@v1.get("/statistics/{part}")
+def statistics_api(
+    session: DbSession,
+    part: StatisticsPart,
+    hours: _HistoryHours = 24,
+    tz: Annotated[str | None, Query(max_length=64, description="The browser's IANA time zone.")] = None,
+    mac_address: Annotated[str | None, Query(max_length=17)] = None,
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """One section of the statistics page: presence, signal (vs ping), connections, roaming, traffic or scanner."""
+    from src.history import insights
+
+    now = datetime.now(UTC)
+    if part == "presence":
+        return insights.presence(session, hours, now, insights.zone(tz))
+    if part == "signal":
+        return insights.signal_vs_ping(session, hours, now, mac_address)
+    if part == "connections":
+        return insights.connections(session, hours, now)
+    if part == "roaming":
+        return insights.roaming(session, hours, now)
+    if part == "traffic":
+        return insights.traffic(session, hours, now, insights.zone(tz))
+    return insights.scanner(session, hours, now)
+
+
 @v1.get("/history/devices/{mac_address}")
 def device_history_api(
     session: DbSession, mac_address: str, hours: _HistoryHours = 24, _user: AuthUser = None
@@ -2888,6 +2917,12 @@ def internet_page(request: Request, session: DbSession, _user: UiAuthUser = None
             "enabled": bool(config and config.router_history.enabled),
         },
     )
+
+
+@app.get("/statistics", response_class=HTMLResponse)
+def statistics_page(request: Request, _user: UiAuthUser = None) -> HTMLResponse:
+    """Charts across all devices: presence, connection quality, Wi-Fi roaming, traffic and the scanner."""
+    return templates.TemplateResponse(request=request, name="statistics.html", context={})
 
 
 @app.get("/radio", response_class=HTMLResponse)

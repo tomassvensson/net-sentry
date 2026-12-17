@@ -451,6 +451,7 @@ def _run_single_scan(
     alert_mgr.check_unseen_devices([(mac, last_seen, kind, name) for mac, last_seen, kind, name in device_last_seen])
 
     scan_duration = time.time() - scan_start
+    _record_scan(engine, scan_start, scan_duration, scan_data)
 
     # Record metrics
     if config.metrics.enabled:
@@ -496,6 +497,22 @@ def _cycle_facts(config: AppConfig, data: "_ScanData", started: datetime) -> Cyc
         scanner_failures=data.scanner_failures,
         routers=data.router_states,
     )
+
+
+def _record_scan(engine: Engine, started: float, duration: float, data: "_ScanData") -> None:
+    """Keep the cycle for the scanner health charts; never stops a scan."""
+    from src.history.pings import record_scan
+
+    counts = {
+        "wifi": len(data.wifi_networks),
+        "bluetooth": len(data.bt_devices),
+        "network": len(data.arp_devices) + len(data.ping_sweep_devices),
+    }
+    try:
+        with get_session(engine) as session:
+            record_scan(session, datetime.fromtimestamp(started, UTC), duration, counts, dict(data.scanner_failures))
+    except Exception:
+        logger.exception("Could not record the scan cycle.")
 
 
 def _poll_routers(engine: Engine, config: AppConfig, data: "_ScanData") -> None:

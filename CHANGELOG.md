@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Statistics page: devices seen over time by kind, Bluetooth devices nearby and per day, weekly heatmaps of devices around and of internet traffic (in the browser's time zone), Wi-Fi signal against ping time and packet loss, the devices with the most loss and slowest replies, which access point and band each device used, clients per access point and band, the busiest devices' traffic, and scanner health (scan duration, results, failed scanners, collector uptime). Scan cycles are now recorded and kept 90 days.
 - Select devices in the device table (Shift-click for a range, all devices a filter matches across pages) to hide them until they appear again, show them again, delete them with all their history, scan their ports (also a full scan of several devices in a row), or inspect several Bluetooth LE devices; Bluetooth results are shown, not saved.
 - 40 more device statuses (60 in all), e.g. Trusted, Kids, Laptop, Camera, Energy, Spare, Private MAC, Rogue access point and Compromised. The quick picker has three columns and scrolls on small screens. The new warning statuses are part of the default status lists of the unknown-device and suspicious-device alerts.
 - README table of the optional extras (`dev`, `monitor`, `postgres`, `observability`, `tracing`).

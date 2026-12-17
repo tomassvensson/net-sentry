@@ -15,6 +15,7 @@ from src.models import (
     LineSample,
     PingSample,
     PriorityPeriod,
+    ScanSample,
     TrafficHour,
     WifiSample,
 )
@@ -69,6 +70,7 @@ def extend_history(session: Session, dataset: dict[str, Any], now: datetime) -> 
         device.probe_signal_dbm = _random("probe", device.mac_address, at).randint(-88, -39)
         device.probe_signal_at = at
     _pings(session, macs, start, at)
+    _scans(session, start, at)
     _traffic(session, macs, start, at)
     if first:
         _periods(session, macs, at)
@@ -152,6 +154,8 @@ def _wifi(session: Session, macs: list[str], start: datetime, at: datetime) -> N
         seen = min(seen + _WIFI_STEP, at)
         for index, mac in enumerate(macs):
             chance = _random("wifi", mac, seen)
+            # Two devices move around the home: another access point in the evening, and now and then.
+            roam = (seen.hour >= 18) + (chance.random() < 0.03) if index in (1, 4) else 0
             signal = int(-44 - 6 * index + chance.uniform(-4, 4))
             speed = max(24_000, int((1_100_000 - 170_000 * index) * chance.uniform(0.75, 1)))
             sample = WifiSample(
@@ -160,10 +164,10 @@ def _wifi(session: Session, macs: list[str], start: datetime, at: datetime) -> N
                 at=seen,
                 signal_dbm=signal,
                 strength_percent=max(5, min(100, 2 * (signal + 100))),
-                band=("6 GHz", "5 GHz", "2.4 GHz")[index % 3],
+                band=("6 GHz", "5 GHz", "2.4 GHz")[(index + roam) % 3],
                 speed_down_kbit=speed,
                 speed_up_kbit=int(speed * 0.6),
-                via=_NODES[index % len(_NODES)],
+                via=_NODES[(index + roam) % len(_NODES)],
                 ssid="DemoNet",
                 connected_seconds=900 + index * 913 + int((seen - datetime(2025, 1, 1)).total_seconds()) % 86400,
             )
@@ -216,6 +220,36 @@ def _pings(session: Session, macs: list[str], start: datetime, at: datetime) -> 
     if rows:
         session.execute(insert(PingSample), rows)
     pings.compact(session, at)
+
+
+def _scans(session: Session, start: datetime, at: datetime) -> None:
+    """A scan every 5 minutes for the last week: slower when busy, Bluetooth failing now and then."""
+    newest = session.query(func.max(ScanSample.at)).scalar()
+    moment = max(newest + timedelta(minutes=5) if newest else start, at - _WIFI_HISTORY)
+    rows = []
+    while moment <= at:
+        chance = _random("scan", moment)
+        busy = _activity(moment)
+        failures = {}
+        if moment.toordinal() % 3 == 1 and 13 <= moment.hour < 15:
+            failures["Bluetooth"] = "Bluetooth adapter not available (simulated)"
+        if _outage(moment):
+            failures[f"Router {DEMO_ROUTER}"] = "Router not reachable (simulated)"
+        if chance.random() < 0.01:
+            failures["SSDP"] = "No discovery protocol started (simulated)"
+        rows.append(
+            {
+                "at": moment,
+                "duration_seconds": round(6 + 5 * busy + chance.expovariate(1 / 1.5) + (8 if failures else 0), 2),
+                "wifi": int(14 + 6 * busy + chance.randint(-2, 2)),
+                "bluetooth": 0 if "Bluetooth" in failures else int(6 + 14 * busy + chance.randint(-3, 3)),
+                "network": int(25 + 8 * busy + chance.randint(-2, 2)),
+                "failures": failures or None,
+            }
+        )
+        moment += timedelta(minutes=5)
+    if rows:
+        session.execute(insert(ScanSample), rows)
 
 
 def _traffic(session: Session, macs: list[str], start: datetime, at: datetime) -> None:
