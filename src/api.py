@@ -2343,7 +2343,13 @@ def device_detail_page(
             "similar_devices": similar,
             "lookalikes": lookalikes,
             "addresses": addresses_by_mac(session, [device.mac_address]).get(device.mac_address, []),
-            "merged_records": session.query(Device).filter_by(merged_into=device.mac_address).all(),
+            "merged_records": session.query(Device)
+            .filter_by(merged_into=device.mac_address)
+            .order_by(Device.updated_at.desc())
+            .limit(20)
+            .all(),
+            "merged_count": session.query(func.count(Device.id)).filter_by(merged_into=device.mac_address).scalar(),
+            "alias_days": _runtime_config.bluetooth_merge.alias_days if _runtime_config else 7,
             "similar_last_seen": last_seen_by_mac(session, [s.mac_address for s in similar]),
             "wifi": _wifi_context(device, session),
             "has_history": history.has_device_history(session, device.mac_address),

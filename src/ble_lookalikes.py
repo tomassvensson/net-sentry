@@ -6,7 +6,8 @@ how their advertisements compare, and chains records whose sightings hand over t
 being seen and, within minutes, another with the same advertisement and a similar signal starts.
 
 Evidence, not proof: two records seen at the same time are certainly different devices; everything else is a
-hint. Nothing is merged unless the operator asks for it (:func:`merge_into`).
+hint. The device page lets the operator merge (:func:`merge_into`); the collector follows new addresses with
+:func:`predecessor` and merges stored chains with :func:`consolidate`, under stricter rules.
 """
 
 from __future__ import annotations
@@ -20,8 +21,11 @@ from sqlalchemy import func, or_, update
 
 from src.ble_metadata import merge_metadata
 from src.models import Device, VisibilityWindow
+from src.presence_calendar import as_naive_utc, as_utc
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sqlalchemy.orm import Session
 
 HANDOVER_WITHIN = timedelta(minutes=10)  # address rotation leaves a gap of about one scan
@@ -85,6 +89,18 @@ def _compatible(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
     if a == b:
         return True
     return bool(a) and bool(b) and (set(a) <= set(b) or set(b) <= set(a))
+
+
+def backlog_compatible(a: dict[str, Any] | None, b: dict[str, Any] | None) -> bool:
+    """Alike enough for stored records: the same or a part of it, or messages from the same companies.
+
+    A device that takes turns sending different messages (Apple's Nearby info, Handoff, AirDrop ...) left records
+    that each hold whichever message came last, before advertisements were added up over scans.
+    """
+    if _compatible(signature(a), signature(b)):
+        return True
+    companies_a, companies_b = set((a or {}).get("companies", [])), set((b or {}).get("companies", []))
+    return bool(companies_a) and companies_a == companies_b
 
 
 def _normal(text: str | None) -> str | None:
@@ -247,6 +263,7 @@ def _chains(
     sightings: dict[str, list[Sighting]],
     handover: timedelta = HANDOVER_WITHIN,
     signal_db: float = SIGNAL_JUMP_DB,
+    fits: Callable[[str, str], bool] | None = None,
 ) -> list[Chain]:
     """Follow handovers: each sighting joins the chain whose last sighting ended shortly before, at a similar signal.
 
@@ -267,6 +284,8 @@ def _chains(
         active = [chain for chain in active if chain["end"] >= window.first_seen - handover]
         best, best_key = None, None
         for chain in active:
+            if fits is not None and not fits(chain["macs"][-1], window.mac_address):
+                continue
             gap = window.first_seen - chain["end"]
             if gap < timedelta(0) or gap > handover:
                 continue
@@ -368,3 +387,123 @@ def merge_into(session: Session, target_mac: str, sources: list[str]) -> int:
     if latest:
         target.updated_at = max([target.updated_at, *latest]) if target.updated_at else max(latest)
     return len(records)
+
+
+# ---------------------------------------------------------------------------
+# Automatic: while scanning, and for the records already stored
+# ---------------------------------------------------------------------------
+def predecessor(
+    session: Session,
+    new: Device,
+    signal_dbm: float | None,
+    seen_at: datetime,
+    present: set[str],
+    handover: timedelta,
+    signal_db: float,
+) -> Device | None:
+    """The device a newly appeared random address continues, or None.
+
+    It has the same name and vendor (no name matches no name, no vendor no vendor) and a matching advertisement
+    (nothing advertised matches nothing advertised), stopped being seen at most ``handover`` before
+    ``seen_at``, is not among the addresses of this scan (``present``: those are other devices), and its last
+    signal is within ``signal_db``. Of several, the closest signal and then the shortest gap win: with identical
+    devices that is sometimes the wrong one, but the number of records still stays the number of devices.
+    """
+    advertised = signature(new.ble_metadata)
+    seen_at = as_naive_utc(as_utc(seen_at))  # stored times are naive UTC
+    latest = (
+        session.query(VisibilityWindow.mac_address, func.max(VisibilityWindow.last_seen).label("last_seen"))
+        .join(Device, Device.mac_address == VisibilityWindow.mac_address)
+        .filter(
+            Device.device_type == "bluetooth",
+            Device.merged_into.is_(None),
+            Device.mac_address != new.mac_address,
+            Device.mac_address.not_in(sorted(present)),
+            _same(Device.device_name, _normal(new.device_name)),
+            _same(Device.vendor, _normal(new.vendor)),
+            VisibilityWindow.last_seen >= seen_at - handover,  # recent sightings only (indexed)
+        )
+        .group_by(VisibilityWindow.mac_address)
+        .having(func.max(VisibilityWindow.last_seen) < seen_at)
+        .subquery()
+    )
+    rows = (
+        session.query(Device, latest.c.last_seen, VisibilityWindow.signal_strength_dbm)
+        .join(latest, latest.c.mac_address == Device.mac_address)
+        .join(
+            VisibilityWindow,
+            (VisibilityWindow.mac_address == latest.c.mac_address) & (VisibilityWindow.last_seen == latest.c.last_seen),
+        )
+        .all()
+    )
+    best: tuple[float, timedelta, Device] | None = None
+    for other, last_seen, reading in rows:
+        if not _compatible(signature(other.ble_metadata), advertised):
+            continue
+        jump = abs(reading - signal_dbm) if reading is not None and signal_dbm is not None else 0.0
+        if jump > signal_db:
+            continue
+        key = (jump, seen_at - last_seen, other)
+        if best is None or key[:2] < best[:2]:
+            best = key
+    return best[2] if best else None
+
+
+def link_alias(alias: Device, device: Device, seen_at: datetime) -> None:
+    """Make ``alias`` an old address of ``device``: what it advertised and its name count for the device."""
+    alias.merged_into = device.mac_address
+    alias.updated_at = seen_at  # when the alias was last seen; old aliases are deleted after a while
+    if alias.ble_metadata:
+        device.ble_metadata = merge_metadata(
+            device.ble_metadata, {k: v for k, v in alias.ble_metadata.items() if k != "at"}
+        )
+    device.device_name = device.device_name or alias.device_name
+
+
+def consolidate(session: Session, handover: timedelta, signal_db: float, now: datetime) -> int:
+    """Merge chains among the Bluetooth records already stored; return how many records were merged.
+
+    Records are grouped by name and vendor; within a group, chains (see :func:`_chains`) are merged into their
+    oldest record, which is what scanning does with each new address. Two neighbours in a chain must advertise
+    alike (:func:`backlog_compatible`): records stored before advertisements added up hold only the last one.
+    """
+    groups: dict[tuple[str | None, str | None], list[str]] = defaultdict(list)
+    metadata_of: dict[str, dict[str, Any] | None] = {}
+    rows = session.query(Device.mac_address, Device.device_name, Device.vendor, Device.ble_metadata).filter(
+        Device.device_type == "bluetooth", Device.merged_into.is_(None)
+    )
+    for mac, name, vendor, metadata in rows:
+        groups[_normal(name), _normal(vendor)].append(mac)
+        metadata_of[mac] = metadata
+
+    def fits(a: str, b: str) -> bool:
+        return backlog_compatible(metadata_of.get(a), metadata_of.get(b))
+
+    merged = 0
+    for macs in groups.values():
+        if len(macs) < 2:
+            continue
+        sightings = _sightings(session, macs)
+        for chain in _chains("", macs, sightings, handover, signal_db, fits):
+            target, *sources = [link["mac_address"] for link in chain.links]
+            try:
+                merged += merge_into(session, target, sources)
+            except MergeRefusedError:
+                continue  # an overlap the chain did not see; leave these alone
+    return merged
+
+
+def purge_aliases(session: Session, days: int, now: datetime) -> int:
+    """Delete old addresses of merged Bluetooth devices not seen for ``days``: random addresses do not return."""
+    cutoff = as_naive_utc(as_utc(now)) - timedelta(days=days)
+    old = session.query(Device.mac_address).filter(
+        Device.device_type == "bluetooth", Device.merged_into.is_not(None), Device.updated_at < cutoff
+    )
+    macs = [mac for (mac,) in old]
+    for start in range(0, len(macs), 500):
+        chunk = macs[start : start + 500]
+        session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(chunk)).delete(
+            synchronize_session=False
+        )
+        session.query(Device).filter(Device.mac_address.in_(chunk)).delete(synchronize_session=False)
+    return len(macs)

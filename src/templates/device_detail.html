@@ -194,7 +194,7 @@
     <p class="card" id="merged-into">This record was merged into <a href="/devices/{{ device.merged_into }}" style="color:inherit;">{{ device.merged_into }}</a>, so the device table does not list it. Its earlier history is kept here.</p>
     {% endif %}
     {% if merged_records %}
-    <p class="card" id="merged-records">Records merged into this device, with their earlier history:{% for record in merged_records %} <a href="/devices/{{ record.mac_address }}" style="color:inherit;">{{ record.mac_address }}</a>{% endfor %}</p>
+    <p class="card" id="merged-records">{% if merged_count > merged_records|length %}{{ merged_count }} records merged into this device, the latest {{ merged_records|length }}{% else %}Records merged into this device{% endif %}, with their earlier history{% if device.device_type == 'bluetooth' %} (old random addresses are deleted {{ alias_days }} day{{ '' if alias_days == 1 else 's' }} after they were last seen){% endif %}:{% for record in merged_records %} <a href="/devices/{{ record.mac_address }}" style="color:inherit;">{{ record.mac_address }}</a>{% endfor %}</p>
     {% endif %}
 
     {% include "device_observations.html" %}

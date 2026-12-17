@@ -326,6 +326,19 @@ class RouterHistoryConfig:
 
 
 @dataclass
+class BluetoothMergeConfig:
+    """Keep one record for a Bluetooth device that changes its random address, while scanning and hourly."""
+
+    enabled: bool = True
+    # A new address continues a device that stopped being seen at most this long before it appeared.
+    handover_seconds: int = 300
+    # ... at a signal at most this many dB away from the device's last one.
+    signal_db: float = 10.0
+    # Old addresses of merged devices are kept this long after they were last seen, then deleted.
+    alias_days: int = 7
+
+
+@dataclass
 class PingHistoryConfig:
     """Ping time and packet loss of each device, for the charts on its page. 0 days = keep forever."""
 
@@ -369,6 +382,7 @@ class AppConfig:
     routers: list[RouterConfig] = field(default_factory=list)
     router_history: RouterHistoryConfig = field(default_factory=RouterHistoryConfig)
     ping_history: PingHistoryConfig = field(default_factory=PingHistoryConfig)
+    bluetooth_merge: BluetoothMergeConfig = field(default_factory=BluetoothMergeConfig)
     identification: IdentificationConfig = field(default_factory=IdentificationConfig)
     json_logging: bool = False
     tracing: TracingConfig = field(default_factory=TracingConfig)
@@ -590,6 +604,16 @@ def _parse_raw_config(raw: dict) -> AppConfig:
             **{
                 name: history.get(name, getattr(default_history, name))
                 for name in RouterHistoryConfig.__dataclass_fields__
+            }
+        )
+
+    if "bluetooth_merge" in raw:
+        merge = raw["bluetooth_merge"] or {}
+        default_merge = config.bluetooth_merge
+        config.bluetooth_merge = BluetoothMergeConfig(
+            **{
+                name: merge.get(name, getattr(default_merge, name))
+                for name in BluetoothMergeConfig.__dataclass_fields__
             }
         )
 
@@ -929,6 +953,15 @@ def validate_config(config: AppConfig) -> None:
         days = getattr(config.router_history, name)
         if type(days) is not int or days < 0:
             raise ValueError(f"router_history.{name} must be a whole number of days, 0 or more")
+    merge = config.bluetooth_merge
+    if type(merge.enabled) is not bool:
+        raise ValueError("bluetooth_merge.enabled must be true or false")
+    if type(merge.handover_seconds) is not int or not 30 <= merge.handover_seconds <= 3600:
+        raise ValueError("bluetooth_merge.handover_seconds must be a whole number from 30 to 3600")
+    if not isinstance(merge.signal_db, int | float) or not 1 <= merge.signal_db <= 40:
+        raise ValueError("bluetooth_merge.signal_db must be from 1 to 40")
+    if type(merge.alias_days) is not int or merge.alias_days < 1:
+        raise ValueError("bluetooth_merge.alias_days must be a whole number of days, 1 or more")
     if type(config.ping_history.days) is not int or config.ping_history.days < 0:
         raise ValueError("ping_history.days must be a whole number of days, 0 or more")
 

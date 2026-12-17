@@ -418,6 +418,7 @@ def _run_single_scan(
         _display_results(session, whitelist)
 
     recorder.maintain_pings(engine, config.ping_history.days, datetime.now(UTC))
+    recorder.maintain_bluetooth(engine, config.bluetooth_merge, datetime.now(UTC))
     evaluate_events(engine, _cycle_facts(config, scan_data, datetime.fromtimestamp(scan_start, UTC)))
     web_port_scan.retry_pending(engine, config.port_scan, gap_seconds=gap)
 
@@ -1089,7 +1090,8 @@ def _store_scan_results(
     wifi_results = track_wifi_scan(session, data.wifi_networks, gap_seconds=gap)
     logger.info("Tracked %d WiFi networks.", len(wifi_results))
 
-    bt_results = track_bluetooth_scan(session, data.bt_devices, gap_seconds=gap)
+    merge = config.bluetooth_merge if config is not None else None
+    bt_results = track_bluetooth_scan(session, data.bt_devices, gap_seconds=gap, merge=merge)
     logger.info("Tracked %d Bluetooth devices.", len(bt_results))
 
     now = datetime.now(UTC)

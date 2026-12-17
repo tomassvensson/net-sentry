@@ -9,7 +9,7 @@ from time import monotonic
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from src.config import RouterHistoryConfig
+from src.config import BluetoothMergeConfig, RouterHistoryConfig
 from src.database import get_session
 from src.history import pings
 from src.models import (
@@ -261,6 +261,7 @@ class HistoryRecorder:
         self._clock = clock
         self._purged_at: float | None = None
         self._pings_purged_at: float | None = None
+        self._bluetooth_at: float | None = None
 
     def maintain_pings(self, engine: Engine, days: int, now: datetime) -> None:
         """Once an hour, whether or not a router is configured: merge week-old rows into hours, purge; never raises."""
@@ -274,6 +275,26 @@ class HistoryRecorder:
                 pings.purge_scans(session, now)
         except Exception:
             logger.exception("Could not merge or purge old ping history.")
+
+    def maintain_bluetooth(self, engine: Engine, settings: BluetoothMergeConfig, now: datetime) -> None:
+        """Once an hour: merge chains among stored Bluetooth records, delete old addresses; never raises."""
+        if not settings.enabled:
+            return
+        if self._bluetooth_at is not None and self._clock() - self._bluetooth_at < _PURGE_EVERY_SECONDS:
+            return
+        self._bluetooth_at = self._clock()
+        from src.ble_lookalikes import consolidate, purge_aliases
+
+        try:
+            with get_session(engine) as session:
+                merged = consolidate(session, timedelta(seconds=settings.handover_seconds), settings.signal_db, now)
+                deleted = purge_aliases(session, settings.alias_days, now)
+            if merged or deleted:
+                logger.info(
+                    "Bluetooth: merged %d records with changing addresses, deleted %d old addresses.", merged, deleted
+                )
+        except Exception:
+            logger.exception("Could not merge Bluetooth records.")
 
     def record(self, engine: Engine, settings: RouterHistoryConfig, states: list[RouterState], now: datetime) -> None:
         """Never raises: history must not stop a scan. Each router has its own transaction."""

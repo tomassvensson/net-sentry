@@ -137,6 +137,31 @@ A Bluetooth device's page lists the records with the same name and vendor (both 
   being seen and within 10 minutes the next starts, at a signal within 15 dB. A likely trail of one device.
 - **Sightings in time order** with length, signal (average, lowest to highest), scans and the gap within a chain.
 
+### Automatic merging
+
+While scanning, a new random address (reported as random, or without a manufacturer prefix) counts as an existing
+Bluetooth device when all of these hold:
+
+- the same name and vendor, where no name matches no name and no vendor matches no vendor;
+- a matching advertisement: the same, or one a part of the other, or nothing advertised by either;
+- the device stopped being seen at most `bluetooth_merge.handover_seconds` (300) before the new address appeared,
+  and is not seen in the same scan: a device that is still around is another device;
+- its last signal is within `bluetooth_merge.signal_db` (10 dB) of the new one.
+
+Of several candidates, the closest signal and then the shortest gap win. The new address is then stored as an old
+address of the device, and its sightings count for the device, so the table keeps one record per device. Once an
+hour, the records already stored are chained (as on the device page) and merged into the oldest record of each
+chain. For stored records, two neighbours in a chain may also advertise different messages of the same companies:
+records from before advertisements added up hold only the last message, and Apple devices, for example, take turns
+sending several. Old addresses are deleted `bluetooth_merge.alias_days` (7) days after they were last seen; random addresses
+do not come back. Switch it all off with `bluetooth_merge.enabled: false`.
+
+Identical devices, for example four Tile trackers, can only be told apart by when they change address and by
+signal. When two change at the same moment, the closest signal decides, which is sometimes the wrong one: their
+histories can mix, but there stay about as many records as there are trackers instead of one per address.
+
+### Merging by hand
+
 **Merge this chain into this device**, or select records and **Merge selected into this device**, to keep one
 record: the sightings move to this device and the merged records leave the device table (they are kept, marked as
 merged). A merge is refused when any two of the records were seen at the same time. Sightings are not split off
