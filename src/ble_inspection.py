@@ -1,6 +1,7 @@
 """One manual, short-lived GATT connection to a selected BLE peripheral."""
 
 import asyncio
+import secrets
 import threading
 from typing import Any
 
@@ -131,18 +132,22 @@ class InspectionJob:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._status: dict[str, Any] = {"state": "idle", "total": 0, "completed": 0, "results": []}
+        self._owner = ""
         self._task: asyncio.Task[None] | None = None
 
-    def status(self) -> dict[str, Any]:
+    def status(self, owner: str | None = None) -> dict[str, Any]:
         """A copy of the current or last job."""
         with self._lock:
+            if owner is not None and (not owner or not secrets.compare_digest(owner.encode(), self._owner.encode())):
+                raise InspectionError("No current inspection for this browser.")
             return {**self._status, "results": [dict(result) for result in self._status["results"]]}
 
-    def start(self, devices: list[tuple[str, str]]) -> dict[str, Any]:
+    def start(self, devices: list[tuple[str, str]], owner: str = "") -> dict[str, Any]:
         """Start inspecting ``(mac, name)`` pairs on the running event loop; refuses while a job or inspection runs."""
         with self._lock:
             if self._status["state"] == "running" or _busy.locked():
                 raise InspectionBusyError("A BLE inspection is already running. Try again when it finishes.")
+            self._owner = owner
             self._status = {"state": "running", "total": len(devices), "completed": 0, "results": []}
         self._task = asyncio.get_running_loop().create_task(self._run(devices))
         return self.status()
@@ -176,6 +181,13 @@ class InspectionJob:
         finally:
             with self._lock:
                 self._status["state"] = "completed"
+            asyncio.get_running_loop().call_later(600, self._expire, self._task)
+
+    def _expire(self, task: asyncio.Task[None] | None) -> None:
+        with self._lock:
+            if task is self._task:
+                self._owner = ""
+                self._status["results"] = []
 
 
 inspection_job = InspectionJob()

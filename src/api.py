@@ -2071,6 +2071,7 @@ def _bulk_devices(session: Session, body: BulkRequest) -> list[Device]:
 @limiter.limit("30/minute")
 async def bulk_devices(
     request: Request,
+    response: StarletteResponse,
     body: BulkRequest,
     background_tasks: BackgroundTasks,
     session: DbSession = None,  # type: ignore[assignment]
@@ -2111,7 +2112,16 @@ async def bulk_devices(
         if not targets:
             raise HTTPException(422, "None of the selected devices has a BLE advertisement to inspect.")
         try:
-            status = inspection_job.start(targets)
+            owner = secrets.token_urlsafe(32)
+            status = inspection_job.start(targets, owner)
+            response.set_cookie(
+                "ble_job",
+                owner,
+                httponly=True,
+                samesite="strict",
+                secure=request.url.scheme == "https",
+                path="/api/v1/ble-inspection",
+            )
         except InspectionBusyError as exc:
             raise HTTPException(409, str(exc)) from exc
         return {"action": body.action, "count": len(targets), "skipped": len(devices) - len(targets), "job": status}
@@ -2151,11 +2161,15 @@ def merge_devices(
 
 
 @v1.get("/ble-inspection")
-def ble_inspection_status(_user: AuthUser = None) -> JSONResponse:
+def ble_inspection_status(request: Request, _user: AuthUser = None) -> JSONResponse:
     """Progress and results of the current or last Bluetooth inspection of several devices; never stored."""
-    from src.ble_inspection import inspection_job
+    from src.ble_inspection import InspectionError, inspection_job
 
-    return JSONResponse(inspection_job.status(), headers={"Cache-Control": "no-store"})
+    try:
+        job = inspection_job.status(request.cookies.get("ble_job", ""))
+    except InspectionError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return JSONResponse(job, headers={"Cache-Control": "no-store"})
 
 
 # ---------------------------------------------------------------------------

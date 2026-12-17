@@ -168,3 +168,18 @@ class TestResolveNetbiosNames:
         mock_resolve.return_value = NetBiosInfo(ip_address="192.168.1.10", netbios_name="")
         result = resolve_netbios_names(["192.168.1.10"])
         assert result == []
+
+
+def test_parallel_order_and_duplicate_suppression(monkeypatch):
+    from threading import Barrier
+
+    gate = Barrier(2, timeout=3)
+
+    def lookup(ip, timeout):
+        assert timeout == 0.5
+        gate.wait()
+        return NetBiosInfo(ip_address=ip, netbios_name="client")
+
+    monkeypatch.setattr("src.netbios_scanner.resolve_netbios_name", lookup)
+    ips = ["192.0.2.1", "192.0.2.2"]
+    assert [r.ip_address for r in resolve_netbios_names(ips + ips, 0.5)] == ips
