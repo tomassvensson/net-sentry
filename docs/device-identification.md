@@ -118,6 +118,7 @@ identifiers, transmit power and address type when available. It discards payload
 bytes. A company can supply a protocol or component used in another manufacturer's
 product. A random Bluetooth address cannot reliably identify the hardware vendor.
 Older records gain these fields only when seen again.
+
 ## Bluetooth devices that change their address
 
 Many Bluetooth devices (phones, earbuds, watches, trackers) advertise under a random address that changes every
@@ -127,6 +128,19 @@ for Apple and Microsoft, the type of each message (e.g. *Apple: Find My (0x12)*,
 (0x07)*, *Microsoft: Swift Pair (0x03)*). Payload bytes beyond a message type are never stored. The device table's
 search finds these too, e.g. `tile` or `0xfeed`.
 
+A Bluetooth device's page lists the records with the same name and vendor (both may be empty):
+
+- **Advertisement:** *same as this device*, *matches* (one advertised a part of what the other did: a short-lived
+  address has had less time to send every message), or what is in common.
+- **Seen at the same time** as this device: certainly a different device; such records cannot be merged.
+- **Chains:** records with a matching advertisement whose sightings hand over to each other: one address stops
+  being seen and within 10 minutes the next starts, at a signal within 15 dB. A likely trail of one device.
+- **Sightings in time order** with length, signal (average, lowest to highest), scans and the gap within a chain.
+
+**Merge this chain into this device**, or select records and **Merge selected into this device**, to keep one
+record: the sightings move to this device and the merged records leave the device table (they are kept, marked as
+merged). A merge is refused when any two of the records were seen at the same time. Sightings are not split off
+again after a merge.
 
 ## Inspect a BLE device you own
 

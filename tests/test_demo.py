@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from src.demo import DemoSafetyMiddleware, create_demo_database, generate_dataset, serve_demo
+from src.demo_history import ROTATING_STEPS
 from src.models import CollectorRun, Device, NearbyDevice, VisibilityWindow
 
 
@@ -43,8 +44,9 @@ def test_ui_snapshot_and_existing_database_protection(tmp_path):
     engine = create_demo_database(generate_dataset(), path)
     try:
         with Session(engine) as session:
-            assert session.query(Device).count() == 96
-            assert session.query(VisibilityWindow).count() == 611
+            rotating = 2 * ROTATING_STEPS  # two pairs of earbuds changing their address, one sighting per address
+            assert session.query(Device).count() == 96 + rotating
+            assert session.query(VisibilityWindow).count() == 611 + rotating
             assert session.query(CollectorRun).count() == 6
             assert session.query(NearbyDevice).count() == 7
         original = path.read_bytes()

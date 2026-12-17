@@ -606,6 +606,7 @@ _ALLOWED_DEMO_CHANGES = (
     ("PATCH", re.compile(r"/api/v1/devices/[^/]+/status")),
     ("POST", re.compile(r"/api/v1/filters")),
     ("POST", re.compile(r"/api/v1/devices/bulk")),  # scans are refused inside
+    ("POST", re.compile(r"/api/v1/devices/[^/]+/merge")),
     ("PATCH", re.compile(r"/api/v1/filters/\d+")),
     ("DELETE", re.compile(r"/api/v1/filters/\d+")),
     ("PUT", re.compile(r"/api/v1/devices/[^/]+/watch")),

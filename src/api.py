@@ -206,6 +206,23 @@ templates.env.filters["iso_utc"] = lambda value: _utc_value(value).isoformat()
 templates.env.filters["port_label"] = lambda port: port.label
 
 
+def _span(value: timedelta | None) -> str:
+    """A length of time in words: "45 s", "12 min", "3 h 5 min", "2 d 4 h"."""
+    if value is None:
+        return "–"
+    seconds = int(value.total_seconds())
+    if seconds < 60:
+        return f"{max(0, seconds)} s"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes} min"
+    hours = minutes // 60
+    if hours < 48:
+        return f"{hours} h" + (f" {minutes % 60} min" if minutes % 60 else "")
+    return f"{hours // 24} d" + (f" {hours % 24} h" if hours % 24 else "")
+
+
+templates.env.filters["span"] = _span
 templates.env.globals["TRUST_STATUSES"] = TRUST_STATUSES
 
 # Module-level engine reference (set during lifespan)
@@ -2104,6 +2121,35 @@ async def bulk_devices(
     return {"action": body.action, "count": status["total"], "skipped": len(devices) - status["total"], "job": status}
 
 
+class MergeRequest(BaseModel):
+    """Records to merge into the device: the same physical device under other (random) addresses."""
+
+    sources: list[Annotated[str, Field(max_length=17)]] = Field(min_length=1, max_length=500)
+
+
+@v1.post("/devices/{mac_address}/merge", responses={409: {"description": "The evidence rules the merge out"}})
+@limiter.limit("30/minute")
+def merge_devices(
+    request: Request,
+    mac_address: str,
+    body: MergeRequest,
+    session: DbSession = None,  # type: ignore[assignment]
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Merge the records into this device: their sightings move here and the records leave the device table.
+
+    Refused when any two of them were seen at the same time, which proves they are different devices.
+    """
+    from src.ble_lookalikes import MergeRefusedError, merge_into
+
+    try:
+        count = merge_into(session, mac_address, body.sources)
+    except MergeRefusedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    session.commit()
+    return {"merged": count, "into": mac_address}
+
+
 @v1.get("/ble-inspection")
 def ble_inspection_status(_user: AuthUser = None) -> JSONResponse:
     """Progress and results of the current or last Bluetooth inspection of several devices; never stored."""
@@ -2281,6 +2327,11 @@ def device_detail_page(
     from src.observations import evidence_context
 
     similar = find_similar_devices(session, device)
+    lookalikes = None
+    if device.device_type == "bluetooth" and not device.merged_into:
+        from src import ble_lookalikes
+
+        lookalikes = ble_lookalikes.find(session, device)
 
     return templates.TemplateResponse(
         request=request,
@@ -2290,6 +2341,7 @@ def device_detail_page(
             "presence": evidence_context(device),
             "ble_enabled": _runtime_config is None or _runtime_config.scan.ble_enabled,
             "similar_devices": similar,
+            "lookalikes": lookalikes,
             "addresses": addresses_by_mac(session, [device.mac_address]).get(device.mac_address, []),
             "merged_records": session.query(Device).filter_by(merged_into=device.mac_address).all(),
             "similar_last_seen": last_seen_by_mac(session, [s.mac_address for s in similar]),

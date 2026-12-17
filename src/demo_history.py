@@ -17,6 +17,7 @@ from src.models import (
     PriorityPeriod,
     ScanSample,
     TrafficHour,
+    VisibilityWindow,
     WifiSample,
 )
 from src.presence_calendar import as_naive_utc, as_utc
@@ -74,6 +75,7 @@ def extend_history(session: Session, dataset: dict[str, Any], now: datetime) -> 
     _traffic(session, macs, start, at)
     if first:
         _periods(session, macs, at)
+        _rotating_bluetooth(session, at)
 
 
 def _mesh(line: LineSample, at: datetime, wired: list[str]) -> None:
@@ -220,6 +222,51 @@ def _pings(session: Session, macs: list[str], start: datetime, at: datetime) -> 
     if rows:
         session.execute(insert(PingSample), rows)
     pings.compact(session, at)
+
+
+# Two pairs of earbuds that change their random address every 15 minutes: one close by, one in the next room.
+ROTATING_NAME = "Demo Buds"
+ROTATING_STEPS = 8
+ROTATING_METADATA = {
+    "address_type": "random",
+    "companies": ["Apple, Inc. (0x004C)"],
+    "kinds": ["Apple: AirPods or Beats pairing (0x07)", "Apple: Nearby info (0x10)"],
+    "tx_power": 4,
+}
+
+
+def rotating_macs(pair: int) -> list[str]:
+    """The synthetic addresses of one pair of earbuds, oldest first."""
+    return [f"02:B1:E0:{pair:02X}:00:{step:02X}" for step in range(ROTATING_STEPS)]
+
+
+def _rotating_bluetooth(session: Session, at: datetime) -> None:
+    for pair, signal in ((0, -58.0), (1, -81.0)):
+        for step, mac in enumerate(rotating_macs(pair)):
+            ends = at - timedelta(minutes=16 * (ROTATING_STEPS - 1 - step) + 2 * pair)
+            chance = _random("rotating", mac)
+            reading = round(signal + chance.uniform(-3, 3), 1)
+            session.add(
+                Device(
+                    mac_address=mac,
+                    device_type="bluetooth",
+                    device_name=ROTATING_NAME,
+                    ble_metadata={**ROTATING_METADATA, "at": ends.isoformat()},
+                    created_at=ends - timedelta(minutes=15),
+                    updated_at=ends,
+                )
+            )
+            session.add(
+                VisibilityWindow(
+                    mac_address=mac,
+                    first_seen=ends - timedelta(minutes=15),
+                    last_seen=ends,
+                    signal_strength_dbm=reading,
+                    min_signal_dbm=reading - 4,
+                    max_signal_dbm=reading + 3,
+                    scan_count=15,
+                )
+            )
 
 
 def _scans(session: Session, start: datetime, at: datetime) -> None:

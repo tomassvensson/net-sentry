@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- A Bluetooth device's page lists records with the same name and vendor, tells which were seen at the same time (different devices), chains addresses that hand over to each other, shows all their sightings with signal, and merges a chain or selected records into the device.
 - Bluetooth devices: everything an address advertised is kept and added up over scans (company IDs, services, transmit power, and Apple and Microsoft message types such as Find My or AirPods pairing) and is searchable in the device table.
 - Statistics page: devices seen over time by kind, Bluetooth devices nearby and per day, weekly heatmaps of devices around and of internet traffic (in the browser's time zone), Wi-Fi signal against ping time and packet loss, the devices with the most loss and slowest replies, which access point and band each device used, clients per access point and band, the busiest devices' traffic, and scanner health (scan duration, results, failed scanners, collector uptime). Scan cycles are now recorded and kept 90 days.
 - Select devices in the device table (Shift-click for a range, all devices a filter matches across pages) to hide them until they appear again, show them again, delete them with all their history, scan their ports (also a full scan of several devices in a row), or inspect several Bluetooth LE devices; Bluetooth results are shown, not saved.

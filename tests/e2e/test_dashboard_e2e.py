@@ -1717,3 +1717,43 @@ def test_statistics_page(page: Page, base_url: str) -> None:
             session.query(Device).filter_by(mac_address=mac).delete()
             session.query(ScanSample).delete()
             session.query(CollectorRun).filter_by(id=run_id).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_bluetooth_lookalikes_chain_and_merge(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, VisibilityWindow
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    macs = [f"02:B1:E2:00:00:{step:02X}" for step in range(3)]
+    advert = {"address_type": "random", "companies": ["Apple, Inc. (0x004C)"]}
+    with get_session(_engine) as session:
+        for step, mac in enumerate(macs):
+            end = now - timedelta(minutes=16 * (2 - step))
+            session.add(
+                Device(mac_address=mac, device_type="bluetooth", device_name="E2E rotating buds", ble_metadata=advert)
+            )
+            session.add(
+                VisibilityWindow(
+                    mac_address=mac, first_seen=end - timedelta(minutes=15), last_seen=end, signal_strength_dbm=-60.0
+                )
+            )
+    page.on("dialog", lambda dialog: dialog.accept())
+    try:
+        page.goto(f"{base_url}/devices/{macs[-1]}")
+        section = page.locator("#lookalikes")
+        expect(section.get_by_role("heading", name="Same name and vendor")).to_be_visible()
+        expect(section.locator(".chain")).to_have_count(1)
+        expect(section.locator(".chain-head")).to_contain_text("3 addresses")
+        expect(section.locator(".sighting-table")).to_contain_text("-60 dBm")
+        section.get_by_role("button", name="Merge this chain into this device").click()
+        expect(page.locator("#merged-records")).to_contain_text(macs[0])
+        expect(page.locator("#lookalikes")).to_contain_text("No other records with this name and vendor.")
+    finally:
+        with get_session(_engine) as session:
+            session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()
+            session.query(Device).filter(Device.mac_address.in_(macs)).delete()
