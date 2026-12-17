@@ -85,6 +85,21 @@ cp config.yaml.example config.yaml
 
 Or install the exact versions CI uses with [uv](https://docs.astral.sh/uv/): `uv sync --extra dev`.
 
+### Optional extras
+
+The base install runs the scanner and the web UI with SQLite. Extras add what only some setups need:
+
+| Extra | Adds | Needed for |
+|---|---|---|
+| `dev` | pytest and plugins, ruff, mypy, bandit, pip-audit, pre-commit, Playwright, testcontainers, Scapy | Tests, linters and pre-commit hooks. Browser tests also need `playwright install chromium`; PostgreSQL tests need Docker |
+| `monitor` | Scapy | [Monitor mode](#monitor-mode) |
+| `postgres` | pg8000 driver | A PostgreSQL database (`DATABASE_URL=postgresql+pg8000://…`); see [With PostgreSQL](#with-postgresql) |
+| `observability` | OTLP gRPC exporter | `tracing.exporter: otlp`. Without it, spans go to the console instead, with a warning |
+| `tracing` | Nothing any more | Kept so existing installs keep working: the OpenTelemetry SDK and FastAPI instrumentation are base dependencies now |
+
+Install one or more with `pip install -e ".[dev,postgres]"`, or with uv: `uv sync --extra dev --extra postgres`.
+Plain `uv sync` removes extras that are not named, so name every extra you use, or use `uv sync --all-extras`.
+
 ### Run a single scan
 
 ```bash
@@ -352,6 +367,9 @@ docker compose --profile dashboards up
 docker compose --profile postgres up
 # Then set DATABASE_URL=postgresql+pg8000://net-sentry:<POSTGRES_PASSWORD>@localhost:5432/net-sentry
 ```
+
+Running Net Sentry outside Docker against PostgreSQL needs the `postgres` extra for the pg8000 driver:
+`pip install -e ".[postgres]"` or `uv sync --extra postgres`. The Docker image already includes it.
 
 ---
 

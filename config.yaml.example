@@ -7,7 +7,8 @@ json_logging: false
 
 # OpenTelemetry distributed tracing.
 # exporter: "console" | "otlp" | "none"
-# For OTLP, set OTEL_EXPORTER_OTLP_ENDPOINT env var (default: http://localhost:4317).
+# For OTLP, install the observability extra (pip install -e ".[observability]"; without it spans go to the console)
+# and set the OTEL_EXPORTER_OTLP_ENDPOINT env var (default: http://localhost:4317).
 tracing:
   enabled: false
   service_name: net-sentry
@@ -67,6 +68,7 @@ snmp:
   max_hosts: 254
 
 database:
+  # PostgreSQL, e.g. "postgresql+pg8000://user:password@localhost:5432/net-sentry", needs the postgres extra.
   url: "sqlite:///net-sentry.db"
   # Number of days to keep visibility windows.  Set to 0 to keep forever (default).
   retention_days: 0

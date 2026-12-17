@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- README table of the optional extras (`dev`, `monitor`, `postgres`, `observability`, `tracing`).
 - Ping time and packet loss charts on a device's page, kept for `ping_history.days` (180 by default). Stored per 5 minutes, merged into hours after a week.
 - Browser login/logout with HttpOnly same-site session cookies.
 - Cross-cutting security regression coverage for auth, CSRF, CORS, CSP,
