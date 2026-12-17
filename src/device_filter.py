@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 from urllib.parse import parse_qsl, urlencode
 
-from sqlalchemy import and_, exists, func, or_
+from sqlalchemy import String, and_, cast, exists, func, or_
 from sqlalchemy.orm import Query, Session
 
 from src.categorizer import get_category_label as category_label
@@ -202,7 +202,7 @@ def _like(text: str) -> str:
 
 
 def _text_match(word: str) -> Any:
-    """A word anywhere in the name, MAC, an IP address, vendor, model or operating system guess."""
+    """A word anywhere in the name, MAC, an IP address, vendor, model, OS guess or Bluetooth advertisement."""
     pattern = _like(word)
     columns = (
         Device.device_name,
@@ -214,6 +214,7 @@ def _text_match(word: str) -> Any:
         Device.vendor,
         Device.os_guess,
         Device.model,
+        cast(Device.ble_metadata, String),  # advertised companies, services and message types, e.g. "tile", "0xfeed"
     )
     return or_(
         # Empty columns as "", so that "-word" keeps devices without a vendor (NOT NULL would drop them).

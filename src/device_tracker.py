@@ -12,6 +12,7 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from src.ble_metadata import merge_metadata
 from src.bluetooth_scanner import BluetoothDevice
 from src.models import Device, VisibilityWindow
 from src.network_discovery import NetworkDevice
@@ -94,7 +95,9 @@ def upsert_bluetooth_device(session: Session, bt_device: BluetoothDevice) -> Dev
         device.device_name = bt_device.device_name or device.device_name
 
     if bt_device.ble_metadata is not None:
-        device.ble_metadata = {**bt_device.ble_metadata, "at": bt_device.scan_time.isoformat()}
+        # Added up over scans: a device takes turns advertising different messages.
+        incoming = {**bt_device.ble_metadata, "at": bt_device.scan_time.isoformat()}
+        device.ble_metadata = merge_metadata(device.ble_metadata, incoming)
         if bt_device.ble_metadata.get("address_type") == "random" and device.device_type == "bluetooth":
             device.vendor = None
 

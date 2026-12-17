@@ -128,5 +128,5 @@ def evidence_context(device: Device) -> dict[str, Any]:
         "routers": routers,
         "confirmed": max(confirmed, default=None),
         "offline": date(data["offline"]) if data.get("offline") else None,
-        "ble_at": datetime.fromisoformat(device.ble_metadata["at"]) if device.ble_metadata else None,
+        "ble_at": datetime.fromisoformat(at) if device.ble_metadata and (at := device.ble_metadata.get("at")) else None,
     }

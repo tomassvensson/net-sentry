@@ -118,6 +118,15 @@ identifiers, transmit power and address type when available. It discards payload
 bytes. A company can supply a protocol or component used in another manufacturer's
 product. A random Bluetooth address cannot reliably identify the hardware vendor.
 Older records gain these fields only when seen again.
+## Bluetooth devices that change their address
+
+Many Bluetooth devices (phones, earbuds, watches, trackers) advertise under a random address that changes every
+few minutes, so one device leaves a trail of records. What each address advertised is kept and added up over
+scans: company IDs, service UUIDs (e.g. `Google LLC (0xFE2C)`, `Tile, Inc. (0xFEED)`), the transmit power and,
+for Apple and Microsoft, the type of each message (e.g. *Apple: Find My (0x12)*, *Apple: AirPods or Beats pairing
+(0x07)*, *Microsoft: Swift Pair (0x03)*). Payload bytes beyond a message type are never stored. The device table's
+search finds these too, e.g. `tile` or `0xfeed`.
+
 
 ## Inspect a BLE device you own
 
