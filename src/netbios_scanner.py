@@ -82,7 +82,7 @@ def resolve_netbios_names(ip_addresses: list[str], timeout: float = _NBNS_TIMEOU
     # Only the existing local candidates, in input order. Bound queued work as well as sockets.
     lookup = partial(resolve_netbios_name, timeout=timeout)
     with ThreadPoolExecutor(max_workers=8, thread_name_prefix="netbios") as pool:
-        results = []
+        results: list[NetBiosInfo] = []
         addresses = list(dict.fromkeys(ip_addresses))
         for start in range(0, len(addresses), 32):
             results.extend(

@@ -11,18 +11,15 @@ Provides:
 - Device detail page at /devices/{mac}
 """
 
-import csv
-import io
 import json
 import logging
 import re
 import secrets
 import stat
 import uuid
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
-from ipaddress import ip_address
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -38,7 +35,6 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_redoc_html, get_swagger_ui_html
 from fastapi.responses import (
@@ -47,24 +43,23 @@ from fastapi.responses import (
     JSONResponse,
     PlainTextResponse,
     RedirectResponse,
-    StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 from prometheus_client import generate_latest
 from pydantic import BaseModel, Field, StrictBool
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from slowapi.util import get_remote_address
-from sqlalchemy import case, func, select
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy import func
+from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response as StarletteResponse
 from starlette.types import ASGIApp
 
+from src import filter_routes, history_routes
 from src.auth import (
     ACCESS_COOKIE_NAME,
     authenticate_user,
@@ -76,12 +71,20 @@ from src.auth import (
     require_auth,
     require_ui_auth,
 )
-from src.categorizer import CATEGORY_LABELS, get_category_icon, get_category_label
+from src.categorizer import get_category_icon, get_category_label
+from src.dashboard_query import _NOT_MERGED as _NOT_MERGED
+from src.dashboard_query import _dashboard_context as _dashboard_context
+from src.dashboard_query import _devices_with_latest as _devices_with_latest
+from src.dashboard_query import _ping_loss_order as _ping_loss_order
 from src.database import get_session, init_database, purge_old_windows
-from src.device_addresses import addresses_by_mac, shown_addresses
-from src.device_filter import DeviceFilter, hidden_condition
+from src.device_addresses import addresses_by_mac
+from src.device_filter import DeviceFilter
 from src.device_filter import options as filter_options
 from src.device_filter import requested as filter_requested
+from src.device_serialization import _build_timeline_api_entries as _build_timeline_api_entries
+from src.device_serialization import _serialize_device as _serialize_device
+from src.device_serialization import _serialize_devices as _serialize_devices
+from src.device_serialization import _serialize_window as _serialize_window
 from src.device_status import TRUST_STATUSES, TrustStatusKey, get_trust_status
 from src.events.catalogue import (
     ARP_SPOOFING,
@@ -97,7 +100,6 @@ from src.events.catalogue import (
 from src.events.engine import ROUTER_PARTS
 from src.events.store import forget, general_setting, resolve, save_event, save_general
 from src.events.wifi import LEVEL_NAMES, security_level
-from src.export_utils import sanitize_csv_value
 from src.history import queries as history
 from src.identity import describe as identity_rows
 from src.models import (
@@ -145,6 +147,8 @@ from src.port_scanner import decode_open_ports
 from src.presence_calendar import as_naive_utc, device_presence
 from src.radio_diagnostics import import_radar_events
 from src.tracing import instrument_fastapi
+from src.web_dependencies import _DEVICE_NOT_FOUND, AuthUser, DbSession, NearbyIdentity, UiAuthUser, limiter
+from src.web_dependencies import get_db as get_db
 from src.web_port_scan import can_scan
 from src.web_port_scan import web_port_scan as _web_port_scan
 from src.wifi_metadata import load_metadata
@@ -236,12 +240,9 @@ _PHOTOS_DIR = Path("data/photos")
 NOTIFICATIONS_ENABLED = True
 
 # Shared string constants
-_DEVICE_NOT_FOUND = "Device not found"
 _NEARBY_NOT_FOUND = "Nearby device not found"
 _ALERT_NOT_FOUND = "Unknown alert"
 _MAX_LISTED_ACCESS_POINTS = 1000
-_DASHBOARD_PAGE_SIZE = 50
-_NOT_MERGED = Device.merged_into.is_(None)
 DashboardSort = Literal[
     "recent",
     "mac",
@@ -260,9 +261,6 @@ DashboardSort = Literal[
     "status",
 ]
 _MAX_PRESENCE_RANGE = timedelta(days=371)
-
-# Rate limiter (key by client IP)
-limiter = Limiter(key_func=get_remote_address)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -445,6 +443,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         database_url = _runtime_config.database.url if _runtime_config is not None else None
         owned_engine = init_database(database_url)
         _engine = owned_engine
+    app.state.engine = _engine
     logger.info("API server started, database initialized")
 
     # Start background data-retention/vacuum job and the notification evaluator
@@ -516,6 +515,7 @@ def set_engine(engine: Any) -> None:
     """Set the database engine (used in tests and from main)."""
     global _engine  # noqa: PLW0603
     _engine = engine
+    app.state.engine = engine
 
 
 def configure_app(config: Any) -> None:
@@ -577,21 +577,6 @@ app.add_middleware(ConfigurableCORSMiddleware)
 _STATIC_DIR = Path(__file__).parent / "static"
 if _STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
-
-
-def get_db() -> Generator[Session]:
-    """Dependency: provide a database session."""
-    if _engine is None:
-        raise RuntimeError("Database not initialized")
-    with get_session(_engine) as session:
-        yield session
-
-
-# Reusable dependency type aliases (Annotated pattern — FastAPI best practice)
-DbSession = Annotated[Session, Depends(get_db)]
-AuthUser = Annotated[str | None, Depends(require_auth)]
-NearbyIdentity = Annotated[str, PathParam(pattern=r"^[0-9a-f]{64}$")]
-UiAuthUser = Annotated[str | None, Depends(require_ui_auth)]
 
 
 # ---------------------------------------------------------------------------
@@ -689,71 +674,6 @@ def _queue_port_scan(
 # ---------------------------------------------------------------------------
 # Health check
 # ---------------------------------------------------------------------------
-_HistoryHours = Annotated[int, Query(ge=1, le=2160, description="How many hours back.")]
-_HistoryRouter = Annotated[str, Query(min_length=1, max_length=128)]
-
-
-@v1.get("/history/line")
-def line_history_api(
-    session: DbSession, router: _HistoryRouter, hours: _HistoryHours = 24, _user: AuthUser = None
-) -> dict[str, Any]:
-    """Line quality, throughput and outages from the router's history."""
-    return history.line_history(session, router, hours, datetime.now(UTC))
-
-
-@v1.get("/history/traffic")
-def traffic_history_api(
-    session: DbSession, router: _HistoryRouter, hours: _HistoryHours = 24, _user: AuthUser = None
-) -> dict[str, Any]:
-    """Internet traffic per device and in total."""
-    return history.traffic_history(session, router, hours, datetime.now(UTC))
-
-
-@v1.get("/history/priority")
-def priority_history_api(
-    session: DbSession, router: _HistoryRouter, hours: _HistoryHours = 24, _user: AuthUser = None
-) -> dict[str, Any]:
-    """Upload per priority class, and the periods in which devices were prioritized."""
-    return history.priority_history(session, router, hours, datetime.now(UTC))
-
-
-StatisticsPart = Literal["presence", "signal", "connections", "roaming", "traffic", "scanner"]
-
-
-@v1.get("/statistics/{part}")
-def statistics_api(
-    session: DbSession,
-    part: StatisticsPart,
-    hours: _HistoryHours = 24,
-    tz: Annotated[str | None, Query(max_length=64, description="The browser's IANA time zone.")] = None,
-    mac_address: Annotated[str | None, Query(max_length=17)] = None,
-    _user: AuthUser = None,
-) -> dict[str, Any]:
-    """One section of the statistics page: presence, signal (vs ping), connections, roaming, traffic or scanner."""
-    from src.history import insights
-
-    now = datetime.now(UTC)
-    if part == "presence":
-        return insights.presence(session, hours, now, insights.zone(tz))
-    if part == "signal":
-        return insights.signal_vs_ping(session, hours, now, mac_address)
-    if part == "connections":
-        return insights.connections(session, hours, now)
-    if part == "roaming":
-        return insights.roaming(session, hours, now)
-    if part == "traffic":
-        return insights.traffic(session, hours, now, insights.zone(tz))
-    return insights.scanner(session, hours, now)
-
-
-@v1.get("/history/devices/{mac_address}")
-def device_history_api(
-    session: DbSession, mac_address: str, hours: _HistoryHours = 24, _user: AuthUser = None
-) -> dict[str, Any]:
-    """One device's Wi-Fi signal, link rate and traffic."""
-    return history.device_history(session, mac_address, hours, datetime.now(UTC))
-
-
 @v1.get("/health")
 def health_check() -> dict[str, Any]:
     """Health check endpoint.
@@ -1823,160 +1743,6 @@ def get_summary(
 # ---------------------------------------------------------------------------
 # Dashboard
 # ---------------------------------------------------------------------------
-def _ping_loss_order(model: type[Device] | type[VisibilityWindow], order: str) -> tuple[Any, ...]:
-    """Sort measured loss globally, with unknown outcomes last in both directions."""
-    loss = 100.0 * (model.ping_attempts - model.ping_replies) / func.nullif(model.ping_attempts, 0)
-    return ((model.ping_attempts > 0).desc(), loss.asc() if order == "asc" else loss.desc(), model.id.asc())
-
-
-def _ip_sorted_page(session: Session, query: Any, page: int, order: str) -> list[int]:
-    """Device ids of one page in numeric address order: IPv4, then IPv6, then missing or invalid addresses.
-
-    Sorted here because SQLite has no address type, and as text 192.0.2.10 comes before 192.0.2.2.
-    """
-    valid: list[tuple[int, int, int]] = []
-    unknown: list[int] = []
-    stored = addresses_by_mac(session)
-    devices = query.with_entities(Device.id, Device.mac_address, Device.ip_address).order_by(Device.id)
-    for device_id, mac, primary in devices:
-        try:
-            address = ip_address(shown_addresses(primary, stored.get(mac, [])).first or "")
-        except ValueError:
-            unknown.append(device_id)
-        else:
-            valid.append((address.version, int(address), device_id))
-    valid.sort(key=lambda item: item[1], reverse=order == "desc")
-    valid.sort(key=lambda item: item[0])  # stable: the families stay grouped in both directions
-    start = (page - 1) * _DASHBOARD_PAGE_SIZE
-    return ([item[2] for item in valid] + unknown)[start : start + _DASHBOARD_PAGE_SIZE]
-
-
-def _dashboard_context(
-    session: Session, page: int, sort: str, order: str, device_filter: DeviceFilter | None = None
-) -> dict[str, Any]:
-    """Share filtering, ordering and pagination between full-page and fragment rendering."""
-    device_filter = device_filter or DeviceFilter()
-    now = datetime.now(UTC)
-    total = session.query(func.count(Device.id)).filter(_NOT_MERGED).scalar() or 0
-    base, latest = _devices_with_latest(session)
-    query = device_filter.apply(base, latest, now)
-    shown = query.order_by(None).count()
-    hidden = base.filter(hidden_condition(latest)).order_by(None).count()
-    if sort == "ip":
-        ids = _ip_sorted_page(session, query, page, order)
-        position = {device_id: index for index, device_id in enumerate(ids)}
-        devices = sorted(query.filter(Device.id.in_(ids)).all(), key=lambda row: position[row[0].id])
-    else:
-        if sort == "ping_loss":
-            ordering = _ping_loss_order(Device, order)
-        elif sort == "recent":
-            ordering = (Device.updated_at.desc(), Device.id.asc())
-        else:
-            ordering = _device_column_order(latest, sort, order)
-        devices = query.order_by(*ordering).offset((page - 1) * _DASHBOARD_PAGE_SIZE).limit(_DASHBOARD_PAGE_SIZE).all()
-    macs = [device.mac_address for device, _ in devices]
-    stored = addresses_by_mac(session, macs)
-    # Decide across the whole dashboard, so pagination cannot hide a second AP.
-    wifi_now = history.current_wifi(session, None, now)
-    probe_now = history.current_probe_signal(session, macs, now)
-    rows = [
-        {
-            "device": device,
-            "window": window,
-            "addresses": shown_addresses(device.ip_address, stored.get(device.mac_address, [])),
-            "wifi_now": wifi_now.get(device.mac_address),
-            "probe_now": probe_now.get(device.mac_address),
-            "hidden": device.hidden_at is not None and (window is None or window.first_seen <= device.hidden_at),
-        }
-        for device, window in devices
-    ]
-    has_default = session.query(SavedFilter.id).filter_by(is_default=True).first() is not None
-    filter_query = device_filter.query_string() or ("show=all" if has_default else "")
-    return {
-        "total_devices": total,
-        "shown_devices": shown,
-        "hidden_devices": hidden,
-        "devices": rows,
-        "show_ap_names": len({sample.via for sample in wifi_now.values() if sample.via}) > 1,
-        "page": page,
-        "pages": (shown + _DASHBOARD_PAGE_SIZE - 1) // _DASHBOARD_PAGE_SIZE,
-        "device_filter": device_filter,
-        # Prefix for the table's own links, so sorting and paging keep the filter.
-        "filter_prefix": filter_query + "&" if filter_query else "",
-        "sort": sort,
-        "order": order,
-        "loss_sort_order": "asc" if sort == "ping_loss" and order == "desc" else "desc",
-        "now": datetime.now(UTC),
-        "watched_macs": {mac for (mac,) in session.query(PresenceWatch.mac_address).all()},
-    }
-
-
-def _devices_with_latest(session: Session) -> tuple[Any, Any]:
-    """Devices that are not merged into another, each with its latest visibility window (or None)."""
-    latest = aliased(VisibilityWindow)
-    latest_id = (
-        select(VisibilityWindow.id)
-        .where(VisibilityWindow.mac_address == Device.mac_address)
-        .order_by(VisibilityWindow.last_seen.desc(), VisibilityWindow.id.desc())
-        .limit(1)
-        .correlate(Device)
-        .scalar_subquery()
-    )
-    query = session.query(Device, latest).outerjoin(latest, latest.id == latest_id).filter(_NOT_MERGED)
-    return query, latest
-
-
-def _device_column_order(latest: Any, sort: str, order: str) -> tuple[Any, ...]:
-    """Use underlying values, not formatted ages, badges, or percentage text."""
-    name = func.coalesce(
-        func.nullif(Device.device_name, ""), func.nullif(Device.ssid, ""), func.nullif(Device.hostname, "")
-    )
-    category = case(
-        *((Device.category == key, label) for key, label in CATEGORY_LABELS.items()),
-        else_=func.replace(Device.category, "_", " "),
-    )
-    ports = case(
-        (Device.open_ports.is_(None), None),
-        (Device.open_ports == "", 0),
-        else_=func.length(Device.open_ports) - func.length(func.replace(Device.open_ports, ",", "")) + 1,
-    )
-    scans = case(
-        (Device.ping_attempts > 0, Device.ping_replies),
-        (Device.device_type != "network", latest.scan_count),
-        else_=None,
-    )
-    signal = case((Device.device_type == "network", Device.ping_rtt_ms), else_=latest.signal_strength_dbm)
-    scan_status = case(
-        (Device.port_scan_requested_at.is_not(None), 2),
-        (Device.ip_address.contains(".") & ~Device.ip_address.contains(":"), 1),
-        else_=0,
-    )
-    values = {
-        "mac": func.lower(Device.mac_address),
-        "type": func.lower(Device.device_type),
-        "category": case((Device.category == "unknown", None), else_=func.lower(category)),
-        "name": func.lower(name),
-        "vendor": func.lower(func.nullif(Device.vendor, "")),
-        "signal": signal,
-        "last_seen": latest.last_seen,
-        "first_seen": latest.first_seen,
-        "scans": scans,
-        "ports": ports,
-        "port_scan": scan_status,
-        "status": case(
-            *((Device.trust_status == item.key, index) for index, item in enumerate(TRUST_STATUSES)),
-            else_=0,
-        ),
-    }
-    value = values[sort]
-    direction = value.asc() if order == "asc" else value.desc()
-    ordering = [value.is_not(None).desc(), direction, Device.id.asc()]
-    if sort == "signal":
-        # Milliseconds and dBm are different measurements, so keep their units grouped.
-        ordering.insert(1, case((Device.device_type == "network", 0), else_=1).asc())
-    return tuple(ordering)
-
-
 @app.get("/", response_class=HTMLResponse)
 def dashboard(
     request: Request,
@@ -2173,105 +1939,7 @@ def ble_inspection_status(request: Request, _user: AuthUser = None) -> JSONRespo
 
 
 # ---------------------------------------------------------------------------
-# Saved filters of the device table
-# ---------------------------------------------------------------------------
-class SavedFilterIn(BaseModel):
-    """A filter to save; an existing name is overwritten."""
-
-    name: str = Field(min_length=1, max_length=80)
-    query: str = Field(max_length=2000)
-    default: StrictBool = False
-
-
-class SavedFilterUpdate(BaseModel):
-    """Make a saved filter the default, or stop it being the default."""
-
-    default: StrictBool
-
-
-def _serialize_filter(saved: SavedFilter) -> dict[str, Any]:
-    return {"id": saved.id, "name": saved.name, "query": saved.query, "default": saved.is_default}
-
-
-def _make_default(session: Session, saved: SavedFilter, default: bool) -> None:
-    if default:
-        session.query(SavedFilter).filter(SavedFilter.id != saved.id).update({"is_default": False})
-    saved.is_default = default
-
-
-@v1.get("/filters")
-def list_saved_filters(
-    session: DbSession = None,  # type: ignore[assignment]
-    _user: AuthUser = None,
-) -> list[dict[str, Any]]:
-    """The saved filters of the device table, by name."""
-    return [_serialize_filter(f) for f in session.query(SavedFilter).order_by(func.lower(SavedFilter.name))]
-
-
-@v1.post("/filters", responses={422: {"description": "Empty name or filter"}})
-@limiter.limit("60/minute")
-def save_filter(
-    request: Request,
-    body: SavedFilterIn,
-    session: DbSession = None,  # type: ignore[assignment]
-    _user: AuthUser = None,
-) -> dict[str, Any]:
-    """Save the filter under a name; saving under an existing name replaces that filter."""
-    name = " ".join(body.name.split())
-    query = DeviceFilter.from_query_string(body.query).query_string()
-    if not name:
-        raise HTTPException(status_code=422, detail="Give the filter a name.")
-    if not query:
-        raise HTTPException(status_code=422, detail="Choose something to filter before saving.")
-    saved = session.query(SavedFilter).filter(func.lower(SavedFilter.name) == name.lower()).first()
-    if saved is None:
-        saved = SavedFilter(name=name, query=query)
-        session.add(saved)
-    saved.name, saved.query = name, query
-    session.flush()
-    if body.default:
-        _make_default(session, saved, True)
-    session.commit()
-    return _serialize_filter(saved)
-
-
-@v1.patch("/filters/{filter_id}", responses={404: {"description": "Filter not found"}})
-@limiter.limit("60/minute")
-def update_saved_filter(
-    request: Request,
-    filter_id: int,
-    body: SavedFilterUpdate,
-    session: DbSession = None,  # type: ignore[assignment]
-    _user: AuthUser = None,
-) -> dict[str, Any]:
-    """Make the filter the one the device table opens with, or not."""
-    saved = session.get(SavedFilter, filter_id)
-    if saved is None:
-        raise HTTPException(status_code=404, detail="Filter not found")
-    _make_default(session, saved, body.default)
-    session.commit()
-    return _serialize_filter(saved)
-
-
-@v1.delete("/filters/{filter_id}", responses={404: {"description": "Filter not found"}})
-@limiter.limit("60/minute")
-def delete_saved_filter(
-    request: Request,
-    filter_id: int,
-    session: DbSession = None,  # type: ignore[assignment]
-    _user: AuthUser = None,
-) -> dict[str, int]:
-    """Delete a saved filter."""
-    saved = session.get(SavedFilter, filter_id)
-    if saved is None:
-        raise HTTPException(status_code=404, detail="Filter not found")
-    session.delete(saved)
-    session.commit()
-    return {"deleted": filter_id}
-
-
-# ---------------------------------------------------------------------------
-# Device detail page (visibility windows UI)
+# Device details
 # ---------------------------------------------------------------------------
 def _wifi_context(device: Device, session: Session) -> dict[str, Any]:
     metadata = load_metadata(device.wifi_metadata)
@@ -2543,207 +2211,10 @@ def login(
 
 
 # ---------------------------------------------------------------------------
-# Export endpoints
+# Randomized-MAC merge candidates
 # ---------------------------------------------------------------------------
 
-_DEVICE_CSV_FIELDS = [
-    "id",
-    "mac_address",
-    "device_type",
-    "vendor",
-    "device_name",
-    "ssid",
-    "hostname",
-    "ip_address",
-    "category",
-    "is_whitelisted",
-    "reconnect_count",
-    "created_at",
-    "updated_at",
-    "ip_addresses",
-    "merged_into",
-]
 
-_WINDOW_CSV_FIELDS = [
-    "id",
-    "mac_address",
-    "first_seen",
-    "last_seen",
-    "signal_strength_dbm",
-    "min_signal_dbm",
-    "max_signal_dbm",
-    "scan_count",
-    "ping_attempts",
-    "ping_replies",
-    "ping_loss_percent",
-    "ping_statistics_started_at",
-]
-
-
-@v1.get("/export/devices.csv")
-@limiter.limit("20/minute")
-def export_devices_csv(
-    request: Request,
-    session: DbSession = None,  # type: ignore[assignment]
-    _user: AuthUser = None,
-) -> StreamingResponse:
-    """Export all devices as CSV.
-
-    Args:
-        request: FastAPI request.
-        session: Database session.
-        _user: Authenticated user (or None if auth disabled).
-
-    Returns:
-        Streaming CSV response.
-    """
-    devices = session.query(Device).order_by(Device.updated_at.desc()).all()
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=_DEVICE_CSV_FIELDS, extrasaction="ignore")
-    writer.writeheader()
-    stored = addresses_by_mac(session)
-    for d in devices:
-        row = {f: sanitize_csv_value(getattr(d, f, "")) for f in _DEVICE_CSV_FIELDS}
-        row["ip_addresses"] = sanitize_csv_value(" ".join(a.address for a in stored.get(d.mac_address, [])))
-        writer.writerow(row)
-    buf.seek(0)
-    return StreamingResponse(
-        iter([buf.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=devices.csv"},
-    )
-
-
-@v1.get("/export/devices.json")
-@limiter.limit("20/minute")
-def export_devices_json(
-    request: Request,
-    session: DbSession = None,  # type: ignore[assignment]
-    _user: AuthUser = None,
-) -> StreamingResponse:
-    """Export all devices as JSON.
-
-    Args:
-        request: FastAPI request.
-        session: Database session.
-        _user: Authenticated user (or None if auth disabled).
-
-    Returns:
-        Streaming JSON response.
-    """
-    devices = session.query(Device).order_by(Device.updated_at.desc()).all()
-    data = _serialize_devices(session, devices)
-    content = json.dumps(data, indent=2, default=str)
-    return StreamingResponse(
-        iter([content]),
-        media_type="application/json",
-        headers={"Content-Disposition": "attachment; filename=devices.json"},
-    )
-
-
-@v1.get("/export/windows.csv")
-@limiter.limit("20/minute")
-def export_windows_csv(
-    request: Request,
-    mac_address: Annotated[str | None, Query(description="Filter by MAC address")] = None,
-    session: DbSession = None,  # type: ignore[assignment]
-    _user: AuthUser = None,
-) -> StreamingResponse:
-    """Export visibility windows as CSV.
-
-    Args:
-        request: FastAPI request.
-        mac_address: Optional filter by device MAC.
-        session: Database session.
-        _user: Authenticated user (or None if auth disabled).
-
-    Returns:
-        Streaming CSV response.
-    """
-    query = session.query(VisibilityWindow)
-    if mac_address:
-        query = query.filter_by(mac_address=mac_address)
-    windows = query.order_by(VisibilityWindow.last_seen.desc()).all()
-
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=_WINDOW_CSV_FIELDS, extrasaction="ignore")
-    writer.writeheader()
-    for w in windows:
-        writer.writerow({f: sanitize_csv_value(getattr(w, f, "")) for f in _WINDOW_CSV_FIELDS})
-    buf.seek(0)
-    return StreamingResponse(
-        iter([buf.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=windows.csv"},
-    )
-
-
-# ---------------------------------------------------------------------------
-# Timeline endpoint
-# ---------------------------------------------------------------------------
-@v1.get("/devices/{mac_address}/timeline", responses={404: {"description": "Device not found"}})
-@limiter.limit("100/minute")
-def get_device_timeline(
-    request: Request,
-    mac_address: str,
-    gap_minutes: Annotated[
-        int,
-        Query(
-            ge=1,
-            le=10080,
-            description="Minimum gap (minutes) between windows to be reported as a gap period.",
-        ),
-    ] = 60,
-    session: DbSession = None,  # type: ignore[assignment]
-    _user: AuthUser = None,
-) -> dict[str, Any]:
-    """Return all visibility windows for a device in chronological order.
-
-    Consecutive windows are compared; if the gap between ``last_seen`` of one
-    window and ``first_seen`` of the next exceeds *gap_minutes*, a synthetic
-    ``gap`` entry is inserted in the ``entries`` list so callers can render
-    absent periods distinctly.
-
-    Args:
-        request: FastAPI request (required by rate limiter).
-        mac_address: Device MAC address.
-        gap_minutes: Gap threshold in minutes.
-        session: Database session.
-
-    Returns:
-        ``{"mac_address": …, "first_seen": …, "last_seen": …, "total_windows": …,
-           "entries": [{type, …window_fields | gap_fields}]}``
-    """
-    device = session.query(Device).filter_by(mac_address=mac_address).first()
-    if device is None:
-        raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
-
-    windows: list[VisibilityWindow] = (
-        session.query(VisibilityWindow)
-        .filter_by(mac_address=mac_address)
-        .order_by(VisibilityWindow.first_seen.asc())
-        .all()
-    )
-
-    entries = _build_timeline_api_entries(windows, gap_minutes * 60)
-
-    first_seen = windows[0].first_seen.isoformat() if windows else None
-    last_seen = windows[-1].last_seen.isoformat() if windows else None
-
-    return {
-        "mac_address": mac_address,
-        "device_name": device.device_name,
-        "first_seen": first_seen,
-        "last_seen": last_seen,
-        "total_windows": len(windows),
-        "gap_threshold_minutes": gap_minutes,
-        "entries": entries,
-    }
-
-
-# ---------------------------------------------------------------------------
-# Randomized-MAC merge candidates endpoint
-# ---------------------------------------------------------------------------
 @v1.get("/devices/{mac_address}/merge-candidates", responses={404: {"description": "Device not found"}})
 @limiter.limit("30/minute")
 def get_merge_candidates(
@@ -3026,118 +2497,6 @@ def import_radio_log(
 
 
 # Register all v1 routes with the app
+v1.include_router(history_routes.router)
+v1.include_router(filter_routes.router)
 app.include_router(v1)
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-def _serialize_devices(session: Session, devices: list[Device]) -> list[dict[str, Any]]:
-    """Serialize devices with all their stored addresses."""
-    macs = [device.mac_address for device in devices]
-    stored = addresses_by_mac(session, macs if len(macs) <= 500 else None)  # avoid a huge IN list for exports
-    return [
-        {
-            **_serialize_device(device),
-            "ip_addresses": [
-                {
-                    "address": row.address,
-                    "source": row.source,
-                    "first_seen": row.first_seen.isoformat(),
-                    "last_seen": row.last_seen.isoformat(),
-                }
-                for row in stored.get(device.mac_address, [])
-            ],
-        }
-        for device in devices
-    ]
-
-
-def _serialize_device(device: Device) -> dict[str, Any]:
-    """Serialize a Device to a dict."""
-    return {
-        "id": device.id,
-        "mac_address": device.mac_address,
-        "mac_address_type": "locally_administered"
-        if is_randomized_mac(device.mac_address)
-        else "globally_administered",
-        "wifi_metadata": load_metadata(device.wifi_metadata),
-        "device_type": device.device_type,
-        "vendor": device.vendor,
-        "device_name": device.device_name,
-        "ssid": device.ssid,
-        "hostname": device.hostname,
-        "ip_address": device.ip_address,
-        "merged_into": device.merged_into,
-        "ping_rtt_ms": device.ping_rtt_ms,
-        "ping_rtt_upper_bound": device.ping_rtt_upper_bound,
-        "ping_checked_at": device.ping_checked_at.isoformat() if device.ping_checked_at else None,
-        "ping_attempts": device.ping_attempts,
-        "ping_replies": device.ping_replies,
-        "ping_loss_percent": device.ping_loss_percent,
-        "ping_statistics_started_at": (
-            device.ping_statistics_started_at.isoformat() if device.ping_statistics_started_at else None
-        ),
-        "open_ports": [{"port": p.port, "service": p.service} for p in decode_open_ports(device.open_ports)],
-        "ports_scanned": device.open_ports is not None,
-        "port_scan_pending": device.port_scan_requested_at is not None,
-        "quick_port_scan_at": device.quick_port_scan_at.isoformat() if device.quick_port_scan_at else None,
-        "full_port_scan_at": device.full_port_scan_at.isoformat() if device.full_port_scan_at else None,
-        "category": device.category,
-        "is_whitelisted": device.is_whitelisted,
-        "trust_status": get_trust_status(device.trust_status).key,
-        "reconnect_count": device.reconnect_count,
-        "label": device.label,
-        "notes": device.notes,
-        "photo_path": device.photo_path,
-        "created_at": device.created_at.isoformat() if device.created_at else None,
-        "updated_at": device.updated_at.isoformat() if device.updated_at else None,
-    }
-
-
-def _serialize_window(window: VisibilityWindow) -> dict[str, Any]:
-    """Serialize a VisibilityWindow to a dict."""
-    return {
-        "id": window.id,
-        "mac_address": window.mac_address,
-        "first_seen": window.first_seen.isoformat() if window.first_seen else None,
-        "last_seen": window.last_seen.isoformat() if window.last_seen else None,
-        "signal_strength_dbm": window.signal_strength_dbm,
-        "min_signal_dbm": window.min_signal_dbm,
-        "max_signal_dbm": window.max_signal_dbm,
-        "scan_count": window.scan_count,
-        "ping_attempts": window.ping_attempts,
-        "ping_replies": window.ping_replies,
-        "ping_loss_percent": window.ping_loss_percent,
-        "ping_statistics_started_at": (
-            window.ping_statistics_started_at.isoformat() if window.ping_statistics_started_at else None
-        ),
-    }
-
-
-def _build_timeline_api_entries(windows: list[VisibilityWindow], gap_threshold_seconds: int) -> list[dict[str, Any]]:
-    """Build window and gap entries for the timeline API response.
-
-    Args:
-        windows: Ordered list of visibility windows.
-        gap_threshold_seconds: Minimum gap duration to report as a gap entry.
-
-    Returns:
-        List of dicts with ``type`` of ``"window"`` or ``"gap"``.
-    """
-    entries: list[dict[str, Any]] = []
-    for i, w in enumerate(windows):
-        entries.append({"type": "window", **_serialize_window(w)})
-        if i + 1 < len(windows):
-            next_w = windows[i + 1]
-            gap_seconds = (next_w.first_seen - w.last_seen).total_seconds()
-            if gap_seconds >= gap_threshold_seconds:
-                entries.append(
-                    {
-                        "type": "gap",
-                        "gap_start": w.last_seen.isoformat() if w.last_seen else None,
-                        "gap_end": next_w.first_seen.isoformat() if next_w.first_seen else None,
-                        "gap_seconds": int(gap_seconds),
-                    }
-                )
-    return entries
