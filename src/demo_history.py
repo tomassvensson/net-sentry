@@ -1,15 +1,26 @@
-"""Clearly synthetic router history for the demo: line, Wi-Fi, traffic and prioritization."""
+"""Clearly synthetic history for the demo: line, Wi-Fi, ping, traffic and prioritization."""
 
 import math
 import random
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import func, insert
 from sqlalchemy.orm import Session
 
+from src.history import pings
 from src.history.record import TOTAL, spread_over_hours
-from src.models import Device, LineSample, PriorityPeriod, TrafficHour, WifiSample
+from src.models import (
+    Device,
+    LineSample,
+    PingSample,
+    PriorityPeriod,
+    RouterLatencySample,
+    ScanSample,
+    TrafficHour,
+    VisibilityWindow,
+    WifiSample,
+)
 from src.presence_calendar import as_naive_utc, as_utc
 
 DEMO_ROUTER = "Demo router (simulated)"
@@ -60,9 +71,13 @@ def extend_history(session: Session, dataset: dict[str, Any], now: datetime) -> 
     for device in session.query(Device).filter(Device.mac_address.in_(macs[:4])):
         device.probe_signal_dbm = _random("probe", device.mac_address, at).randint(-88, -39)
         device.probe_signal_at = at
+    _pings(session, macs, start, at)
+    _router_latency(session, macs[:6], start, at)
+    _scans(session, start, at)
     _traffic(session, macs, start, at)
     if first:
         _periods(session, macs, at)
+        _rotating_bluetooth(session, at)
 
 
 def _mesh(line: LineSample, at: datetime, wired: list[str]) -> None:
@@ -143,6 +158,8 @@ def _wifi(session: Session, macs: list[str], start: datetime, at: datetime) -> N
         seen = min(seen + _WIFI_STEP, at)
         for index, mac in enumerate(macs):
             chance = _random("wifi", mac, seen)
+            # Two devices move around the home: another access point in the evening, and now and then.
+            roam = (seen.hour >= 18) + (chance.random() < 0.03) if index in (1, 4) else 0
             signal = int(-44 - 6 * index + chance.uniform(-4, 4))
             speed = max(24_000, int((1_100_000 - 170_000 * index) * chance.uniform(0.75, 1)))
             sample = WifiSample(
@@ -151,14 +168,152 @@ def _wifi(session: Session, macs: list[str], start: datetime, at: datetime) -> N
                 at=seen,
                 signal_dbm=signal,
                 strength_percent=max(5, min(100, 2 * (signal + 100))),
-                band=("6 GHz", "5 GHz", "2.4 GHz")[index % 3],
+                band=("6 GHz", "5 GHz", "2.4 GHz")[(index + roam) % 3],
                 speed_down_kbit=speed,
                 speed_up_kbit=int(speed * 0.6),
-                via=_NODES[index % len(_NODES)],
+                via=_NODES[(index + roam) % len(_NODES)],
                 ssid="DemoNet",
                 connected_seconds=900 + index * 913 + int((seen - datetime(2025, 1, 1)).total_seconds()) % 86400,
             )
             session.add(sample)
+
+
+def _ping(chance: random.Random, index: int, at: datetime) -> float | None:
+    """Wired devices answer in about a millisecond, Wi-Fi ones slower; busy evenings add delay and some loss."""
+    busy = _activity(at)
+    wifi = index < 6
+    if chance.random() < (0.002 + 0.06 * busy**4 * (index + 1) / 6 if wifi else 0.001) or (_outage(at) and index == 2):
+        return None
+    base = 3 + 2.5 * index if wifi else 0.4
+    return round(base * chance.uniform(0.7, 1.3) + (chance.expovariate(1 / (25 * busy)) if wifi else 0), 2)
+
+
+def _router_latency(session: Session, macs: list[str], start: datetime, at: datetime) -> None:
+    """The router's own measurement every 5 minutes for the last week, about 1000 times the ping time in ms."""
+    newest = session.query(func.max(RouterLatencySample.at)).filter(RouterLatencySample.router == DEMO_ROUTER).scalar()
+    moment = max(newest + timedelta(minutes=5) if newest else start, at - _WIFI_HISTORY)
+    rows = []
+    while moment <= at:
+        for index, mac in enumerate(macs):
+            rtt = _ping(_random("router-latency", mac, moment), index, moment)
+            if rtt is not None:
+                rows.append({"mac_address": mac, "at": moment, "router": DEMO_ROUTER, "raw": int(rtt * 1000)})
+        moment += timedelta(minutes=5)
+    if rows:
+        session.execute(insert(RouterLatencySample), rows)
+
+
+def _ping_row(mac: str, index: int, at: datetime, seconds: int) -> dict[str, Any]:
+    """One ping a minute through the interval, as the collector would; an hour is drawn from 12 of them, times 5."""
+    chance = _random("ping", mac, at, seconds)
+    every = 5 if seconds > pings.FINE else 1
+    times = [_ping(chance, index, at + timedelta(minutes=minute)) for minute in range(0, seconds // 60, every)]
+    replied = [rtt for rtt in times if rtt is not None]
+    return {
+        "mac_address": mac,
+        "seconds": seconds,
+        "at": at,
+        "attempts": len(times) * every,
+        "replies": len(replied) * every,
+        "rtt_count": len(replied) * every,
+        "rtt_sum_ms": sum(replied) * every,
+        "rtt_max_ms": max(replied, default=None),
+    }
+
+
+def _pings(session: Session, macs: list[str], start: datetime, at: datetime) -> None:
+    """Hourly rows for the part older than a week and 5-minute rows after it, as after merging."""
+    newest = session.query(func.max(PingSample.at)).filter(PingSample.mac_address.in_(macs)).scalar()
+    begin = max(pings.interval_start(start, pings.FINE), newest + timedelta(seconds=pings.FINE) if newest else start)
+    week = pings.interval_start(at - pings.FINE_FOR, pings.COARSE)
+    hour = pings.interval_start(begin, pings.COARSE)
+    moment = (hour if hour == begin else hour + timedelta(hours=1)) if begin < week else begin
+    rows = []
+    while moment < week:
+        rows += [_ping_row(mac, index, moment, pings.COARSE) for index, mac in enumerate(macs)]
+        moment += timedelta(hours=1)
+    moment = max(moment, pings.interval_start(begin, pings.FINE))
+    while moment + timedelta(seconds=pings.FINE) <= at:
+        rows += [_ping_row(mac, index, moment, pings.FINE) for index, mac in enumerate(macs)]
+        moment += timedelta(seconds=pings.FINE)
+    if rows:
+        session.execute(insert(PingSample), rows)
+    pings.compact(session, at)
+
+
+# Two pairs of earbuds that change their random address every 15 minutes: one close by, one in the next room.
+ROTATING_NAME = "Demo Buds"
+ROTATING_STEPS = 8
+ROTATING_METADATA = {
+    "address_type": "random",
+    "companies": ["Apple, Inc. (0x004C)"],
+    "kinds": ["Apple: AirPods or Beats pairing (0x07)", "Apple: Nearby info (0x10)"],
+    "tx_power": 4,
+}
+
+
+def rotating_macs(pair: int) -> list[str]:
+    """The synthetic addresses of one pair of earbuds, oldest first."""
+    return [f"02:B1:E0:{pair:02X}:00:{step:02X}" for step in range(ROTATING_STEPS)]
+
+
+def _rotating_bluetooth(session: Session, at: datetime) -> None:
+    for pair, signal in ((0, -58.0), (1, -81.0)):
+        for step, mac in enumerate(rotating_macs(pair)):
+            ends = at - timedelta(minutes=16 * (ROTATING_STEPS - 1 - step) + 2 * pair)
+            chance = _random("rotating", mac)
+            reading = round(signal + chance.uniform(-3, 3), 1)
+            session.add(
+                Device(
+                    mac_address=mac,
+                    device_type="bluetooth",
+                    device_name=ROTATING_NAME,
+                    ble_metadata={**ROTATING_METADATA, "at": ends.isoformat()},
+                    created_at=ends - timedelta(minutes=15),
+                    updated_at=ends,
+                )
+            )
+            session.add(
+                VisibilityWindow(
+                    mac_address=mac,
+                    first_seen=ends - timedelta(minutes=15),
+                    last_seen=ends,
+                    signal_strength_dbm=reading,
+                    min_signal_dbm=reading - 4,
+                    max_signal_dbm=reading + 3,
+                    scan_count=15,
+                )
+            )
+
+
+def _scans(session: Session, start: datetime, at: datetime) -> None:
+    """A scan every 5 minutes for the last week: slower when busy, Bluetooth failing now and then."""
+    newest = session.query(func.max(ScanSample.at)).scalar()
+    moment = max(newest + timedelta(minutes=5) if newest else start, at - _WIFI_HISTORY)
+    rows = []
+    while moment <= at:
+        chance = _random("scan", moment)
+        busy = _activity(moment)
+        failures = {}
+        if moment.toordinal() % 3 == 1 and 13 <= moment.hour < 15:
+            failures["Bluetooth"] = "Bluetooth adapter not available (simulated)"
+        if _outage(moment):
+            failures[f"Router {DEMO_ROUTER}"] = "Router not reachable (simulated)"
+        if chance.random() < 0.01:
+            failures["SSDP"] = "No discovery protocol started (simulated)"
+        rows.append(
+            {
+                "at": moment,
+                "duration_seconds": round(6 + 5 * busy + chance.expovariate(1 / 1.5) + (8 if failures else 0), 2),
+                "wifi": int(14 + 6 * busy + chance.randint(-2, 2)),
+                "bluetooth": 0 if "Bluetooth" in failures else int(6 + 14 * busy + chance.randint(-3, 3)),
+                "network": int(25 + 8 * busy + chance.randint(-2, 2)),
+                "failures": failures or None,
+            }
+        )
+        moment += timedelta(minutes=5)
+    if rows:
+        session.execute(insert(ScanSample), rows)
 
 
 def _traffic(session: Session, macs: list[str], start: datetime, at: datetime) -> None:

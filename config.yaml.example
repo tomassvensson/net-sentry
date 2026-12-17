@@ -7,7 +7,8 @@ json_logging: false
 
 # OpenTelemetry distributed tracing.
 # exporter: "console" | "otlp" | "none"
-# For OTLP, set OTEL_EXPORTER_OTLP_ENDPOINT env var (default: http://localhost:4317).
+# For OTLP, install the observability extra (pip install -e ".[observability]"; without it spans go to the console)
+# and set the OTEL_EXPORTER_OTLP_ENDPOINT env var (default: http://localhost:4317).
 tracing:
   enabled: false
   service_name: net-sentry
@@ -67,6 +68,7 @@ snmp:
   max_hosts: 254
 
 database:
+  # PostgreSQL, e.g. "postgresql+pg8000://user:password@localhost:5432/net-sentry", needs the postgres extra.
   url: "sqlite:///net-sentry.db"
   # Number of days to keep visibility windows.  Set to 0 to keep forever (default).
   retention_days: 0
@@ -278,5 +280,28 @@ router_history:
   enabled: true
   # How long to keep each kind, in days. 0 = forever.
   line_days: 90      # one sample per scan
-  wifi_days: 30      # one sample per Wi-Fi device every five minutes
+  wifi_days: 30      # one sample per Wi-Fi device every five minutes; also the router's latency readings
   traffic_days: 400  # hourly totals per device, and prioritization periods
+
+# ---------------------------------------------------------------------------
+# Bluetooth devices that change their random address
+# ---------------------------------------------------------------------------
+# Many phones, earbuds and trackers change their address every few minutes. A new random address that has the
+# same name and vendor (none matches none) and advertises the same (or nothing, like the other), and appears
+# shortly after such a device stopped being seen at a similar signal, counts as that device: one record per device
+# instead of one per address. Stored records are chained and merged the same way once an hour.
+# Identical devices (e.g. four Tile trackers) may get their histories mixed, but stay about one record each.
+bluetooth_merge:
+  enabled: true
+  handover_seconds: 300  # the new address appeared at most this long after the device was last seen
+  signal_db: 10          # at most this far from the device's last signal
+  alias_days: 7          # old addresses are deleted this long after they were last seen
+
+# ---------------------------------------------------------------------------
+# Ping history
+# ---------------------------------------------------------------------------
+# Ping time and packet loss of each network device, charted on its page. Stored as one row per device and
+# 5 minutes for the last week, then merged into one row per hour. With 180 days that is about 6,200 rows and
+# 1.1 MB per pinged device (measured with SQLite), so about 1.1 GB for 1,000 devices.
+ping_history:
+  days: 180  # 0 = forever

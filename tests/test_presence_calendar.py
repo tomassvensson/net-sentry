@@ -100,6 +100,14 @@ def test_heartbeat_extends_run_and_starts_new_run_after_gap(db_session: Session)
 # ---------------------------------------------------------------------------
 # API
 # ---------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def reset_api_rate_limits():
+    """60 statuses are 60 status changes: tests must not share the per-minute allowance."""
+    from src.api import limiter
+
+    limiter.reset()
+
+
 @pytest.fixture()
 def engine():
     eng = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -160,7 +168,8 @@ def test_status_can_be_set_and_is_shown(client, status):
 
 def test_status_choices_cover_requested_groups():
     labels = [status.label for status in TRUST_STATUSES]
-    assert len(labels) == len(set(labels)) == 20
+    assert len(labels) == len(set(labels)) == 60
+    assert len({status.icon for status in TRUST_STATUSES}) == 60  # every icon tells its status apart
     assert {"Business", "Cluster 1", "Cluster 2", "Office"} <= set(labels)
     assert {status.tone for status in TRUST_STATUSES} <= {"unset", "good", "work", "group", "info", "neutral", "bad"}
     assert all(len(status.key) <= 20 for status in TRUST_STATUSES)  # devices.trust_status is VARCHAR(20)

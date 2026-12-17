@@ -47,6 +47,11 @@
 .chart-area.dense { stroke-width: 0.3; }
 .chart-dot { stroke: var(--chart-surface); stroke-width: 2; pointer-events: none; }
 .chart-offline { fill: var(--chart-muted); opacity: 0.22; }
+.chart-heat { stroke: none; }
+.chart-heat.empty { fill: none; stroke: var(--chart-rule); stroke-dasharray: 2 2; }
+.chart-heat-focus { fill: none; stroke: var(--chart-ink); stroke-width: 2; pointer-events: none; }
+.chart-point { fill-opacity: 0.7; stroke: var(--chart-surface); stroke-width: 1; }
+.chart-point-focus { fill: none; stroke: var(--chart-ink); stroke-width: 2; pointer-events: none; }
 .chart-tip { position: absolute; z-index: 2; max-width: 100%; padding: 0.3rem 0.5rem; pointer-events: none; background: var(--chart-surface); color: var(--chart-ink); border: 1px solid var(--chart-muted); border-radius: 4px; font-size: 0.8rem; }
 .chart-tip[hidden] { display: none; }
 .chart-tip-row { display: flex; align-items: center; gap: 0.35rem; white-space: nowrap; }

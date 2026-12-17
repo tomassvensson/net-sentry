@@ -59,12 +59,15 @@
         {% if ble.services %}
         <div class="meta-item"><span class="meta-label">Advertised services</span><span>{{ ble.services|join(', ') }}</span></div>
         {% endif %}
+        {% if ble.kinds %}
+        <div class="meta-item"><span class="meta-label">Advertised message types</span><span>{{ ble.kinds|join(', ') }}</span></div>
+        {% endif %}
         {% if ble.tx_power is defined %}
         <div class="meta-item"><span class="meta-label">Transmit power</span><span>{{ ble.tx_power }} dBm</span></div>
         {% endif %}
-        <div class="meta-item"><span class="meta-label">Observed</span><span>{{ presence.ble_at|local_time }}</span></div>
+        <div class="meta-item"><span class="meta-label">Last advertisement</span><span>{{ presence.ble_at|local_time }}</span></div>
     </div>
-    <p class="identity-detail">{% if ble.address_type == 'random' %}Random addresses can change over time, so one device can have several records. {% endif %}Company IDs and services describe what was advertised. They cannot establish the exact model or owner.</p>
+    <p class="identity-detail">{% if ble.address_type == 'random' %}Random addresses can change over time, so one device can have several records. {% endif %}Company IDs, services and message types are everything this device advertised so far, added up over scans. They describe what kind of device it is, not the exact model or owner.</p>
 </section>
 {% endif %}
 {% if ble and device.device_type == 'bluetooth' and not device.merged_into and ble_enabled and not request.scope.get('synthetic_demo') %}

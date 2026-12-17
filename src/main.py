@@ -417,6 +417,8 @@ def _run_single_scan(
         session.flush()
         _display_results(session, whitelist)
 
+    recorder.maintain_pings(engine, config.ping_history.days, datetime.now(UTC))
+    recorder.maintain_bluetooth(engine, config.bluetooth_merge, datetime.now(UTC))
     evaluate_events(engine, _cycle_facts(config, scan_data, datetime.fromtimestamp(scan_start, UTC)))
     web_port_scan.retry_pending(engine, config.port_scan, gap_seconds=gap)
 
@@ -450,6 +452,7 @@ def _run_single_scan(
     alert_mgr.check_unseen_devices([(mac, last_seen, kind, name) for mac, last_seen, kind, name in device_last_seen])
 
     scan_duration = time.time() - scan_start
+    _record_scan(engine, scan_start, scan_duration, scan_data)
 
     # Record metrics
     if config.metrics.enabled:
@@ -495,6 +498,22 @@ def _cycle_facts(config: AppConfig, data: "_ScanData", started: datetime) -> Cyc
         scanner_failures=data.scanner_failures,
         routers=data.router_states,
     )
+
+
+def _record_scan(engine: Engine, started: float, duration: float, data: "_ScanData") -> None:
+    """Keep the cycle for the scanner health charts; never stops a scan."""
+    from src.history.pings import record_scan
+
+    counts = {
+        "wifi": len(data.wifi_networks),
+        "bluetooth": len(data.bt_devices),
+        "network": len(data.arp_devices) + len(data.ping_sweep_devices),
+    }
+    try:
+        with get_session(engine) as session:
+            record_scan(session, datetime.fromtimestamp(started, UTC), duration, counts, dict(data.scanner_failures))
+    except Exception:
+        logger.exception("Could not record the scan cycle.")
 
 
 def _poll_routers(engine: Engine, config: AppConfig, data: "_ScanData") -> None:
@@ -1071,7 +1090,8 @@ def _store_scan_results(
     wifi_results = track_wifi_scan(session, data.wifi_networks, gap_seconds=gap)
     logger.info("Tracked %d WiFi networks.", len(wifi_results))
 
-    bt_results = track_bluetooth_scan(session, data.bt_devices, gap_seconds=gap)
+    merge = config.bluetooth_merge if config is not None else None
+    bt_results = track_bluetooth_scan(session, data.bt_devices, gap_seconds=gap, merge=merge)
     logger.info("Tracked %d Bluetooth devices.", len(bt_results))
 
     now = datetime.now(UTC)

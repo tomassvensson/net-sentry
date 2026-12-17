@@ -1,0 +1,28 @@
+/* Selecting devices in the table, and the bar with what to do with them. */
+.select-col { width: 1.6rem; text-align: center; padding-left: 0.4rem; padding-right: 0.2rem; }
+.select-col input { width: 1rem; height: 1rem; margin: 0; cursor: pointer; accent-color: var(--accent); }
+tr:has(.select-col input:checked) > td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.row-hidden > td { opacity: 0.6; }
+.row-hidden > td.select-col { opacity: 1; }
+.hidden-badge { display: inline-block; margin-left: 0.3rem; padding: 0 0.35rem; border: 1px dashed var(--text-dim); border-radius: 3px; color: var(--text-dim); font-size: 0.7rem; vertical-align: middle; }
+.bulk-bar {
+    position: sticky; bottom: 0; z-index: 30; margin-top: 0.5rem; padding: 0.6rem 0.75rem;
+    display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;
+    background: var(--surface); border: 1px solid var(--accent); border-radius: 6px; box-shadow: 0 -4px 16px rgb(0 0 0 / 0.25);
+}
+.bulk-bar[hidden] { display: none; }
+.bulk-count { font-weight: 700; font-size: 0.9rem; }
+.bulk-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.bulk-link { background: none; border: none; padding: 0.2rem; color: var(--text); font: inherit; font-size: 0.85rem; text-decoration: underline; cursor: pointer; }
+.bulk-danger { border-color: #c62845; }
+.bulk-message { flex-basis: 100%; font-size: 0.85rem; color: var(--text-dim); }
+.bulk-message:empty { display: none; }
+.bulk-bar button:disabled { opacity: 0.55; cursor: wait; }
+.ble-results { width: min(46rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 1rem; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.ble-results::backdrop { background: rgb(0 0 0 / 0.45); }
+.ble-results-head { display: flex; justify-content: space-between; align-items: center; }
+.ble-results-head h2 { margin: 0; font-size: 1.05rem; }
+.ble-results-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.ble-results-table th, .ble-results-table td { text-align: left; vertical-align: top; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--border); white-space: normal; overflow-wrap: anywhere; }
+.ble-results-table .ble-error { color: var(--text-dim); }
+.ble-results-note { margin: 0.6rem 0 0; font-size: 0.75rem; color: var(--text-dim); }

@@ -257,6 +257,49 @@
         chart('speed', {title: 'Wi-Fi link rate', format: 'kbit', zero: true, series: pair(data.series.speed_down_kbit, data.series.speed_up_kbit)});
         const sums = buckets(used.hourly, hours);
         render(root.querySelector('[data-chart="traffic"]'), {title: 'Internet traffic', kind: 'bar', format: 'bytes', times: sums.times, series: pair(sums.down, sums.up)});
+        showPing(root, data.ping, chart);
+        showRouterLatency(root, data.router_latency, chart);
+    }
+
+    /* The router's own measurement (FRITZ!Box rt_latency): AVM documents no unit, so it is shown as reported. */
+    function showRouterLatency(root, latency, chart) {
+        const {formats, when} = window.NetSentryCharts;
+        const ratio = latency.ratio_to_ping;
+        let hint = 'no ping to compare with';
+        if (ratio !== null) hint = `about ${formats.raw(ratio)} × our ping time (${latency.compared} intervals)`;
+        tile(root, 'router-latency', latency.current ? formats.raw(latency.current.raw) : '–',
+            latency.current ? `raw value, ${when(latency.current.at)}; ${hint}` : 'the router reported none in this period');
+        const box = root.querySelector('[data-chart="router-latency"]');
+        // Only routers that measure (FRITZ!Box mesh) have this: leave the space to the other charts otherwise.
+        box.hidden = !latency.series.raw.some(value => value !== null);
+        const tileBox = root.querySelector('[data-tile="router-latency"]');
+        if (tileBox) tileBox.hidden = box.hidden && !latency.current;
+        if (box.hidden) return;
+        chart('router-latency', {
+            title: 'Latency measured by the router', format: 'raw', zero: true,
+            note: 'Raw value as the router reports it: AVM documents no unit. ' +
+                (ratio !== null ? `It runs at about ${formats.raw(ratio)} × our own ping time to this device.` : ''),
+            series: [
+                {name: 'Average', values: latency.series.raw, color: 'chart-important'},
+                {name: 'Highest', values: latency.series.raw_max, color: 'chart-important', dashed: true},
+            ],
+        });
+    }
+
+    function showPing(root, ping, chart) {
+        const {formats} = window.NetSentryCharts;
+        tile(root, 'ping', ping.rtt_ms === null ? '–' : formats.ms(ping.rtt_ms),
+            ping.rtt_max_ms === null ? 'no replies in this period' : 'average, highest ' + formats.ms(ping.rtt_max_ms));
+        tile(root, 'loss', ping.loss_percent === null ? '–' : formats.percent(ping.loss_percent),
+            ping.attempts ? `${formats.count(ping.attempts - ping.replies)} of ${formats.count(ping.attempts)} pings lost` : 'not pinged in this period');
+        const empty = 'Not pinged in this period.';
+        chart('ping', {title: 'Ping time', format: 'ms', zero: true, empty, series: [
+            {name: 'Average', values: ping.series.rtt_ms, color: 'chart-down'},
+            {name: 'Highest', values: ping.series.rtt_max_ms, color: 'chart-down', dashed: true},
+        ]});
+        chart('loss', {title: 'Packet loss', format: 'percent', zero: true, empty, series: [
+            {name: 'Lost', values: ping.series.loss_percent, color: 'chart-up'},
+        ]});
     }
 
     function start(root) {

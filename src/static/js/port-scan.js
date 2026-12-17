@@ -34,7 +34,8 @@
             if (active) {
                 initiated = true;
                 if (job.full) {
-                    show('Full port scan: ' + job.ports_done.toLocaleString() + ' / ' + job.ports_total.toLocaleString()
+                    const which = job.total > 1 ? ', device ' + Math.min(job.completed + 1, job.total) + ' of ' + job.total : '';
+                    show('Full port scan' + which + ': ' + job.ports_done.toLocaleString() + ' / ' + job.ports_total.toLocaleString()
                         + ' TCP ports checked, ' + job.open_found + ' open so far.');
                 } else {
                     show('Scanning TCP ports: ' + job.completed + '/' + job.total + ' devices processed.');
@@ -45,7 +46,11 @@
                 let result = scanned + ' of ' + job.total + ' devices scanned.';
                 if (job.failed) result += ' ' + job.failed + ' failed.';
                 if (waiting) result += ' ' + waiting + ' waiting for device. The collector will retry automatically.';
-                if (job.full) {
+                if (job.full && job.total > 1) {
+                    result = 'Full port scan finished: ' + scanned + ' of ' + job.total + ' devices scanned, ' + job.open_found + ' open ports found.';
+                    if (job.failed) result += ' ' + job.failed + ' failed.';
+                    if (waiting) result += ' ' + waiting + ' did not respond.';
+                } else if (job.full) {
                     result = job.deferred ? 'Full port scan not run: the device did not respond.'
                         : job.failed ? 'Full port scan failed.'
                         : 'Full port scan finished: all ' + job.ports_total.toLocaleString() + ' TCP ports checked, ' + job.open_found + ' open.';

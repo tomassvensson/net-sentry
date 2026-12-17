@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
@@ -152,3 +152,37 @@ def test_collected_without_any_alert(engine, box, enabled, stored) -> None:
         assert check.query(LineSample).count() == stored
         assert check.query(WifiSample).count() == stored
     assert bool(box.actions) is enabled  # switched off = the router is not asked at all
+
+
+def test_ping_history_config(tmp_path) -> None:
+    path = tmp_path / "config.yaml"
+    assert load_config(str(path)).ping_history.days == 180
+    path.write_text("ping_history:\n  days: 7\n")
+    assert load_config(str(path)).ping_history.days == 7
+    path.write_text("ping_history:\n  days: -1\n")
+    with pytest.raises(ValueError, match="ping_history.days"):
+        load_config(str(path))
+
+
+def test_router_latency_is_kept_once_per_measurement(session) -> None:
+    from src.models import RouterLatencySample
+
+    session.add(Device(mac_address=CLIENT, device_type="network"))
+    session.add(Device(mac_address=LINK_MAC, device_type="network", merged_into=CLIENT))
+    session.flush()
+    stamp = int(NOW.replace(tzinfo=UTC).timestamp() * 1000)
+    for poll in range(3):  # the router repeats its last measurement until it measures again
+        readings = {CLIENT: (stamp, 2500), LINK_MAC: (stamp - 60_000, 900)}
+        if poll == 2:
+            readings[CLIENT] = (stamp + 300_000, 3100)
+        store_state(session, RouterState(router=BOX, latency_by_mac=readings), NOW + timedelta(minutes=5 * poll))
+        session.flush()
+    rows = session.query(RouterLatencySample).order_by(RouterLatencySample.at).all()
+    # The merged record's reading counts for the device it was merged into; the router's time is kept.
+    assert [(r.mac_address, r.at, r.raw) for r in rows] == [
+        (CLIENT, NOW - timedelta(minutes=1), 900),
+        (CLIENT, NOW, 2500),
+        (CLIENT, NOW + timedelta(minutes=5), 3100),
+    ]
+    purge(session, RouterHistoryConfig(wifi_days=1), NOW + timedelta(days=2))
+    assert session.query(RouterLatencySample).count() == 0

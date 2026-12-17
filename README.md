@@ -39,6 +39,11 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 | **OUI vendor lookup** | Maps MAC OUI prefix to manufacturer name |
 | **Device identification** | Names, OS and model for devices with private (randomized) MACs: router client lists (FRITZ!Box, ASUS/ZenWiFi), DHCP requests, router DNS, mDNS, LLMNR, NetBIOS, WS-Discovery, open ports and ping TTL; see [device identification](docs/device-identification.md) |
 | **Synthetic development data** | Hardware-free UI demo and collector replay; see [synthetic examples](examples/synthetic/README.md) |
+| **Device table filters** | Search and filter the table (status, type, category, last seen, ports, address, notifications); save filters by name and pick one to open the table with |
+| **Bluetooth look-alikes** | Records with the same name and vendor, chains of rotating addresses with their signal, and merging them into one device; advertised services and message types kept |
+| **Statistics** | Devices around over time, weekly heatmaps, signal vs ping and loss, worst connections, Wi-Fi roaming, busiest devices and scanner health |
+| **Bulk actions** | Select devices in the table to hide them until they appear again, delete them with their history, or scan ports or Bluetooth info together |
+| **Ping history** | Ping time and packet loss over time on each device's page |
 | **Visibility windows** | Only start/end of each presence window is stored (efficient, not every ping) |
 | **REST API** | Versioned FastAPI at `/api/v1/` with JSON endpoints |
 | **Web dashboard** | HTMX-powered live table at `http://localhost:8000/` |
@@ -83,6 +88,21 @@ cp config.yaml.example config.yaml
 ```
 
 Or install the exact versions CI uses with [uv](https://docs.astral.sh/uv/): `uv sync --extra dev`.
+
+### Optional extras
+
+The base install runs the scanner and the web UI with SQLite. Extras add what only some setups need:
+
+| Extra | Adds | Needed for |
+|---|---|---|
+| `dev` | pytest and plugins, ruff, mypy, bandit, pip-audit, pre-commit, Playwright, testcontainers, Scapy | Tests, linters and pre-commit hooks. Browser tests also need `playwright install chromium`; PostgreSQL tests need Docker |
+| `monitor` | Scapy | [Monitor mode](#monitor-mode) |
+| `postgres` | pg8000 driver | A PostgreSQL database (`DATABASE_URL=postgresql+pg8000://…`); see [With PostgreSQL](#with-postgresql) |
+| `observability` | OTLP gRPC exporter | `tracing.exporter: otlp`. Without it, spans go to the console instead, with a warning |
+| `tracing` | Nothing any more | Kept so existing installs keep working: the OpenTelemetry SDK and FastAPI instrumentation are base dependencies now |
+
+Install one or more with `pip install -e ".[dev,postgres]"`, or with uv: `uv sync --extra dev --extra postgres`.
+Plain `uv sync` removes extras that are not named, so name every extra you use, or use `uv sync --all-extras`.
 
 ### Run a single scan
 
@@ -351,6 +371,9 @@ docker compose --profile dashboards up
 docker compose --profile postgres up
 # Then set DATABASE_URL=postgresql+pg8000://net-sentry:<POSTGRES_PASSWORD>@localhost:5432/net-sentry
 ```
+
+Running Net Sentry outside Docker against PostgreSQL needs the `postgres` extra for the pg8000 driver:
+`pip install -e ".[postgres]"` or `uv sync --extra postgres`. The Docker image already includes it.
 
 ---
 
