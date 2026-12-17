@@ -104,7 +104,13 @@ class NotificationBatch:
         self.created.append(notification)
 
 
-def _last_seen(session: Session, mac: str) -> datetime | None:
+def _last_seen(session: Session, mac: str, now: datetime) -> datetime | None:
+    from src.presence_policy import decision
+
+    device = session.query(Device).filter_by(mac_address=mac).first()
+    if device and device.preferences:
+        last: datetime | None = decision(device, now)["last"]
+        return last
     value = session.query(func.max(VisibilityWindow.last_seen)).filter(VisibilityWindow.mac_address == mac).scalar()
     return as_utc(value) if value else None
 
@@ -112,7 +118,7 @@ def _last_seen(session: Session, mac: str) -> datetime | None:
 def initialise_watch(session: Session, watch: PresenceWatch, now: datetime | None = None) -> None:
     """Start tracking from the current state so creating a watch never notifies immediately."""
     now = as_utc(now or datetime.now(UTC))
-    last = _last_seen(session, watch.mac_address)
+    last = _last_seen(session, watch.mac_address, now)
     runs = session.query(CollectorRun.started_at, CollectorRun.last_heartbeat_at, CollectorRun.interval_seconds).all()
     coverage = observation_coverage(runs, now)
     watch.last_seen_at = as_naive_utc(last) if last else None
@@ -218,7 +224,7 @@ def _evaluate_watch(
     name = device_display_name(
         session.query(Device).filter_by(mac_address=watch.mac_address).first(), watch.mac_address
     )
-    current = _last_seen(session, watch.mac_address)
+    current = _last_seen(session, watch.mac_address, batch.now)
     previous = as_utc(watch.last_seen_at) if watch.last_seen_at else None
 
     if current is not None and (previous is None or current > previous):
@@ -259,6 +265,13 @@ def _evaluate_watch(
         return
 
     if previous is None or watch.leave_notified or not watch.notify_leave:
+        return
+    if (
+        current
+        and session.query(Device)
+        .filter(Device.mac_address == watch.mac_address, Device.preferences.is_not(None))
+        .first()
+    ):
         return
     observed = observed_time(coverage, previous, batch.now)
     if observed >= timedelta(minutes=watch.leave_after_minutes):

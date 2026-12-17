@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from src.models import Device
+from src.models import Device, VpnSnapshot
 from src.presence_calendar import as_utc
 
 if TYPE_CHECKING:
@@ -52,6 +52,8 @@ def record_observations(session: Session, data: _ScanData, now: datetime) -> Non
     for state in data.router_states:
         if state.error or not state.reachable:
             continue
+        if state.vpn_peers is not None:
+            session.merge(VpnSnapshot(router=state.router, at=as_utc(now).replace(tzinfo=None), peers=state.vpn_peers))
         stations = {mac for station in state.stations or [] for mac in station.macs}
         for mac in stations | state.active_lan_macs | state.offline_lan_macs | state.latency_by_mac.keys():
             update: dict[str, Any] = {}
@@ -66,6 +68,15 @@ def record_observations(session: Session, data: _ScanData, now: datetime) -> Non
             if update:
                 routers[mac][state.router] = update
 
+    if data.bt_devices:
+        aliases = session.query(Device.mac_address, Device.merged_into).filter(
+            Device.mac_address.in_(seen), Device.merged_into.is_not(None)
+        )
+        for alias, owner in aliases:
+            if owner and (bt_stamp := seen[alias].pop("Bluetooth", 0.0)):
+                mark(owner, "Bluetooth", datetime.fromtimestamp(bt_stamp, UTC))
+                if not seen[alias]:
+                    del seen[alias]
     keys = seen.keys() | routers.keys()
     if not keys:
         return

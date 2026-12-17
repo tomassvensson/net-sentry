@@ -6,6 +6,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from src.models import (
+    BatterySample,
     Device,
     DeviceAddress,
     EventState,
@@ -55,6 +56,7 @@ def delete_devices(session: Session, macs: Iterable[str]) -> int:
             (WifiSample, WifiSample.mac_address),
             (PingSample, PingSample.mac_address),
             (RouterLatencySample, RouterLatencySample.mac_address),
+            (BatterySample, BatterySample.mac_address),
             (PriorityPeriod, PriorityPeriod.mac_address),
             (TrafficHour, TrafficHour.subject),
             (TrafficCounter, TrafficCounter.subject),

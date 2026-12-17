@@ -37,10 +37,10 @@
         if (event.target === all) picks().forEach(box => { box.checked = all.checked; });
         update();
     });
-    section.addEventListener('click', event => {
+    section.addEventListener('click', async event => {
         const chain = event.target.closest('[data-merge]');
-        if (chain) merge(chain.dataset.merge.split(' '));
-        if (event.target === selectedButton) merge(picks().filter(box => box.checked).map(box => box.value));
+        if (chain) await merge(chain.dataset.merge.split(' '));
+        if (event.target === selectedButton) await merge(picks().filter(box => box.checked).map(box => box.value));
     });
     update();
 })();

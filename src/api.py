@@ -59,7 +59,7 @@ from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response as StarletteResponse
 from starlette.types import ASGIApp
 
-from src import filter_routes, history_routes
+from src import device_settings, filter_routes, history_routes
 from src.auth import (
     ACCESS_COOKIE_NAME,
     authenticate_user,
@@ -158,6 +158,7 @@ logger = logging.getLogger(__name__)
 # Template directory
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+templates.env.filters["presence_decision"] = device_settings.decision
 templates.env.filters["open_ports"] = decode_open_ports
 templates.env.filters["can_scan"] = can_scan
 templates.env.filters["category_label"] = get_category_label
@@ -872,7 +873,7 @@ async def inspect_ble_device(
     confirmed: Annotated[bool, Form()],
     _user: AuthUser = None,
 ) -> JSONResponse:
-    """Inspect one known BLE device on demand. No readings are saved."""
+    """Inspect one known BLE device on demand. Only enrolled battery levels are retained."""
     from src.ble_inspection import InspectionBusyError, InspectionError, inspect_device
 
     if request.scope.get("synthetic_demo") or (_runtime_config and not _runtime_config.scan.ble_enabled):
@@ -890,6 +891,8 @@ async def inspect_ble_device(
         raise HTTPException(409, str(exc)) from exc
     except InspectionError as exc:
         raise HTTPException(503, str(exc)) from exc
+    session.refresh(device)
+    device_settings.store_battery(session, device, services)
     return JSONResponse({"services": services}, headers={"Cache-Control": "no-store"})
 
 
@@ -2021,6 +2024,7 @@ def device_detail_page(
         context={
             "device": device,
             "presence": evidence_context(device),
+            **device_settings.policy_context(session, device),
             "ble_enabled": _runtime_config is None or _runtime_config.scan.ble_enabled,
             "similar_devices": similar,
             "lookalikes": lookalikes,
@@ -2457,6 +2461,7 @@ def internet_page(request: Request, session: DbSession, _user: UiAuthUser = None
             "routers": history.routers(session),
             "configured": bool(router_types),
             "router_types": router_types,
+            "vpn": device_settings.vpn_status(session),
             "enabled": bool(config and config.router_history.enabled),
         },
     )
@@ -2497,6 +2502,7 @@ def import_radio_log(
 
 
 # Register all v1 routes with the app
+v1.include_router(device_settings.router)
 v1.include_router(history_routes.router)
 v1.include_router(filter_routes.router)
 app.include_router(v1)

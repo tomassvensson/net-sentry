@@ -245,6 +245,6 @@
     heatKind.addEventListener('change', showPresenceHeat);
     signalDevice.addEventListener('change', loadSignal);
     const start = () => load();
-    if (document.readyState === 'complete') start();
+    if (document.readyState === 'complete') start().catch(error => { status.textContent = error.message; });
     else window.addEventListener('load', start);
 })();

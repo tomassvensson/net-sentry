@@ -363,6 +363,8 @@ def merge_into(session: Session, target_mac: str, sources: list[str]) -> int:
         raise MergeRefusedError("Some of the records are gone or were merged already. Reload the page.")
     if not records:
         return 0
+    if any((row.preferences or {}).get("battery") for row in records):
+        raise MergeRefusedError("Disable battery tracking before merging an enrolled address.")
     sightings = _sightings(session, [target_mac, *wanted])
     if clash := _seen_together(sightings):
         raise MergeRefusedError(f"{clash[0]} and {clash[1]} were seen at the same time, so they are different devices.")
