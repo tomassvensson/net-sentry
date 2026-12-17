@@ -77,3 +77,20 @@ def test_battery_requires_opt_in_and_recovery(db_session):
     assert [row.level for row in policy_context(db_session, device)["samples"]] == [90, 15, 12, 80, 0]
     assert db_session.query(Notification).filter_by(kind="low_battery").count() == 2
     assert battery_level([{"uuid": "180a"}]) is None
+
+
+def test_paired_list_is_not_a_sighting_and_ble_alias_is_attributed(db_session):
+    from src.bluetooth_scanner import BluetoothDevice
+
+    target = Device(mac_address=MAC, device_type="bluetooth")
+    alias = Device(mac_address="02:00:00:00:00:01", device_type="bluetooth", merged_into=MAC)
+    db_session.add_all([target, alias])
+    data = _ScanData()
+    now = datetime.now(UTC)
+    data.bt_devices = [BluetoothDevice(mac_address=MAC, is_paired=True, scan_time=now)]
+    record_observations(db_session, data, now)
+    assert target.observations is None
+    data.bt_devices = [BluetoothDevice(mac_address=alias.mac_address, device_class="BLE", scan_time=now)]
+    record_observations(db_session, data, now)
+    assert decision(target, now)["label"] == "Present"
+    assert alias.observations is None

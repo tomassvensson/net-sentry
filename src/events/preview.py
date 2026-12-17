@@ -28,7 +28,7 @@ def _lines(session: Session, start: datetime, end: datetime) -> Iterator[CycleFa
         session.query(LineSample)
         .filter(LineSample.at.between(start, end))
         .order_by(LineSample.at.desc())
-        .limit(LIMIT + 1)
+        .limit(LIMIT)
         .all()
     )
     for row in reversed(rows):
@@ -57,7 +57,7 @@ def _scans(session: Session, start: datetime, end: datetime) -> Iterator[CycleFa
         session.query(ScanSample)
         .filter(ScanSample.at.between(start, end))
         .order_by(ScanSample.at.desc())
-        .limit(LIMIT + 1)
+        .limit(LIMIT)
         .all()
     )
     for row in reversed(rows):
@@ -88,7 +88,7 @@ def _wifi(
             VisibilityWindow.first_seen <= end,
         )
         .order_by(VisibilityWindow.first_seen.desc())
-        .limit(LIMIT + 1)
+        .limit(LIMIT)
         .all()
     )
     config = AppConfig()
@@ -145,7 +145,7 @@ def _simulate(
                 DETECTORS[setting.spec.key](alerting, facts)
                 sandbox.flush()
                 hits.extend(alerting.created)
-            if count > LIMIT:
+            if count == LIMIT:
                 note += f" Limited to latest {count} observations."
             return note, count, hits
     finally:

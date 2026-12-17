@@ -9,8 +9,8 @@ from sqlalchemy.orm import Session
 
 from src.ble_inspection import _short
 from src.events.store import general_setting
-from src.models import BatterySample, Device, VpnSnapshot
-from src.notifications import NotificationBatch
+from src.models import BatterySample, Device, PresenceWatch, VpnSnapshot
+from src.notifications import NotificationBatch, initialise_watch
 from src.presence_policy import PROFILES, Preferences
 from src.presence_policy import decision as decision
 from src.web_dependencies import AuthUser, DbSession, limiter
@@ -31,7 +31,12 @@ def save_preferences(
     if not settings.battery:
         settings.threshold = 0
         session.query(BatterySample).filter_by(mac_address=mac_address).delete()
+    previous = device.preferences or {}
     device.preferences = settings.model_dump()
+    if any(previous.get(k) != device.preferences[k] for k in ("minimum", "scale", "profile")):
+        watch = session.query(PresenceWatch).filter_by(mac_address=mac_address).first()
+        if watch:
+            initialise_watch(session, watch)
     return {"saved": True}
 
 

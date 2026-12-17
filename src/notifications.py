@@ -104,10 +104,9 @@ class NotificationBatch:
         self.created.append(notification)
 
 
-def _last_seen(session: Session, mac: str, now: datetime) -> datetime | None:
+def _last_seen(session: Session, mac: str, now: datetime, device: Device | None) -> datetime | None:
     from src.presence_policy import decision
 
-    device = session.query(Device).filter_by(mac_address=mac).first()
     if device and device.preferences:
         last: datetime | None = decision(device, now)["last"]
         return last
@@ -118,12 +117,14 @@ def _last_seen(session: Session, mac: str, now: datetime) -> datetime | None:
 def initialise_watch(session: Session, watch: PresenceWatch, now: datetime | None = None) -> None:
     """Start tracking from the current state so creating a watch never notifies immediately."""
     now = as_utc(now or datetime.now(UTC))
-    last = _last_seen(session, watch.mac_address, now)
+    device = session.query(Device).filter_by(mac_address=watch.mac_address).first()
+    last = _last_seen(session, watch.mac_address, now, device)
     runs = session.query(CollectorRun.started_at, CollectorRun.last_heartbeat_at, CollectorRun.interval_seconds).all()
     coverage = observation_coverage(runs, now)
     watch.last_seen_at = as_naive_utc(last) if last else None
-    watch.leave_notified = last is None or observed_time(coverage, last, now) >= timedelta(
-        minutes=watch.leave_after_minutes
+    watch.leave_notified = last is None or (
+        not (device and device.preferences)
+        and observed_time(coverage, last, now) >= timedelta(minutes=watch.leave_after_minutes)
     )
 
 
@@ -221,10 +222,9 @@ def _evaluate_watch(
     if watch.last_seen_at is None and not watch.leave_notified:
         initialise_watch(session, watch, batch.now)
         return
-    name = device_display_name(
-        session.query(Device).filter_by(mac_address=watch.mac_address).first(), watch.mac_address
-    )
-    current = _last_seen(session, watch.mac_address, batch.now)
+    device = session.query(Device).filter_by(mac_address=watch.mac_address).first()
+    name = device_display_name(device, watch.mac_address)
+    current = _last_seen(session, watch.mac_address, batch.now, device)
     previous = as_utc(watch.last_seen_at) if watch.last_seen_at else None
 
     if current is not None and (previous is None or current > previous):
@@ -239,7 +239,7 @@ def _evaluate_watch(
                 )
                 .scalar()
             )
-            if returned_at is None and watch.leave_notified:
+            if (device and device.preferences and returned_at) or (returned_at is None and watch.leave_notified):
                 # Back within the window gap: the window was extended, so the latest sighting is the best estimate.
                 returned_at = current
         if returned_at is not None and previous is not None:
@@ -266,12 +266,7 @@ def _evaluate_watch(
 
     if previous is None or watch.leave_notified or not watch.notify_leave:
         return
-    if (
-        current
-        and session.query(Device)
-        .filter(Device.mac_address == watch.mac_address, Device.preferences.is_not(None))
-        .first()
-    ):
+    if current and device and device.preferences:
         return
     observed = observed_time(coverage, previous, batch.now)
     if observed >= timedelta(minutes=watch.leave_after_minutes):

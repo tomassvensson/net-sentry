@@ -1759,6 +1759,8 @@ def test_bluetooth_lookalikes_chain_and_merge(page: Page, base_url: str) -> None
             session.query(Device).filter(Device.mac_address.in_(macs)).delete()
 
 
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_policy_and_preview_do_not_require_live_scanners(page: Page, base_url: str) -> None:
     mac = "02:E2:E0:00:AB:71"
     _seed_presence(mac, "Policy test")

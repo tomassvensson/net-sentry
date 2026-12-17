@@ -363,3 +363,15 @@ def test_every_page_uses_shared_theme_icon(client):
         assert "Toggle theme" not in html, path
         assert "/static/js/local-time.js" in html, path
     assert client.get("/static/js/theme.js").status_code == 200
+
+
+def test_presence_policy_holds_departure_and_ignores_weak_updates(db_session, clock):
+    device = db_session.query(Device).filter_by(mac_address=MAC).one()
+    device.preferences = {"profile": "phone", "minimum": 75}
+    device.observations = {"signals": {"Ping reply": _m(0).timestamp()}}
+    _watch(db_session, leave_after_minutes=1)
+    for minute in range(1, 5):
+        clock.heartbeat(minute)
+        clock.seen(MAC, minute)
+        device.observations = {"signals": {"Ping reply": _m(0).timestamp(), "IPv4 neighbour": _m(minute).timestamp()}}
+        assert clock.evaluate(minute) == ([(LEFT, MAC)] if minute == 4 else [])

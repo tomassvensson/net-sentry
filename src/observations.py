@@ -42,7 +42,9 @@ def record_observations(session: Session, data: _ScanData, now: datetime) -> Non
     for wifi in data.wifi_networks:
         mark(wifi.bssid, "Wi-Fi access point", wifi.scan_time)
     for bt in data.bt_devices:
-        mark(bt.mac_address, "Bluetooth", bt.scan_time)
+        # Windows also lists remembered pairings, including accessories that are away.
+        if bt.device_class == "BLE" or not bt.is_paired:
+            mark(bt.mac_address, "Bluetooth", bt.scan_time)
 
     for frame in data.monitor_devices:
         mark(frame.mac_address, "Wi-Fi frame", frame.scan_time)

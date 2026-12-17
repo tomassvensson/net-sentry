@@ -189,5 +189,34 @@ A phone connection can be interrupted. A device may refuse a connection or
 require authentication. The overall timeout is 30 seconds.
 
 Results are returned to the requesting page only. **Clear results** removes them
-from the page. Inspection does not refresh presence, store values in the database
-or follow a device to a new address.
+from the page. Inspection does not refresh presence or follow a device to a new address.
+The privacy report distinguishes advertised fields from connected reads. A local
+name flag means a name was seen over the air. The displayed name may come from
+the operating system.
+
+### Battery history
+
+On a BLE device you own, enable battery tracking and save device settings.
+An individual inspection now records the time and valid standard Battery
+Service percentage for that address. Other readings, including serial numbers,
+are discarded. Bulk inspections never add samples. Reload to see the last 60
+readings in order. Disabling tracking deletes this address’s battery history.
+
+A threshold of zero disables low battery alerts. A first low reading or a
+crossing from above to at or below the threshold queues an alert on the default
+channels while alerts are enabled. Another above-threshold reading rearms it.
+
+### Reading presence
+
+Last seen is a historical window. The status beside it evaluates individual
+observations at page load. Open the device to see the score, time, expiry and
+reason for accepting or rejecting each one. The highest eligible score wins.
+The scores rank sources and do not estimate the probability someone is home.
+
+At standard settings, a router association lasts six minutes, router latency
+three minutes from measurement, ping replies two minutes, Bluetooth 90 seconds
+and neighbour entries one minute. Profiles multiply these lifetimes, then the
+percentage control fine-tunes them. Saving applies the policy to that device’s
+presence watch. Existing watches retain window-based timing until configured.
+The Internet page lists active VPN peers separately and marks stale polls
+unknown after six minutes. No address matching infers a local identity from a VPN peer.
