@@ -18,7 +18,16 @@ from src.routers import fritzbox
 from src.routers.base import RouterError, base_url, http_request
 from src.routers.dump import fritz_control_urls
 from src.routers.priority import DevicePriority, priorities_from_hosts
-from src.routers.stations import Station, Usage, add_wifi_list, latency_from_mesh, stations_from_mesh, usage_from_mesh
+from src.routers.stations import (
+    Radio,
+    Station,
+    Usage,
+    add_wifi_list,
+    latency_from_mesh,
+    radios_from_mesh,
+    stations_from_mesh,
+    usage_from_mesh,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -123,6 +132,7 @@ class RouterState:
     used_up_bps: int | None = None
     stations: list[Station] | None = None
     usage: list[Usage] | None = None
+    radios: list[Radio] | None = None
     prio_realtime_bps: int | None = None
     prio_high_bps: int | None = None
     prio_default_bps: int | None = None
@@ -345,6 +355,7 @@ def _read_stations(box: _Box, state: RouterState) -> None:
         try:
             state.latency_by_mac = latency_from_mesh(topology)
             stations, state.usage = stations_from_mesh(topology), usage_from_mesh(topology)
+            state.radios = radios_from_mesh(topology)
         except (ValueError, TypeError, AttributeError):
             logger.debug("%s: unexpected mesh topology", box.router.label, exc_info=True)
     # The same file from every WLANConfiguration service, so one is enough.

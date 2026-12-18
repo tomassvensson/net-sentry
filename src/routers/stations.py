@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from src.ap_samples import ApReading, short_band
 from src.oui_lookup import normalize_mac
 
 _UNKNOWN = 255
@@ -94,6 +95,14 @@ class Station:
     ssid: str | None = None
     connected_seconds: int | None = None
     traits: WifiTraits | None = None
+
+
+@dataclass(frozen=True)
+class Radio:
+    """One radio of an access point of the router (the box or a repeater). ``macs`` are the node's addresses."""
+
+    macs: tuple[str, ...]
+    reading: ApReading
 
 
 @dataclass(frozen=True)
@@ -251,6 +260,42 @@ def add_wifi_list(stations: list[Station], entries: list[dict[str, str]]) -> lis
         band = frequency_band(None, channel)
         result.append(Station((mac,), None, percent, band, speed * 1000 if speed else None))
     return result
+
+
+def radios_from_mesh(topology: dict[str, Any]) -> list[Radio]:
+    """The radios of every access point in the mesh: standards, width, channel, busyness and clients."""
+    found = []
+    for node in topology.get("nodes") or []:
+        if not (macs := node_macs(node)):
+            continue
+        for interface in node.get("node_interfaces") or []:
+            channel = whole(interface.get("current_channel"))
+            if interface.get("type") != "WLAN" or interface.get("opmode") != "AP" or not channel:
+                continue
+            traits = _traits(interface)
+            utilization = whole(interface.get("channel_utilization"))
+            noise = whole(interface.get("anpi"))
+            clients = sum(
+                1
+                for link in interface.get("node_links") or []
+                if link.get("state") == "CONNECTED" and link.get("type") == "WLAN"
+            )
+            reading = ApReading(
+                macs[0],
+                short_band(_interface_band(interface)),
+                channel,
+                traits.width_mhz,
+                traits.standards,
+                traits.security,
+                traits.features,
+                traits.streams,
+                None,
+                noise if noise is not None and -120 <= noise < 0 else None,
+                utilization if utilization is not None and 0 <= utilization <= 100 else None,
+                clients,
+            )
+            found.append(Radio(macs, reading))
+    return found
 
 
 def usage_from_mesh(topology: dict[str, Any]) -> list[Usage]:

@@ -3,16 +3,19 @@
 import logging
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from src.ap_samples import store_readings
 from src.config import BluetoothMergeConfig, RouterHistoryConfig
 from src.database import get_session
 from src.history import pings
 from src.models import (
+    AccessPointSample,
     Device,
     LineSample,
     PriorityPeriod,
@@ -81,8 +84,10 @@ def store_state(session: Session, state: RouterState, now: datetime) -> None:
     if state.bytes_received is not None and state.bytes_sent is not None:
         readings[TOTAL] = (state.bytes_received, state.bytes_sent, None)
 
-    stations, usage = state.stations or [], state.usage or []
-    canonical = _canonical_macs(session, [*(s.macs for s in stations), *(u.macs for u in usage)])
+    stations, usage, radios = state.stations or [], state.usage or [], state.radios or []
+    canonical = _canonical_macs(
+        session, [*(s.macs for s in stations), *(u.macs for u in usage), *(r.macs for r in radios)]
+    )
     stored: set[str] = set()
     for station in stations:
         mac = canonical[station.macs]
@@ -110,6 +115,9 @@ def store_state(session: Session, state: RouterState, now: datetime) -> None:
                 features=traits.features if traits else None,
             )
         )
+    store_readings(
+        session, [replace(radio.reading, mac_address=canonical[radio.macs]) for radio in radios], "router", at
+    )
     for item in usage:
         readings.setdefault(canonical[item.macs], (item.down_bytes, item.up_bytes, item.name))
     if readings:
@@ -272,6 +280,7 @@ def purge(session: Session, settings: RouterHistoryConfig, now: datetime) -> Non
         (settings.line_days, LineSample, LineSample.at),
         (settings.wifi_days, WifiSample, WifiSample.at),
         (settings.wifi_days, RouterLatencySample, RouterLatencySample.at),
+        (settings.wifi_days, AccessPointSample, AccessPointSample.at),
         (settings.traffic_days, TrafficHour, TrafficHour.hour),
         (settings.traffic_days, PriorityPeriod, PriorityPeriod.end),  # open periods have no end and stay
     ):
