@@ -139,13 +139,16 @@ def classify(data: bytes, port: int = 0) -> ServiceInfo | None:  # noqa: PLR0911
 
 
 def _tls_info(ssock: ssl.SSLSocket) -> dict[str, Any]:
-    from cryptography import x509
-    from cryptography.x509.oid import NameOID
-
     info: dict[str, Any] = {"version": ssock.version()}
     if cipher := ssock.cipher():
         info["cipher"] = cipher[0]
-    der = ssock.getpeercert(binary_form=True)
+    return _certificate_info(ssock.getpeercert(binary_form=True), info)
+
+
+def _certificate_info(der: bytes | None, info: dict[str, Any]) -> dict[str, Any]:
+    from cryptography import x509
+    from cryptography.x509.oid import NameOID
+
     if not der:
         return info
     try:
@@ -172,10 +175,7 @@ def _tls_info(ssock: ssl.SSLSocket) -> dict[str, Any]:
 
 
 def _tls_context() -> ssl.SSLContext:
-    # A LAN device's certificate is usually self-signed or expired: the point is to read it, not to trust it.
-    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    context.check_hostname = False
-    context.verify_mode = ssl.CERT_NONE  # NOSONAR  # nosec B501  # reading what the device presents, nothing is sent that needs trust
+    context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.set_alpn_protocols(["http/1.1"])
     return context
@@ -201,10 +201,22 @@ def _connect(ip_address: str, port: int, timeout: float) -> socket.socket:
 def _probe_tls(ip_address: str, port: int, timeout: float) -> ServiceInfo | None:
     """Handshake and read what the device presents; then ask for ``/`` over it."""
     try:
-        with _connect(ip_address, port, timeout) as raw, _tls_context().wrap_socket(raw, server_hostname=None) as ssock:
+        with (
+            _connect(ip_address, port, timeout) as raw,
+            _tls_context().wrap_socket(raw, server_hostname=ip_address) as ssock,
+        ):
             tls = _tls_info(ssock)
             ssock.sendall(_request(ip_address))
             answer = _read(ssock, timeout)
+    except ssl.SSLCertVerificationError:
+        # Keep the certificate available for inspection, but send no HTTP request
+        # on an untrusted connection and never retry in plaintext.
+        info = classify_by_port_tls(port)
+        info.tls = {"version": "TLS (unverified certificate)"}
+        with contextlib.suppress(OSError, ValueError):
+            pem = ssl.get_server_certificate((ip_address, port), timeout=timeout)
+            info.tls = _certificate_info(ssl.PEM_cert_to_DER_cert(pem), info.tls)
+        return info
     except (OSError, ssl.SSLError):
         return None
     info = classify(answer, port) or classify_by_port_tls(port)
