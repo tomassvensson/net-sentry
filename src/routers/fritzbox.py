@@ -95,7 +95,7 @@ class _SingleTryDigestAuth(urllib.request.HTTPDigestAuthHandler):
 
     def retry_http_digest_auth(self, req, auth):  # type: ignore[no-untyped-def]
         """Answer the challenge once, and again only if just the nonce was out of date."""
-        if req.has_header(self.auth_header) and not re.search(r'stale="?true', auth, re.I):
+        if req.has_header(self.auth_header) and not re.search(r'stale="?true', auth, re.IGNORECASE):
             return None
         return super().retry_http_digest_auth(req, auth)
 

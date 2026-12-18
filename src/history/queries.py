@@ -1,5 +1,6 @@
 """Router history prepared for the charts."""
 
+import itertools
 from collections import defaultdict
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -150,7 +151,7 @@ def _ethernet_history(session: Session, router: str, start: datetime, end: datet
     )
     latest = query.filter(LineSample.at < start).order_by(LineSample.at.desc(), LineSample.id.desc()).first()
     previous = latest.ethernet_ports.copy() if latest and latest.ethernet_ports else {}
-    seen = {label: latest.at for label in previous} if latest else {}
+    seen = dict.fromkeys(previous, latest.at) if latest else {}
     changed: dict[str, str] = {}
     changes = []
     for row in query.filter(LineSample.at >= start).order_by(LineSample.at, LineSample.id):
@@ -345,7 +346,7 @@ def _measured_bytes(session: Session, router: str, start: datetime, end: datetim
     )
     down = up = 0.0
     covered = False
-    for before, row in zip(rows, rows[1:], strict=False):
+    for before, row in itertools.pairwise(rows):
         seconds = (row.at - before.at).total_seconds()
         if row.used_down_bps is None or row.used_up_bps is None or seconds > _NOT_WATCHING_AFTER.total_seconds():
             continue

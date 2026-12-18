@@ -115,9 +115,7 @@ def _query_all_service_types(
         for raw in _query_service_type(sock, stype, timeout):
             records = _parse_dns_records(raw)
             all_records.extend(records)
-            for r in records:
-                if r["type"] == _DNS_TYPE_PTR and "target" in r:
-                    ptr_targets.append(r["target"])
+            ptr_targets.extend(r["target"] for r in records if r["type"] == _DNS_TYPE_PTR and "target" in r)
     return all_records, ptr_targets
 
 

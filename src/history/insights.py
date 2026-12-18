@@ -439,7 +439,7 @@ def scanner(session: Session, hours: int, now: datetime) -> dict[str, Any]:
             "max": [round(max(d), 1) if d else None for d in durations],
         },
         "found": {key: [round(sum(v) / len(v), 1) if v else None for v in values] for key, values in found.items()},
-        "failures": {name: values for name, values in sorted(failures.items())},
+        "failures": dict(sorted(failures.items())),
         "failed_scanners": [
             {"scanner": name, "count": count, "last": as_utc(at).isoformat(), "reason": reason}
             for name, (at, reason, count) in sorted(reasons.items(), key=lambda item: -item[1][2])

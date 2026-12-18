@@ -100,6 +100,7 @@ def _resolve_mac_from_ip(ip_address: str) -> str | None:
             text=True,
             encoding=console_encoding(),
             errors="replace",
+            check=False,
             timeout=3,
         )
         # Look for a MAC address pattern in the output
@@ -117,7 +118,7 @@ async def _snmp_get_async(
     port: int,
     retries: int,
     var_binds: list[Any],
-    timeout: float = 2,
+    timeout: float = 2,  # noqa: ASYNC109  # passed to pysnmp, which does the waiting
 ) -> "SnmpDeviceInfo | None":
     """Async SNMP GET coroutine (requires pysnmp to be importable)."""
     from pysnmp.hlapi.asyncio import (  # noqa: PLC0415

@@ -68,7 +68,7 @@ def signal_percent_to_dbm(percent: int) -> float:
 
 def signal_dbm_to_percent(signal_dbm: float) -> int:
     """Convert signal strength in dBm to an approximate percentage."""
-    return max(0, min(100, int(round((signal_dbm + 100) * 2))))
+    return max(0, min(100, round((signal_dbm + 100) * 2)))
 
 
 def scan_wifi_networks() -> list[WifiNetwork]:

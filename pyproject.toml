@@ -101,7 +101,21 @@ line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "N", "UP", "B", "A", "SIM", "TCH"]
+# Existing `# noqa` comments for rules that are not enabled yet (bandit, blind-except, pylint refactor and
+# convention) document deliberate patterns; keep RUF100 from reporting them as unused.
+external = ["S", "BLE", "PLC", "PLR"]
+select = [
+    "E", "F", "W", "I", "N", "UP", "B", "A", "SIM", "TCH",
+    "C4", "PIE", "PERF", "FURB", "ASYNC", "RET", "ERA", "ICN", "ISC", "RUF", "PT", "PLE", "PLW",
+]
+ignore = [
+    "RUF001",  # The UI deliberately uses typographic characters (en dashes, arrows, umlauts) in strings.
+    "RUF002",  # Same, in docstrings.
+    "RUF003",  # Same, in comments.
+    "PT018",   # Style only: composite assertions are fine in these tests (~120 hits).
+    "PT019",   # Style only: fixture parameters used for their side effect (~60 hits).
+    "PLW2901", # Re-assigning a loop variable to a stripped or normalised copy is a readable pattern here.
+]
 
 [tool.ruff.lint.isort]
 known-first-party = ["src"]

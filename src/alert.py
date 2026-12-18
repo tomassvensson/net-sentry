@@ -105,7 +105,7 @@ class WebhookDispatcher:
                     "custom_details": {"mac_address": mac_address, "device_type": device_type},
                 },
             }
-        # Default: Slack-compatible
+        # Slack-compatible by default
         return {"text": message}
 
 

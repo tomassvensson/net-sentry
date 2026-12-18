@@ -159,28 +159,27 @@ def update_visibility(
             if window.max_signal_dbm is None or signal_dbm > window.max_signal_dbm:
                 window.max_signal_dbm = signal_dbm
         return window, False, None
-    else:
-        # Find the most recent prior window to determine how long the device was absent
-        prior_window = (
-            session.query(VisibilityWindow)
-            .filter(VisibilityWindow.mac_address == mac_address)
-            .order_by(VisibilityWindow.last_seen.desc())
-            .first()
-        )
-        previous_last_seen = prior_window.last_seen if prior_window is not None else None
+    # Find the most recent prior window to determine how long the device was absent
+    prior_window = (
+        session.query(VisibilityWindow)
+        .filter(VisibilityWindow.mac_address == mac_address)
+        .order_by(VisibilityWindow.last_seen.desc())
+        .first()
+    )
+    previous_last_seen = prior_window.last_seen if prior_window is not None else None
 
-        # Create new visibility window
-        new_window = VisibilityWindow(
-            mac_address=mac_address,
-            first_seen=scan_time,
-            last_seen=scan_time,
-            signal_strength_dbm=signal_dbm,
-            min_signal_dbm=signal_dbm,
-            max_signal_dbm=signal_dbm,
-            scan_count=1,
-        )
-        session.add(new_window)
-        return new_window, True, previous_last_seen
+    # Create new visibility window
+    new_window = VisibilityWindow(
+        mac_address=mac_address,
+        first_seen=scan_time,
+        last_seen=scan_time,
+        signal_strength_dbm=signal_dbm,
+        min_signal_dbm=signal_dbm,
+        max_signal_dbm=signal_dbm,
+        scan_count=1,
+    )
+    session.add(new_window)
+    return new_window, True, previous_last_seen
 
 
 def track_wifi_scan(

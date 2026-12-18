@@ -174,7 +174,7 @@ class Identifier:
             return {}
         servers = self.dns_servers() if ident.router_dns else []
         due = []
-        for target in dict((t.mac, t) for t in targets if _probe_worthy(t.ip)).values():
+        for target in {t.mac: t for t in targets if _probe_worthy(t.ip)}.values():
             if self._due(self._probed_at.get(target.mac)):
                 self._probed_at[target.mac] = self._clock()
                 due.append(target)
@@ -247,7 +247,7 @@ def observed_dhcp_servers(config: AppConfig) -> dict[str, datetime] | None:
 
 def get_identifier(config: AppConfig) -> Identifier:
     """The collector's identifier, created and started on first use."""
-    global _identifier
+    global _identifier  # noqa: PLW0603  # lazily created module-level singleton
     with _identifier_lock:
         if _identifier is None or _identifier._config is not config:
             if _identifier is not None:

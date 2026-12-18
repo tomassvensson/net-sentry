@@ -53,7 +53,7 @@ def _load_oui_csv() -> dict[str, str]:
         Dict mapping ``XX:XX:XX`` (uppercase, colon-separated) to vendor name.
         Empty dict if the file does not exist or cannot be parsed.
     """
-    global _csv_vendors, _CSV_LOAD_ATTEMPTED
+    global _csv_vendors, _CSV_LOAD_ATTEMPTED  # noqa: PLW0603  # lazily loaded module-level cache
     if _CSV_LOAD_ATTEMPTED:
         # _csv_vendors is always a dict after the first call (may be empty)
         return _csv_vendors if _csv_vendors is not None else {}
@@ -87,7 +87,7 @@ def _init_mac_lookup() -> None:
     event loop (e.g. during pytest collection). Suppress that specific warning
     here (J: asyncio.get_event_loop deprecation fix).
     """
-    global _mac_lookup, _INIT_ATTEMPTED
+    global _mac_lookup, _INIT_ATTEMPTED  # noqa: PLW0603  # lazily created module-level lookup
     with _MAC_LOOKUP_INIT_LOCK:
         if _INIT_ATTEMPTED:
             return

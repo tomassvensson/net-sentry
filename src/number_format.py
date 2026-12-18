@@ -14,9 +14,9 @@ def compact_number(value: float) -> str:
     """``59.5`` -> ``60``, ``15.34`` -> ``15.3``, ``-85.0`` -> ``-85``."""
     number = Decimal(str(value))
     whole = number == number.to_integral_value() or abs(number) >= _WHOLE_FROM
-    shown = number.quantize(Decimal("1") if whole else Decimal("0.1"), rounding=ROUND_HALF_UP)
+    shown = number.quantize(Decimal(1) if whole else Decimal("0.1"), rounding=ROUND_HALF_UP)
     if abs(shown) >= _WHOLE_FROM:  # 19.96 -> 20, not 20.0
-        shown = shown.quantize(Decimal("1"))
+        shown = shown.quantize(Decimal(1))
     return "0" if shown == 0 else str(shown)
 
 

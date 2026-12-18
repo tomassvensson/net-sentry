@@ -246,7 +246,7 @@ _MAC_RE = re.compile(
     r"([0-9A-Fa-f]{2})[:-]([0-9A-Fa-f]{2})\b"
 )
 _BARE_MAC_RE = re.compile("([0-9A-Fa-f]{2})" * 6)
-_URL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s'\"<>)]+", re.I)
+_URL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s'\"<>)]+", re.IGNORECASE)
 _IPV4_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 _IPV6_RE = re.compile(
     r"(?<![0-9A-Za-z:])(?:[0-9A-Fa-f]{1,4}:){2,7}(?::|[0-9A-Fa-f]{1,4})(?![0-9A-Za-z:])|"

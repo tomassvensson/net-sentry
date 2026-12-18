@@ -417,22 +417,22 @@ class _ScanData:
     """Container for results from all scanner types."""
 
     __slots__ = (
-        "wifi_networks",
-        "bt_devices",
         "arp_devices",
-        "ping_sweep_devices",
-        "mdns_devices",
-        "ssdp_devices",
-        "netbios_names",
-        "ipv6_neighbors",
-        "monitor_devices",
+        "bt_devices",
         "dhcp_devices",
-        "plugin_results",
+        "ipv6_neighbors",
+        "mdns_devices",
+        "monitor_devices",
         "nearby_devices",
+        "netbios_names",
+        "ping_sweep_devices",
+        "plugin_results",
         "port_scans",
         "router_states",
-        "scanner_results",
         "scanner_failures",
+        "scanner_results",
+        "ssdp_devices",
+        "wifi_networks",
     )
 
     def __init__(self) -> None:

@@ -56,8 +56,7 @@ def create_db_engine(database_url: str | None = None) -> Engine:
     """
     url = database_url or get_database_url()
     logger.info("Connecting to database: %s", url.split("@")[-1] if "@" in url else url)
-    engine = create_engine(url, echo=False)
-    return engine
+    return create_engine(url, echo=False)
 
 
 def init_database(database_url: str | None = None) -> Engine:

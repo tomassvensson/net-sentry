@@ -21,7 +21,7 @@ _alert_logger = logging.getLogger("btwifi.alerts")
 class PresenceNotification:
     """A triggered presence state change notification."""
 
-    __slots__ = ("hostname", "name", "transition", "stable_minutes")
+    __slots__ = ("hostname", "name", "stable_minutes", "transition")
 
     def __init__(self, hostname: str, name: str, transition: str, stable_minutes: int) -> None:
         self.hostname = hostname

@@ -100,7 +100,7 @@ class DeviceFilter:
             pairs.extend((key, value) for value in getattr(self, key))
         for key in ("seen", "ports", "ip", "hidden"):
             if value := getattr(self, key):
-                pairs.append((key, value))
+                pairs.append((key, value))  # noqa: PERF401  # the walrus filter reads better as a loop
         if self.watched:
             pairs.append(("watched", "1"))
         return urlencode(pairs)
@@ -240,7 +240,7 @@ def options(session: Session) -> dict[str, list[tuple[str, str]]]:
         "status": [(status.key, f"{status.icon} {status.label}") for status in TRUST_STATUSES],
         "type": [(value, value) for value in sorted(types)],
         "category": sorted(((value, category_label(value)) for value in categories), key=lambda item: item[1].lower()),
-        "seen": list((key, label) for key, (label, _, _) in SEEN.items()),
+        "seen": [(key, label) for key, (label, _, _) in SEEN.items()],
         "ports": list(PORTS.items()),
         "ip": list(ADDRESS.items()),
         "hidden": list(HIDDEN.items()),

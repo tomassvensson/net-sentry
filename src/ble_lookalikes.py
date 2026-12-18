@@ -143,16 +143,16 @@ def _timeline_record(name: str | None, vendor: str | None, metadata: dict[str, A
 
 
 def _timeline_window(s: Sighting) -> dict[str, Any]:
-    return dict(
-        mac=s.mac_address,
-        start=as_utc(s.first_seen).isoformat(),
-        end=as_utc(s.last_seen).isoformat(),
-        signal=s.signal_dbm,
-        low=s.min_signal_dbm,
-        high=s.max_signal_dbm,
-        scans=s.scans,
-        chain=s.chain,
-    )
+    return {
+        "mac": s.mac_address,
+        "start": as_utc(s.first_seen).isoformat(),
+        "end": as_utc(s.last_seen).isoformat(),
+        "signal": s.signal_dbm,
+        "low": s.min_signal_dbm,
+        "high": s.max_signal_dbm,
+        "scans": s.scans,
+        "chain": s.chain,
+    }
 
 
 def find(session: Session, device: Device, selection: set[str] | None = None) -> dict[str, Any]:

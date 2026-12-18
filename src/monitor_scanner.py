@@ -342,7 +342,7 @@ def _track_probed_ssid(
 ) -> None:
     """Append ssid to the probed_ssids list when the frame is a probe request."""
     if frame_type == "probe_request":
-        ssid_key = ssid if ssid else ""
+        ssid_key = ssid or ""
         if ssid_key not in devices[src_mac].probed_ssids:
             devices[src_mac].probed_ssids.append(ssid_key)
 
@@ -484,14 +484,14 @@ def scan_probe_requests(
     devices = scan_monitor_mode(interface=interface, duration_seconds=duration_seconds, channel_hop=False)
     probe_records: list[ProbeRequest] = []
     for dev in devices:
-        for ssid in dev.probed_ssids:
-            probe_records.append(
-                ProbeRequest(
-                    mac_address=dev.mac_address,
-                    probed_ssid=ssid,
-                    signal_dbm=dev.signal_dbm,
-                    scan_time=dev.scan_time,
-                )
+        probe_records.extend(
+            ProbeRequest(
+                mac_address=dev.mac_address,
+                probed_ssid=ssid,
+                signal_dbm=dev.signal_dbm,
+                scan_time=dev.scan_time,
             )
+            for ssid in dev.probed_ssids
+        )
     logger.info("Probe request scan: %d unique (mac, ssid) pairs", len(probe_records))
     return probe_records

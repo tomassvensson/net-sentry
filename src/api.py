@@ -1325,7 +1325,7 @@ def send_nearby_device_test_notification(
 
 
 # ---------------------------------------------------------------------------
-# Alerts (src/events)
+# Alerts (see src/events)
 # ---------------------------------------------------------------------------
 class AlertsGeneralUpdate(BaseModel):
     """Settings for all alerts; what is left out stays as it is."""
@@ -1672,7 +1672,7 @@ async def upload_device_photo(
     if supplied_suffix and supplied_suffix != suffix:
         raise HTTPException(status_code=415, detail="Filename extension does not match the uploaded image content")
 
-    _PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
+    _PHOTOS_DIR.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240  # one cheap call; the upload itself streams
     safe_filename = f"{uuid.uuid4()}{suffix}"
     dest = _PHOTOS_DIR / safe_filename
 
@@ -1738,12 +1738,10 @@ def get_summary(
     total_devices = session.query(func.count(Device.id)).filter(_NOT_MERGED).scalar() or 0
 
     # Count by type
-    type_counts: dict[str, int] = {}
     rows = (
         session.query(Device.device_type, func.count(Device.id)).filter(_NOT_MERGED).group_by(Device.device_type).all()
     )
-    for device_type, count in rows:
-        type_counts[device_type] = count
+    type_counts: dict[str, int] = dict(rows)
 
     # Active windows (seen in last 10 minutes)
     cutoff = datetime.now(UTC)
