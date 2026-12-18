@@ -337,3 +337,7 @@ def test_the_session_setup_carries_an_ntlm_negotiate_without_credentials() -> No
     assert request[4:8] == b"\xfeSMB"
     assert struct.unpack_from("<H", request, 4 + 12)[0] == 1  # SESSION_SETUP
     assert request[4 + 88 :].startswith(b"NTLMSSP\x00\x01\x00\x00\x00")
+
+
+def test_a_truncated_smb_reply_is_not_smb_instead_of_raising() -> None:
+    assert parse_smb_negotiate(b"\x00\x00\x00\x44\xfeSMB" + bytes(64)) is None

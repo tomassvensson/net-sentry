@@ -270,7 +270,7 @@ def parse_smb_negotiate(data: bytes) -> ServiceInfo | None:
     """The dialect and the signing requirement from an SMB negotiate reply."""
     if data[4:8] == b"\xffSMB":
         return ServiceInfo(445, "smb", "SMB 1 (old and insecure)", "the server answers with the SMB 1 protocol")
-    if len(data) < 72 or data[4:8] != b"\xfeSMB":
+    if len(data) < 74 or data[4:8] != b"\xfeSMB":
         return None
     mode, dialect = struct.unpack_from("<HH", data, 70)
     name = _SMB_DIALECTS.get(dialect)
