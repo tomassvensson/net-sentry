@@ -516,7 +516,8 @@ class TestCli:
         fake_net(_asus_responder())
         assert cli.main(["--config", "x.yaml"]) == 0
         out = capsys.readouterr().out
-        assert "== ASUS router (asuswrt, https://192.168.50.1:8443)" in out
+        assert "== ASUS router (asuswrt)" in out
+        assert ASUS.url not in out
         assert "4 clients, 3 online" in out
         assert "Anna's phone" in out
         assert "3A:00:00:00:00:03 (ignored)" in out
@@ -542,4 +543,6 @@ class TestCli:
         self._config(monkeypatch, [router])
         fake_net(_asus_responder(login={"error_status": "3"}))
         assert cli.main([]) == 1
-        assert "NO_SUCH_PW is not set" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "credential is missing" in err
+        assert "NO_SUCH_PW" not in err
