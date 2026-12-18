@@ -126,18 +126,11 @@ known-third-party = ["alembic"]
 
 [tool.mypy]
 python_version = "3.13"
-# Incremental approach to strict mode — enable individual checks rather than strict = true
-# until all type errors across third-party stubs are resolved.
-warn_return_any = true
+strict = true
 warn_unused_configs = true
-warn_unused_ignores = true
-warn_redundant_casts = true
-disallow_untyped_defs = true
-disallow_incomplete_defs = true
-check_untyped_defs = true
-no_implicit_optional = true
-no_implicit_reexport = true
 ignore_missing_imports = true  # third-party libs without stubs
+# Not enabled: warn_unreachable. It flags the sys.platform and optional-import guards
+# (mqtt_publisher, monitor_scanner), which are reachable on other platforms.
 
 # Per-module overrides for legacy / generated code
 [[tool.mypy.overrides]]

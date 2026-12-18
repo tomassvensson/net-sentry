@@ -11,7 +11,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
@@ -456,7 +456,7 @@ def load_config(config_path: str | None = None) -> AppConfig:
     return config
 
 
-def _parse_routers(raw_routers: list) -> list[RouterConfig]:
+def _parse_routers(raw_routers: list[Any]) -> list[RouterConfig]:
     """Router entries; unknown keys are rejected so typos do not silently disable a router."""
     if not isinstance(raw_routers, list):
         raise ValueError("routers must be a list")
@@ -472,7 +472,7 @@ def _parse_routers(raw_routers: list) -> list[RouterConfig]:
     return routers
 
 
-def _parse_alert_rules(raw_rules: list) -> list[AlertRule]:
+def _parse_alert_rules(raw_rules: list[Any]) -> list[AlertRule]:
     """Parse raw alert rule dicts into AlertRule objects."""
     parsed: list[AlertRule] = []
     for r in raw_rules:
@@ -491,7 +491,7 @@ def _parse_alert_rules(raw_rules: list) -> list[AlertRule]:
     return parsed
 
 
-def _parse_alert_section(al: dict, default: AlertConfig) -> AlertConfig:
+def _parse_alert_section(al: dict[str, Any], default: AlertConfig) -> AlertConfig:
     """Parse the 'alert' section of the raw config dict."""
     return AlertConfig(
         enabled=al.get("enabled", default.enabled),
@@ -505,7 +505,7 @@ def _parse_alert_section(al: dict, default: AlertConfig) -> AlertConfig:
     )
 
 
-def _parse_whitelist_entries(raw_entries: list) -> list[WhitelistEntry]:
+def _parse_whitelist_entries(raw_entries: list[Any]) -> list[WhitelistEntry]:
     """Parse raw whitelist entries into WhitelistEntry objects."""
     return [
         WhitelistEntry(
@@ -519,7 +519,7 @@ def _parse_whitelist_entries(raw_entries: list) -> list[WhitelistEntry]:
     ]
 
 
-def _parse_raw_config(raw: dict) -> AppConfig:
+def _parse_raw_config(raw: dict[str, Any]) -> AppConfig:
     """Parse a raw dictionary into an AppConfig.
 
     Args:
@@ -700,7 +700,7 @@ def _parse_raw_config(raw: dict) -> AppConfig:
     return config
 
 
-def _apply_output_settings(raw: dict, config: AppConfig) -> None:
+def _apply_output_settings(raw: dict[str, Any], config: AppConfig) -> None:
     """Apply metrics, logging, tracing, and monitor-mode settings from raw config dict."""
     if "metrics" in raw:
         me = raw["metrics"]

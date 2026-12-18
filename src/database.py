@@ -7,6 +7,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from alembic import command
 from alembic.config import Config
@@ -135,7 +136,7 @@ def _bootstrap_legacy_schema(engine: Engine) -> None:
         connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_devices_mac_address ON devices (mac_address)"))
 
 
-def _build_default_clause(column: Column, col_type: str) -> str:
+def _build_default_clause(column: Column[Any], col_type: str) -> str:
     """Build the DEFAULT clause for a column being added via ALTER TABLE.
 
     Args:
@@ -190,7 +191,7 @@ def _migrate_missing_columns(engine: Engine) -> None:
                 conn.execute(text(ddl))
 
 
-def get_session_factory(engine: Engine) -> sessionmaker:
+def get_session_factory(engine: Engine) -> sessionmaker[Session]:
     """Create a session factory bound to the given engine.
 
     Args:

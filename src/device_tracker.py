@@ -7,6 +7,7 @@ the configured gap, a new window is created.
 
 import logging
 from datetime import datetime, timedelta
+from typing import Any
 
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -337,7 +338,7 @@ def get_all_devices_with_latest_window(
     return results
 
 
-def _bulk_upsert_portable(session: Session, rows: list[dict]) -> None:
+def _bulk_upsert_portable(session: Session, rows: list[dict[str, Any]]) -> None:
     """Portable device upsert for non-SQLite databases (merge per row)."""
     for row in rows:
         existing = session.query(Device).filter_by(mac_address=row["mac_address"]).first()

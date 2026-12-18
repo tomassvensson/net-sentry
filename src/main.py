@@ -17,6 +17,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import Engine, func
 from sqlalchemy.orm import Session as DbSession
@@ -487,9 +488,9 @@ class _PortScanResult:
 def _build_scanner_tasks(
     config: AppConfig,
     ping_sweep_subnets: list[str],
-) -> dict[str, Callable[[], list]]:
+) -> dict[str, Callable[[], list[Any]]]:
     """Build the set of enabled scanner tasks to run in parallel."""
-    tasks: dict[str, Callable[[], list]] = {}
+    tasks: dict[str, Callable[[], list[Any]]] = {}
 
     if config.scan.wifi_enabled:
         tasks["WiFi"] = scan_wifi_networks
@@ -538,7 +539,7 @@ def _available_plugins() -> tuple[ScannerPlugin, ...]:
     return tuple(load_scanner_plugins())
 
 
-def _dispatch_scanner_result(name: str, result: list, data: "_ScanData") -> None:
+def _dispatch_scanner_result(name: str, result: list[Any], data: "_ScanData") -> None:
     """Populate *data* with the result returned by a named scanner."""
     if name == "WiFi":
         data.wifi_networks = result
@@ -1061,13 +1062,13 @@ def _address_sightings(data: "_ScanData") -> list[tuple[str, str | None, str]]:
 
 def _process_network_devices(
     session: DbSession,
-    network_devices: list,
+    network_devices: list[Any],
     whitelist: WhitelistManager,
     alert_mgr: AlertManager,
     data: "_ScanData",
     gap: int,
     config: AppConfig | None,
-    ha_lookup: dict | None,
+    ha_lookup: dict[str, Any] | None,
     rescan_ports: bool,
 ) -> tuple[list["_PortScanTarget"], "_PortScanSummary"]:
     """Upsert each network device and collect port scan targets."""

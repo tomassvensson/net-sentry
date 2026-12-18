@@ -300,7 +300,7 @@ def _process_ble_item(
     )
 
 
-def _extract_ble_dict_items(discovered_devices: dict) -> list[tuple[object, object | None]]:
+def _extract_ble_dict_items(discovered_devices: dict[str, Any]) -> list[tuple[object, object | None]]:
     """Extract (device, advertisement) pairs from a dict discovery result."""
     parsed_items: list[tuple[object, object | None]] = []
     for value in discovered_devices.values():
