@@ -280,11 +280,106 @@ def parse_smb_negotiate(data: bytes) -> ServiceInfo | None:
     return ServiceInfo(445, "smb", name, signing)
 
 
+_NTLMSSP = b"NTLMSSP\x00"
+_NTLM_FLAGS = 0x00000001 | 0x00000004 | 0x00000200 | 0x00008000 | 0x00080000 | 0x00800000 | 0x02000000 | 0xA0000000
+
+
+def smb2_session_setup_request() -> bytes:
+    """A SESSION_SETUP carrying only an NTLM NEGOTIATE: no credentials, it just makes Windows send its challenge."""
+    ntlm = (
+        _NTLMSSP
+        + struct.pack("<IIHHIHHI", 1, _NTLM_FLAGS, 0, 0, 40, 0, 0, 40)
+        + struct.pack("<BBHBBBB", 10, 0, 19041, 0, 0, 0, 15)
+    )
+    header = struct.pack("<4sHHIHHIIQIIQ16s", b"\xfeSMB", 64, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, bytes(16))
+    body = struct.pack("<HBBIIHHQ", 25, 0, 1, 0, 0, 88, len(ntlm), 0)
+    message = header + body + ntlm
+    return b"\x00" + len(message).to_bytes(3, "big") + message
+
+
+_WINDOWS_10_BUILDS = (
+    (26100, "Windows 11 24H2 or Server 2025"),
+    (22000, "Windows 11"),
+    (20348, "Windows Server 2022"),
+    (19041, "Windows 10 (2004 or later)"),
+    (18362, "Windows 10 (1903 or 1909)"),
+    (17763, "Windows 10 1809 or Server 2019"),
+    (14393, "Windows 10 1607 or Server 2016"),
+)
+_WINDOWS_OLD = {
+    (6, 3): "Windows 8.1 or Server 2012 R2",
+    (6, 2): "Windows 8 or Server 2012",
+    (6, 1): "Windows 7 or Server 2008 R2",
+    (6, 0): "Windows Vista or Server 2008",
+    (5, 2): "Windows XP x64 or Server 2003",
+    (5, 1): "Windows XP",
+}
+
+
+def windows_name(major: int, minor: int, build: int) -> str:
+    """The Windows release for the version an NTLM challenge reports."""
+    if (major, minor) == (10, 0):
+        for first_build, name in _WINDOWS_10_BUILDS:
+            if build >= first_build:
+                return f"{name} (build {build})"
+        return f"Windows 10 or Server (build {build})"
+    old = _WINDOWS_OLD.get((major, minor))
+    return f"{old} (build {build})" if old else f"Windows NT {major}.{minor} (build {build})"
+
+
+def parse_ntlm_challenge(data: bytes) -> dict[str, str]:
+    """Windows version and the computer and domain names from the NTLM CHALLENGE inside a SESSION_SETUP reply."""
+    start = data.find(_NTLMSSP + b"\x02\x00\x00\x00")
+    found: dict[str, str] = {}
+    if start < 0 or len(data) < start + 56:
+        return found
+    message = data[start:]
+    flags = struct.unpack_from("<I", message, 20)[0]
+    if flags & 0x02000000:
+        major, minor, build = struct.unpack_from("<BBH", message, 48)
+        if major:
+            found["os"] = windows_name(major, minor, build)
+    length, _, offset = struct.unpack_from("<HHI", message, 40)
+    info = message[offset : offset + length]
+    names = {1: "computer", 2: "domain", 3: "dns computer", 4: "dns domain"}
+    position = 0
+    while position + 4 <= len(info):
+        kind, size = struct.unpack_from("<HH", info, position)
+        if kind == 0:
+            break
+        if kind in names:
+            found[names[kind]] = info[position + 4 : position + 4 + size].decode("utf-16-le", errors="replace")
+        position += 4 + size
+    return found
+
+
+def _smb_windows_details(sock: socket.socket, timeout: float) -> str | None:
+    """Ask for the NTLM challenge on the open connection; None when the server does not give one."""
+    sock.sendall(smb2_session_setup_request())
+    details = parse_ntlm_challenge(_read(sock, timeout))
+    if not details:
+        return None
+    parts = [details["os"]] if "os" in details else []
+    name = details.get("dns computer") or details.get("computer")
+    if name:
+        parts.append(f"name {name}")
+    domain = details.get("dns domain") or details.get("domain")
+    if domain and domain != name:
+        parts.append(f"domain {domain}")
+    return ", ".join(parts) or None
+
+
 def _probe_smb(ip_address: str, timeout: float) -> ServiceInfo | None:
     try:
         with _connect(ip_address, 445, timeout) as sock:
             sock.sendall(smb2_negotiate_request())
-            return parse_smb_negotiate(_read(sock, timeout))
+            info = parse_smb_negotiate(_read(sock, timeout))
+            if info is not None and info.product and not info.product.startswith("SMB 1"):
+                with contextlib.suppress(OSError, struct.error):
+                    windows = _smb_windows_details(sock, timeout)
+                    if windows:
+                        info.banner = f"{info.banner}; {windows}" if info.banner else windows
+            return info
     except OSError:
         return None
 

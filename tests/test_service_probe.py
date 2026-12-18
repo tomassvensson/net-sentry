@@ -19,11 +19,14 @@ from src.service_probe import (
     ServiceInfo,
     classify,
     clean,
+    parse_ntlm_challenge,
     parse_smb_negotiate,
     probe_port,
     probe_udp,
     smb2_negotiate_request,
+    smb2_session_setup_request,
     split_services,
+    windows_name,
 )
 from src.udp_scanner import describe_udp_reply
 
@@ -295,3 +298,42 @@ def test_services_are_split_into_tcp_and_udp_rows() -> None:
     assert [number for number, _ in tcp] == [22, 8080]
     assert udp == [(161, {"service": "snmp"})]
     assert split_services(None) == ([], [])
+
+
+def ntlm_challenge(major: int, minor: int, build: int) -> bytes:
+    def pair(kind: int, text: str) -> bytes:
+        raw = text.encode("utf-16-le")
+        return struct.pack("<HH", kind, len(raw)) + raw
+
+    info = pair(2, "WORKGROUP") + pair(1, "OFFICE-PC") + pair(4, "lan.example") + pair(3, "office-pc.lan.example")
+    info += struct.pack("<HH", 0, 0)
+    fixed = 56
+    message = b"NTLMSSP\x00" + struct.pack("<IHHI", 2, 0, 0, fixed) + struct.pack("<I", 0x02000000)
+    message += bytes(8) + bytes(8) + struct.pack("<HHI", len(info), len(info), fixed)
+    message += struct.pack("<BBHBBBB", major, minor, build, 0, 0, 0, 15) + info
+    return b"\x00\x00\x00\x00\xfeSMB" + bytes(100) + message
+
+
+def test_the_ntlm_challenge_gives_the_windows_version_and_names() -> None:
+    found = parse_ntlm_challenge(ntlm_challenge(10, 0, 22631))
+    assert found["os"] == "Windows 11 (build 22631)"
+    assert (found["computer"], found["domain"]) == ("OFFICE-PC", "WORKGROUP")
+    assert found["dns computer"] == "office-pc.lan.example"
+
+
+def test_other_data_gives_no_windows_details() -> None:
+    assert parse_ntlm_challenge(b"\x00\x00\x00\x10" + bytes(16)) == {}
+
+
+def test_windows_builds_are_named() -> None:
+    assert windows_name(10, 0, 20348).startswith("Windows Server 2022")
+    assert windows_name(6, 1, 7601).startswith("Windows 7")
+    assert windows_name(4, 0, 1).startswith("Windows NT 4.0")
+
+
+def test_the_session_setup_carries_an_ntlm_negotiate_without_credentials() -> None:
+    request = smb2_session_setup_request()
+    assert int.from_bytes(request[1:4], "big") == len(request) - 4
+    assert request[4:8] == b"\xfeSMB"
+    assert struct.unpack_from("<H", request, 4 + 12)[0] == 1  # SESSION_SETUP
+    assert request[4 + 88 :].startswith(b"NTLMSSP\x00\x01\x00\x00\x00")
