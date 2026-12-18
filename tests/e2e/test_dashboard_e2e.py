@@ -1671,6 +1671,53 @@ def test_select_hide_show_again_and_delete(page: Page, base_url: str) -> None:
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+def test_allow_bluetooth_inspection_in_bulk(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, VisibilityWindow
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    macs = [f"02:B0:1D:00:00:{index:02X}" for index in range(2)]
+    with get_session(_engine) as session:
+        for index, mac in enumerate(macs):
+            session.add(
+                Device(
+                    mac_address=mac, device_type="bluetooth", device_name=f"Inspect test {index}", ble_metadata={"x": 1}
+                )
+            )
+            session.add(VisibilityWindow(mac_address=mac, first_seen=now, last_seen=now))
+    page.on("dialog", lambda dialog: dialog.accept())
+    try:
+        page.goto(base_url + "/?q=inspect+test")
+        boxes = page.locator("input[data-select]")
+        expect(page.locator("input[data-select][data-allowed]")).to_have_count(0)
+        page.locator("#select-page").check()
+        page.get_by_role("button", name="Allow inspection").click()
+        expect(page.locator("#port-scan-status")).to_contain_text("Bluetooth inspection is allowed for 2 devices")
+        expect(page.locator("input[data-select][data-allowed]")).to_have_count(2)
+
+        page.goto(base_url + "/devices/" + macs[0])
+        expect(page.locator("#ble-inspection input[type=checkbox]")).to_be_checked()
+        with page.expect_response(lambda response: response.url.endswith("/inspection-permission")):
+            page.locator("#ble-inspection input[type=checkbox]").uncheck()  # the tick is the saved decision
+        page.goto(base_url + "/?q=inspect+test")
+        expect(boxes.first).to_be_visible()
+        expect(page.locator("input[data-select][data-allowed]")).to_have_count(1)
+
+        page.locator("#select-page").check()
+        page.get_by_role("button", name="Ask before inspecting").click()
+        expect(page.locator("#port-scan-status")).to_contain_text("2 devices will ask before Bluetooth inspection")
+        expect(page.locator("input[data-select][data-allowed]")).to_have_count(0)
+    finally:
+        with get_session(_engine) as session:
+            session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()
+            session.query(Device).filter(Device.mac_address.in_(macs)).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_statistics_page(page: Page, base_url: str) -> None:
     from datetime import UTC, datetime, timedelta
 

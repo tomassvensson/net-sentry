@@ -265,3 +265,52 @@ def test_merge_review_limits_comparison_to_selected_bluetooth(client, engine):
     )
     assert refused.status_code == 409 and "Bluetooth" in refused.text
     assert listed(client) == {TV, PHONE, BUDS}
+
+
+def _allowed(engine, mac: str):
+    with get_session(engine) as session:
+        return session.query(Device).filter_by(mac_address=mac).one().inspection_allowed
+
+
+def test_inspection_permission_in_bulk(client, engine) -> None:
+    assert bulk(client, action="inspection_allow", macs=[BUDS]).status_code == 422  # needs the confirmation
+    assert _allowed(engine, BUDS) is None
+    refused = bulk(client, action="inspection_allow", macs=[TV], confirmed=True)
+    assert refused.status_code == 422 and "Bluetooth" in refused.json()["detail"]
+
+    allowed = bulk(client, action="inspection_allow", macs=[BUDS, TV], confirmed=True).json()
+    assert (allowed["count"], allowed["skipped"]) == (1, 1)  # the network device is left as it is
+    assert _allowed(engine, BUDS) is True and _allowed(engine, TV) is None
+    assert 'data-allowed="1"' in client.get("/api/v1/devices-table?show=all").text
+
+    asked = bulk(client, action="inspection_ask", macs=[BUDS]).json()  # no confirmation needed to ask again
+    assert asked["count"] == 1 and _allowed(engine, BUDS) is False
+    assert 'data-allowed="1"' not in client.get("/api/v1/devices-table?show=all").text
+
+
+def test_bulk_inspection_uses_remembered_permission(client, engine, monkeypatch) -> None:
+    from src import ble_inspection
+
+    async def inspect(mac: str) -> list[dict]:
+        return []
+
+    monkeypatch.setattr(ble_inspection, "inspect_device", inspect)
+    monkeypatch.setattr(ble_inspection, "inspection_job", ble_inspection.InspectionJob())
+    assert bulk(client, action="ble_inspection", macs=[BUDS]).status_code == 422  # not allowed yet
+    assert _allowed(engine, BUDS) is None
+
+    assert bulk(client, action="inspection_allow", macs=[BUDS], confirmed=True).status_code == 200
+    started = bulk(client, action="ble_inspection", macs=[BUDS]).json()  # no confirmation: remembered
+    assert (started["count"], started["skipped"]) == (1, 0)
+
+
+def test_confirmed_bulk_inspection_is_remembered(client, engine, monkeypatch) -> None:
+    from src import ble_inspection
+
+    async def inspect(mac: str) -> list[dict]:
+        return []
+
+    monkeypatch.setattr(ble_inspection, "inspect_device", inspect)
+    monkeypatch.setattr(ble_inspection, "inspection_job", ble_inspection.InspectionJob())
+    assert bulk(client, action="ble_inspection", macs=[BUDS], confirmed=True).status_code == 200
+    assert _allowed(engine, BUDS) is True

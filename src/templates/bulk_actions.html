@@ -8,7 +8,9 @@
         <button type="button" class="btn" data-bulk="port_scan" title="Scan the configured TCP ports of devices with an IP address">Scan ports</button>
         <button type="button" class="btn" data-bulk="full_port_scan" title="Scan all 65,535 TCP ports, one device after the other">Full port scan</button>
         <button type="button" class="btn" data-bulk="merge_review" hidden title="Compare selected Bluetooth records before choosing which to merge">Review Bluetooth merge</button>
-        <button type="button" class="btn" data-bulk="ble_inspection" title="Read name, model, firmware and battery from Bluetooth LE devices; nothing is saved">Bluetooth inspection</button>
+        <button type="button" class="btn" data-bulk="ble_inspection" title="Read name, model, firmware and battery from Bluetooth LE devices; the readings are not saved">Bluetooth inspection</button>
+        <button type="button" class="btn" data-bulk="inspection_allow" title="Remember that you own the selected Bluetooth devices or may inspect them, so inspecting them does not ask again">Allow inspection</button>
+        <button type="button" class="btn" data-bulk="inspection_ask" title="Ask for confirmation again before inspecting the selected Bluetooth devices">Ask before inspecting</button>
         <button type="button" class="btn bulk-danger" data-bulk="delete" title="Delete them with all their history">Delete…</button>
     </span>
     <button type="button" class="bulk-link" id="bulk-clear">Clear selection</button>

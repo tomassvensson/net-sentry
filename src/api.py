@@ -1868,7 +1868,17 @@ def devices_table_fragment(
 # ---------------------------------------------------------------------------
 # Bulk actions on devices selected in the device table
 # ---------------------------------------------------------------------------
-BulkAction = Literal["hide", "unhide", "delete", "port_scan", "full_port_scan", "ble_inspection", "merge_review"]
+BulkAction = Literal[
+    "hide",
+    "unhide",
+    "delete",
+    "port_scan",
+    "full_port_scan",
+    "ble_inspection",
+    "inspection_allow",
+    "inspection_ask",
+    "merge_review",
+]
 
 
 class BulkRequest(BaseModel):
@@ -1877,7 +1887,7 @@ class BulkRequest(BaseModel):
     action: BulkAction
     macs: list[Annotated[str, Field(max_length=17)]] = Field(default_factory=list, max_length=5000)
     filter: str | None = Field(default=None, max_length=2000)
-    # Bluetooth inspection only: the operator owns the devices or may inspect them.
+    # Bluetooth inspection and allowing it: the operator owns the devices or may inspect them.
     confirmed: StrictBool = False
 
 
@@ -1906,7 +1916,7 @@ async def bulk_devices(
     ``hide`` keeps a device out of the table until it appears again; ``delete`` removes it with all its history.
     The scans return the status of the one shared job: ``GET /port-scan`` or ``GET /ble-inspection`` follow it.
     """
-    from src.ble_inspection import InspectionBusyError, inspection_job
+    from src.ble_inspection import InspectionBusyError, inspection_allowed, inspection_job
     from src.device_removal import delete_devices, hide_devices, unhide_devices
 
     devices = _bulk_devices(session, body)
@@ -1931,18 +1941,37 @@ async def bulk_devices(
             count = delete_devices(session, macs)
         session.commit()
         return {"action": body.action, "count": count}
+    if body.action in ("inspection_allow", "inspection_ask"):
+        allow = body.action == "inspection_allow"
+        if allow and not body.confirmed:
+            raise HTTPException(422, "Confirm that you own these devices or have permission to inspect them.")
+        bluetooth_devices = [d for d in devices if d.device_type == "bluetooth"]
+        if not bluetooth_devices:
+            raise HTTPException(422, "None of the selected devices is a Bluetooth device.")
+        for device in bluetooth_devices:
+            device.inspection_allowed = allow
+        session.commit()
+        return {
+            "action": body.action,
+            "count": len(bluetooth_devices),
+            "skipped": len(devices) - len(bluetooth_devices),
+        }
     if body.action == "ble_inspection":
         if demo or (_runtime_config and not _runtime_config.scan.ble_enabled):
             raise HTTPException(403, "BLE inspection is disabled.")
-        if not body.confirmed:
+        default = _inspection_default()
+        candidates = [d for d in devices if d.device_type == "bluetooth" and d.ble_metadata]
+        # Without a confirmation only the devices already allowed (remembered or by default) are read.
+        permitted = candidates if body.confirmed else [d for d in candidates if inspection_allowed(d, default)]
+        if not body.confirmed and not permitted:
             raise HTTPException(422, "Confirm that you own these devices or have permission to inspect them.")
-        targets = [
-            (d.mac_address, d.device_name or d.hostname or d.mac_address)
-            for d in devices
-            if d.device_type == "bluetooth" and d.ble_metadata
-        ]
-        if not targets:
+        if not candidates:
             raise HTTPException(422, "None of the selected devices has a BLE advertisement to inspect.")
+        if body.confirmed:
+            for device in permitted:
+                device.inspection_allowed = True
+            session.commit()
+        targets = [(d.mac_address, d.device_name or d.hostname or d.mac_address) for d in permitted]
         try:
             owner = secrets.token_urlsafe(32)
             status = inspection_job.start(targets, owner)

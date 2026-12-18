@@ -11,12 +11,23 @@
     const message = /** @type {HTMLElement} */ (document.getElementById('bulk-message'));
     const shown = Number(bar.dataset.shown) || 0;
     const selected = new Map(); // Keep each selected device's type across page changes.
+    const allowed = new Set(); // Selected devices whose Bluetooth inspection is already allowed.
     const review = /** @type {HTMLElement} */ (bar.querySelector('[data-bulk="merge_review"]'));
     let allMatching = false;  // every device the filter matches, also on other pages
     /** @type {HTMLInputElement | null} */
     let lastClicked = null;
 
     const boxes = () => /** @type {HTMLInputElement[]} */ ([...body.querySelectorAll('input[data-select]')]);
+    /** @param {HTMLInputElement} box */
+    function pick(box) {
+        selected.set(box.value, box.dataset.kind);
+        if (box.dataset.allowed) allowed.add(box.value); else allowed.delete(box.value);
+    }
+    /** @param {HTMLInputElement} box */
+    function drop(box) {
+        selected.delete(box.value);
+        allowed.delete(box.value);
+    }
     const total = () => (allMatching ? shown : selected.size);
     /**
      * @param {number} n
@@ -42,7 +53,7 @@
     function leaveAllMatching() {
         if (!allMatching) return;
         allMatching = false;
-        boxes().forEach(box => selected.set(box.value, box.dataset.kind));
+        boxes().forEach(pick);
     }
 
     body.addEventListener('click', event => {
@@ -54,14 +65,14 @@
         const range = event.shiftKey && lastClicked && list.includes(lastClicked)
             ? list.slice(Math.min(list.indexOf(lastClicked), list.indexOf(box)), Math.max(list.indexOf(lastClicked), list.indexOf(box)) + 1)
             : [box];
-        range.forEach(item => (box.checked ? selected.set(item.value, item.dataset.kind) : selected.delete(item.value)));
+        range.forEach(item => (box.checked ? pick(item) : drop(item)));
         lastClicked = box;
         message.textContent = '';
         sync();
     });
     pageBox.addEventListener('change', () => {
         leaveAllMatching();
-        boxes().forEach(box => (pageBox.checked ? selected.set(box.value, box.dataset.kind) : selected.delete(box.value)));
+        boxes().forEach(box => (pageBox.checked ? pick(box) : drop(box)));
         if (!pageBox.checked) allMatching = false;
         sync();
     });
@@ -82,13 +93,16 @@
     const confirms = {
         delete: n => `Delete ${plural(n, 'device')} with all their history?\n\nSightings, addresses, ping and Wi-Fi history, traffic, notifications and settings are removed. A device that is still around is added again as a new device at the next scan.`,
         full_port_scan: n => `Scan all 65,535 TCP ports of ${plural(n, 'device')}, one after the other?\n\nThis takes about 1–5 minutes per device, sends a lot of connection attempts and may trigger security alerts.`,
-        ble_inspection: n => `Connect to the selected Bluetooth LE devices, one after the other, and read their name, model, firmware and battery?\n\nOnly continue if you own these devices or may inspect them. Each takes up to 30 seconds; nothing is saved. Devices without a BLE advertisement are skipped (${plural(n, 'device')} selected).`,
+        ble_inspection: n => `Connect to the selected Bluetooth LE devices, one after the other, and read their name, model, firmware and battery?\n\nOnly continue if you own these devices or may inspect them; this is remembered for them. Each takes up to 30 seconds; the readings are not saved. Devices without a BLE advertisement are skipped (${plural(n, 'device')} selected).`,
+        inspection_allow: n => `Remember that you own the selected Bluetooth devices or may inspect them (${plural(n, 'device')} selected)?\n\nInspecting them then starts without asking. Devices that are not Bluetooth are left as they are.`,
     };
     /** @type {Record<string, (n: number) => string>} */
     const done = {
         hide: n => `Hid ${plural(n, 'device')}. They come back when they appear again.`,
         unhide: n => `${plural(n, 'device')} shown again.`,
         delete: n => `Deleted ${plural(n, 'device')} with their history.`,
+        inspection_allow: n => `Bluetooth inspection is allowed for ${plural(n, 'device')}.`,
+        inspection_ask: n => `${plural(n, 'device')} will ask before Bluetooth inspection.`,
     };
 
     /**
@@ -97,7 +111,9 @@
      */
     async function run(action, button) {
         const n = total();
-        if (confirms[action] && !window.confirm(confirms[action](n))) return;
+        // Devices that are all allowed already are inspected without asking again.
+        const askFirst = action === 'ble_inspection' ? allMatching || [...selected].some(([mac, kind]) => kind === 'bluetooth' && !allowed.has(mac)) : true;
+        if (confirms[action] && askFirst && !window.confirm(confirms[action](n))) return;
         const buttons = bar.querySelectorAll('[data-bulk]');
         buttons.forEach(item => { /** @type {HTMLButtonElement} */ (item).disabled = true; });
         message.textContent = 'Working…';
@@ -109,7 +125,7 @@
                     action,
                     macs: allMatching ? [] : [...selected.keys()],
                     filter: allMatching ? bar.dataset.filter : null,
-                    confirmed: action === 'ble_inspection',
+                    confirmed: askFirst && (action === 'ble_inspection' || action === 'inspection_allow'),
                 }),
             });
             if (action === 'merge_review') {
