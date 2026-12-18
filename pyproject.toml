@@ -106,7 +106,7 @@ target-version = "py313"
 external = ["S", "BLE", "PLC", "PLR"]
 select = [
     "E", "F", "W", "I", "N", "UP", "B", "A", "SIM", "TCH",
-    "C4", "PIE", "PERF", "FURB", "ASYNC", "RET", "ERA", "ICN", "ISC", "RUF", "PT", "PLE", "PLW",
+    "C4", "PIE", "PERF", "FURB", "ASYNC", "RET", "ERA", "ICN", "ISC", "RUF", "PT", "PLE", "PLW", "DTZ",
 ]
 ignore = [
     "RUF001",  # The UI deliberately uses typographic characters (en dashes, arrows, umlauts) in strings.
@@ -122,6 +122,7 @@ known-first-party = ["src"]
 known-third-party = ["alembic"]
 
 [tool.ruff.lint.per-file-ignores]
+"tests/**" = ["DTZ"]  # Times are stored as naive UTC (see src/presence_calendar.py), and the tests build the same naive values.
 "src/api.py" = ["B008"]  # FastAPI Depends() in default args is standard pattern
 
 [tool.mypy]

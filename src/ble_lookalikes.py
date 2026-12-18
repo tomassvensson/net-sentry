@@ -189,7 +189,7 @@ def find(session: Session, device: Device, selection: set[str] | None = None) ->
             )
         )
     # Most alike first, then closest in time to this device.
-    anchor = own_first or datetime.max
+    anchor = own_first or datetime.max  # noqa: DTZ901  # compared with naive UTC times from the database
 
     def closeness(item: Lookalike) -> float:
         if item.last_seen is None or own_first is None:
@@ -216,7 +216,7 @@ def find(session: Session, device: Device, selection: set[str] | None = None) ->
     for item in listed:
         item.chain = numbers.get(item.mac_address)
     # Grouped by chain (this device's first), newest first within a group.
-    listed.sort(key=lambda item: item.last_seen or datetime.min, reverse=True)
+    listed.sort(key=lambda item: item.last_seen or datetime.min, reverse=True)  # noqa: DTZ901  # naive UTC, like last_seen
     listed.sort(key=lambda item: (item.chain is None, item.chain or 0))
     every = sorted((s for found in sightings.values() for s in found), key=lambda s: (s.first_seen, s.mac_address))
     chain_end: dict[int, datetime] = {}

@@ -57,7 +57,7 @@ def _dump(router: RouterConfig, directory: Path, *, mask: bool, include_log: boo
     shown = public_label(router) if mask else router.label
     label = re.sub(r"[^A-Za-z0-9]+", "-", shown).strip("-").lower() or router.type
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"router-dump-{label}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+    path = directory / f"router-dump-{label}-{datetime.now().astimezone().strftime('%Y%m%d-%H%M%S')}.json"
     path.write_text(json.dumps(dump, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     path.chmod(0o600)
     summary = dump["summary"]

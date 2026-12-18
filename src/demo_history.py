@@ -27,6 +27,7 @@ DEMO_ROUTER = "Demo router (simulated)"
 _HISTORY = timedelta(days=30)
 _LINE_STEP = timedelta(minutes=5)
 _WIFI_STEP = timedelta(minutes=15)
+_EPOCH = datetime(2025, 1, 1)  # noqa: DTZ001  # stored times are naive UTC
 _NODES = ("Demo hub", "Demo studio", "Demo loft")
 _WIFI_HISTORY = timedelta(days=7)
 
@@ -59,7 +60,7 @@ def extend_history(session: Session, dataset: dict[str, Any], now: datetime) -> 
         moments.append(moment)
         moment += _LINE_STEP
     moments.append(at)
-    epoch = datetime(2025, 1, 1)
+    epoch = _EPOCH
     for moment in moments:
         line = _line(moment, int((moment - epoch).total_seconds()))
         if at - moment <= timedelta(days=1):
@@ -173,7 +174,7 @@ def _wifi(session: Session, macs: list[str], start: datetime, at: datetime) -> N
                 speed_up_kbit=int(speed * 0.6),
                 via=_NODES[(index + roam) % len(_NODES)],
                 ssid="DemoNet",
-                connected_seconds=900 + index * 913 + int((seen - datetime(2025, 1, 1)).total_seconds()) % 86400,
+                connected_seconds=900 + index * 913 + int((seen - _EPOCH).total_seconds()) % 86400,
             )
             session.add(sample)
 
