@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 
 from src.history import queries
 from src.history.record import TOTAL, store_state
-from src.models import Base, LineSample, PingSample, PriorityPeriod, TrafficHour, WifiSample
+from src.models import AccessPointSample, Base, LineSample, PingSample, PriorityPeriod, TrafficHour, WifiSample
 from src.routers.status import RouterState
 from tests.test_events_router import BOX
 
@@ -210,3 +210,41 @@ def test_every_error_counter_is_charted_as_deltas(session) -> None:
     result = queries.line_history(session, BOX, 6, NOW)
     assert {name: result["totals"][name] for name in counters} == dict.fromkeys(counters, 30)
     assert all(sum(v for v in result["series"][name] if v is not None) == 30 for name in counters)
+
+
+def test_an_access_points_radios_are_charted_per_band(session) -> None:
+    def add(minutes_ago: int, band: str, channel: int, busy: int) -> None:
+        session.add(
+            AccessPointSample(
+                mac_address=MASTER,
+                source="router",
+                at=NOW - timedelta(minutes=minutes_ago),
+                band=band,
+                channel=channel,
+                width_mhz=80,
+                standards="a/n/ac/ax",
+                utilization_percent=busy,
+                stations=2,
+            )
+        )
+
+    add(50, "5", 36, 10)
+    add(10, "5", 100, 30)
+    add(10, "2.4", 6, 55)
+    session.flush()
+    result = queries.device_history(session, MASTER, 1, NOW)
+    five = next(radio for radio in result["radios"] if radio["band"] == "5")
+    assert [radio["band"] for radio in result["radios"]] == ["2.4", "5"]
+    assert five["current"]["channel"] == 100
+    assert five["current"]["generation"] == 6
+    assert [value for value in five["series"]["channel"] if value is not None] == [36, 100]
+    assert [value for value in five["series"]["utilization_percent"] if value is not None] == [10, 30]
+    assert queries.has_device_history(session, MASTER)
+
+
+def test_a_radio_not_seen_for_a_while_has_no_current_reading(session) -> None:
+    session.add(AccessPointSample(mac_address=MASTER, source="scan", at=NOW - timedelta(hours=5), band="5", channel=36))
+    session.flush()
+    [radio] = queries.device_history(session, MASTER, 24, NOW)["radios"]
+    assert radio["current"] is None
+    assert radio["last"]["channel"] == 36
