@@ -17,6 +17,69 @@ _UNKNOWN = 255
 _NO_MAC = "00:00:00:00:00:00"
 
 
+_STANDARDS = ("a", "b", "g", "n", "ac", "ax", "be")
+_GENERATION = {"be": 7, "ax": 6, "ac": 5, "n": 4}
+_SECURITY = {"WPA3PSK": "WPA3", "WPA2_WPA3_MIXED": "WPA2/WPA3", "WPA2PSK": "WPA2", "WPA3": "WPA3", "WPA2": "WPA2"}
+_SECURITY_ORDER = ("WPA3", "WPA2/WPA3", "WPA2")
+
+
+@dataclass(frozen=True)
+class WifiTraits:
+    """What a client's Wi-Fi link supports, as far as the router reports it."""
+
+    standards: str | None = None  # "a/n/ac/ax/be"
+    security: str | None = None  # "WPA3"
+    width_mhz: int | None = None
+    streams: int | None = None  # spatial streams, the "2" of 2 x 2
+    features: str | None = None  # "MLO,11k,11v"
+
+
+def wifi_generation(standards: str | None) -> int | None:
+    """The marketing number (Wi-Fi 4 to 7) of the newest standard in ``a/n/ac/ax``, if there is one."""
+    found = {_GENERATION[name] for name in (standards or "").split("/") if name in _GENERATION}
+    return max(found) if found else None
+
+
+def _traits(interface: dict[str, Any]) -> WifiTraits:
+    modes = {str(mode) for mode in interface.get("phymodes") or []}
+    standards = "/".join(name for name in _STANDARDS if name in modes) or None
+    width_text = str((interface.get("current_channel_info") or {}).get("channel_width") or "")  # "160 MHz"
+    width = whole(width_text.split()[0]) if width_text.split() else None
+    counts = [
+        whole(entry[1])
+        for key in ("supported_streams_tx", "supported_streams_rx")
+        for entry in interface.get(key) or []
+        if isinstance(entry, (list, tuple)) and len(entry) == 2
+    ]
+    streams = max((count for count in counts if count), default=None)
+    features = [
+        name
+        for name, present in (
+            ("MLO", bool(interface.get("mlo_modes"))),
+            ("11k", interface.get("11k_friendly") is True),
+            ("11v", interface.get("11v_friendly") is True),
+        )
+        if present
+    ]
+    return WifiTraits(
+        standards, _SECURITY.get(str(interface.get("security"))), width, streams, ",".join(features) or None
+    )
+
+
+def merge_traits(found: list[WifiTraits]) -> WifiTraits:
+    """One client with several links (bands): every standard and feature, the best security, the widest channel."""
+    standards = {name for item in found for name in (item.standards or "").split("/") if name}
+    features = {name for item in found for name in (item.features or "").split(",") if name}
+    security = next((name for name in _SECURITY_ORDER if any(item.security == name for item in found)), None)
+    return WifiTraits(
+        "/".join(name for name in _STANDARDS if name in standards) or None,
+        security,
+        max((item.width_mhz for item in found if item.width_mhz), default=None),
+        max((item.streams for item in found if item.streams), default=None),
+        ",".join(name for name in ("MLO", "11k", "11v") if name in features) or None,
+    )
+
+
 @dataclass(frozen=True)
 class Station:
     """A Wi-Fi client right now. ``macs`` has every address of the device, the main one first."""
@@ -30,6 +93,7 @@ class Station:
     via: str | None = None  # the repeater, if not the box itself
     ssid: str | None = None
     connected_seconds: int | None = None
+    traits: WifiTraits | None = None
 
 
 @dataclass(frozen=True)
@@ -131,7 +195,8 @@ def stations_from_mesh(topology: dict[str, Any]) -> list[Station]:
         ends = [interfaces.get(str(link.get(key)), {}) for key in ("node_interface_1_uid", "node_interface_2_uid")]
         band = next((name for end in ends if (name := _interface_band(end))), None)
         via = _node_name(access_point) if access_point.get("mesh_role") != "master" else None
-        station = Station(macs, signal, None, band, down, up, via)
+        own = next((end for end in ends if end.get("node_uid") == client.get("uid")), {})
+        station = Station(macs, signal, None, band, down, up, via, traits=_traits(own) if own else None)
         by_client.setdefault(client.get("uid"), []).append((station, max(down or 0, up or 0)))
 
     result = []
@@ -147,6 +212,9 @@ def stations_from_mesh(topology: dict[str, Any]) -> list[Station]:
                 fastest.speed_down_kbit,
                 fastest.speed_up_kbit,
                 fastest.via,
+                traits=merge_traits([station.traits for station, _ in found if station.traits])
+                if any(station.traits for station, _ in found)
+                else None,
             )
         )
     return result
@@ -175,6 +243,7 @@ def add_wifi_list(stations: list[Station], entries: list[dict[str, str]]) -> lis
                 known.speed_down_kbit,
                 known.speed_up_kbit,
                 known.via,
+                traits=known.traits,
             )
             continue
         speed = whole(entry.get("X_AVM-DE_Speed"))
