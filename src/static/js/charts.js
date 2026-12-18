@@ -17,23 +17,11 @@
 
 (() => {
     'use strict';
+    const {el} = window.NetSentryDom;
     const NS = 'http://www.w3.org/2000/svg';
     const HEIGHT = 190;
     const PAD = {top: 10, right: 12, bottom: 24, left: 62};
 
-    /**
-     * @template {keyof HTMLElementTagNameMap} K
-     * @param {K} tag
-     * @param {string} [className]
-     * @param {string} [text]
-     * @returns {HTMLElementTagNameMap[K]}
-     */
-    function html(tag, className, text) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text !== undefined) node.textContent = text;
-        return node;
-    }
     /** An SVG element whose attributes may be given as numbers (the browser turns them into text). */
     /** @typedef {SVGElement & {setAttribute(name: string, value: string | number): void}} SvgNode */
     /**
@@ -154,21 +142,21 @@
     function frame(host, spec) {
         host.replaceChildren();
         host.classList.add('chart');
-        host.append(html('h3', 'chart-title', spec.title));
-        if (spec.note) host.append(html('p', 'chart-note', spec.note));
+        host.append(el('h3', 'chart-title', spec.title));
+        if (spec.note) host.append(el('p', 'chart-note', spec.note));
         const named = spec.legend || (spec.series && spec.series.length > 1 ? spec.series : []);
         if (named.length) {
-            const legend = html('ul', 'chart-legend');
+            const legend = el('ul', 'chart-legend');
             named.forEach(series => {
-                const item = html('li');
-                const key = html('span', 'chart-key' + (series.dashed ? ' dashed' : ''));
+                const item = el('li');
+                const key = el('span', 'chart-key' + (series.dashed ? ' dashed' : ''));
                 key.style.setProperty('--key', 'var(--' + series.color + ')');
                 item.append(key, series.name);
                 legend.append(item);
             });
             host.append(legend);
         }
-        const plot = html('div', 'chart-plot');
+        const plot = el('div', 'chart-plot');
         host.append(plot);
         return plot;
     }
@@ -179,21 +167,21 @@
      * @param {boolean} open
      */
     function tableView(host, headings, rows, open) {
-        const details = html('details', 'chart-table');
-        details.append(html('summary', '', 'Show as table'));
+        const details = el('details', 'chart-table');
+        details.append(el('summary', '', 'Show as table'));
         let filled = false;
         const fill = () => {
             if (filled || !details.open) return;
             filled = true;
-            const scroll = html('div', 'chart-scroll');
-            const table = html('table');
-            const head = html('tr');
-            headings.forEach(text => head.append(html('th', '', text)));
-            table.append(html('thead'), html('tbody'));
+            const scroll = el('div', 'chart-scroll');
+            const table = el('table');
+            const head = el('tr');
+            headings.forEach(text => head.append(el('th', '', text)));
+            table.append(el('thead'), el('tbody'));
             /** @type {HTMLTableSectionElement} */ (table.tHead).append(head);
             rows().forEach(row => {
-                const line = html('tr');
-                row.forEach(text => line.append(html('td', '', text)));
+                const line = el('tr');
+                row.forEach(text => line.append(el('td', '', text)));
                 table.tBodies[0].append(line);
             });
             scroll.append(table);
@@ -214,19 +202,19 @@
         /** @type {HTMLElement | null} */
         let tip = plot.querySelector('.chart-tip');
         if (!tip) {
-            tip = html('div', 'chart-tip');
+            tip = el('div', 'chart-tip');
             tip.setAttribute('role', 'status');
             plot.append(tip);
         }
-        tip.replaceChildren(html('strong', '', title));
+        tip.replaceChildren(el('strong', '', title));
         lines.forEach(line => {
-            const row = html('div', 'chart-tip-row');
+            const row = el('div', 'chart-tip-row');
             if (line.color) {
-                const key = html('span', 'chart-key' + (line.dashed ? ' dashed' : ''));
+                const key = el('span', 'chart-key' + (line.dashed ? ' dashed' : ''));
                 key.style.setProperty('--key', 'var(--' + line.color + ')');
                 row.append(key);
             }
-            row.append(html('b', '', line.value), ' ' + line.name);
+            row.append(el('b', '', line.value), ' ' + line.name);
             tip.append(row);
         });
         tip.hidden = false;
@@ -420,7 +408,7 @@
         const plot = frame(host, spec);
         plot.style.height = HEIGHT + 'px';
         if (!spec.series.some(series => series.values.some(value => value !== null))) {
-            plot.append(html('p', 'chart-empty', spec.empty || 'No data in this period.'));
+            plot.append(el('p', 'chart-empty', spec.empty || 'No data in this period.'));
             host.stopChart = null;
             return;
         }
@@ -443,7 +431,7 @@
         const wasOpen = Boolean(host.querySelector('.chart-table[open]'));
         const plot = frame(host, spec);
         if (!spec.rows.length) {
-            plot.append(html('p', 'chart-empty', spec.empty));
+            plot.append(el('p', 'chart-empty', spec.empty));
             host.stopChart = null;
             return;
         }
@@ -503,7 +491,7 @@
         const format = formats[spec.format];
         const all = spec.values.flat().filter(value => value !== null);
         if (!all.length) {
-            plot.append(html('p', 'chart-empty', spec.empty || 'No data in this period.'));
+            plot.append(el('p', 'chart-empty', spec.empty || 'No data in this period.'));
             host.stopChart = null;
             return;
         }
@@ -594,7 +582,7 @@
         plot.style.height = HEIGHT + 'px';
         const points = /** @type {ChartPoint[]} */ (spec.points.filter(point => point.x !== null && point.y !== null)).sort((a, b) => a.x - b.x);
         if (!points.length) {
-            plot.append(html('p', 'chart-empty', spec.empty || 'No data in this period.'));
+            plot.append(el('p', 'chart-empty', spec.empty || 'No data in this period.'));
             host.stopChart = null;
             return;
         }
