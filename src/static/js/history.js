@@ -149,13 +149,16 @@
         }));
         chart('margin', {title: 'Noise margin (lowest in each interval)', format: 'db', zero: true, series: pair(s.margin_down_db, s.margin_up_db)});
         chart('attenuation', {title: 'Attenuation', format: 'db', series: pair(s.attenuation_down_db, s.attenuation_up_db)});
-        const {times, sums: [crc, exchange, fec, seconds]} = totals(line.times, s.crc_errors, s.crc_exchange, s.fec_errors, s.errored_seconds);
+        const {times, sums: [crc, exchange, fec, fecExchange, seconds, severe]} = totals(line.times, s.crc_errors, s.crc_exchange, s.fec_errors, s.fec_exchange, s.errored_seconds, s.severe_seconds);
         const per = times.length > 1 ? duration((Date.parse(times[1]) - Date.parse(times[0])) / 1000) : 'interval';
         /** @param {string} name @param {string} title @param {ChartSeries[]} series */
         const counts = (name, title, series) => chart(name, {title: `${title} per ${per}`, kind: 'bar', format: 'count', times, shade: null, series});
         counts('crc', 'CRC errors', pair(crc, exchange, ['At your router (download)', 'At the exchange (upload)']));
-        counts('fec', 'Corrected errors (FEC)', [{name: 'Corrected', values: fec, color: 'chart-down'}]);
-        counts('seconds', 'Seconds with errors', [{name: 'Seconds', values: seconds, color: 'chart-down'}]);
+        counts('fec', 'Corrected errors (FEC)', pair(fec, fecExchange, ['At your router (download)', 'At the exchange (upload)']));
+        counts('seconds', 'Seconds with errors (download)', [
+            {name: 'Seconds with errors', values: seconds, color: 'chart-down'},
+            {name: 'Seconds with many errors', values: severe, color: 'chart-up'},
+        ]);
 
         /** @type {Record<string, string>} */
         const kinds = {outage: 'Outage', reconnect: 'Reconnected', resync: 'DSL resync', restart: 'Router restarted'};

@@ -42,7 +42,7 @@ _AVERAGE = (
     "cpu_percent",
     "memory_percent",
 )
-_COUNTED = ("crc_errors", "crc_exchange", "fec_errors", "errored_seconds")
+_COUNTED = ("crc_errors", "crc_exchange", "fec_errors", "fec_exchange", "errored_seconds", "severe_seconds")
 
 
 def step_seconds(span: timedelta, minimum: int = 300) -> int:

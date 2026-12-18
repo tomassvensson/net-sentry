@@ -140,7 +140,9 @@ def _line(at: datetime, seconds: int) -> LineSample:
     line.crc_errors = seconds // 1700
     line.crc_exchange = seconds // 4100
     line.fec_errors = seconds // 13
+    line.fec_exchange = seconds // 21
     line.errored_seconds = seconds // 5200
+    line.severe_seconds = seconds // 61000
     line.retrains = resyncs
     line.connection_uptime = seconds % (6 * 86400)
     line.used_down_bps = down

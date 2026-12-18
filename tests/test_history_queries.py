@@ -201,3 +201,12 @@ def test_router_latency_and_how_it_compares_with_ping(session) -> None:
     assert (latency["ratio_to_ping"], latency["compared"]) == (2000.0, 2)  # 3000 / 3 ms and 10000 / 5 ms
     nothing = queries.device_history(session, REPEATER, 6, NOW)["router_latency"]
     assert (nothing["current"], nothing["ratio_to_ping"]) == (None, None)
+
+
+def test_every_error_counter_is_charted_as_deltas(session) -> None:
+    counters = ("crc_errors", "crc_exchange", "fec_errors", "fec_exchange", "errored_seconds", "severe_seconds")
+    for ago, base in ((14, 100), (13, 130)):
+        sample(session, ago, online=True, **{name: base + index for index, name in enumerate(counters)})
+    result = queries.line_history(session, BOX, 6, NOW)
+    assert {name: result["totals"][name] for name in counters} == dict.fromkeys(counters, 30)
+    assert all(sum(v for v in result["series"][name] if v is not None) == 30 for name in counters)
