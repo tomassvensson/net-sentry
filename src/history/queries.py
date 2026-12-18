@@ -22,6 +22,7 @@ from src.models import (
     WifiSample,
 )
 from src.presence_calendar import as_naive_utc, as_utc
+from src.routers.stations import wifi_generation
 
 RANGES = (6, 24, 168, 720, 2160)  # hours
 CURRENT_FOR = timedelta(minutes=15)
@@ -513,6 +514,12 @@ def wifi_reading(sample: WifiSample) -> dict[str, Any]:
         "via": sample.via,
         "ssid": sample.ssid,
         "connected_seconds": sample.connected_seconds,
+        "standards": sample.standards,
+        "generation": wifi_generation(sample.standards),
+        "security": sample.security,
+        "width_mhz": sample.width_mhz,
+        "streams": sample.streams,
+        "features": sample.features,
     }
 
 

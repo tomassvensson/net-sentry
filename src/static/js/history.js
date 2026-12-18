@@ -28,7 +28,7 @@
  * @typedef {object} DeviceData
  * @property {string[]} times
  * @property {Record<string, Series>} series
- * @property {null | {signal_dbm: number | null, strength_percent: number | null, band?: string | null, via?: string | null, ssid?: string | null, speed_down_kbit: number | null, speed_up_kbit: number | null, connected_seconds?: number | null}} current
+ * @property {null | {signal_dbm: number | null, strength_percent: number | null, band?: string | null, via?: string | null, ssid?: string | null, speed_down_kbit: number | null, speed_up_kbit: number | null, connected_seconds?: number | null, standards?: string | null, generation?: number | null, security?: string | null, width_mhz?: number | null, streams?: number | null, features?: string | null}} current
  * @property {{signal_dbm: number, at: string} | null} probe
  * @property {{down_bytes: number | null, up_bytes: number | null, hourly: HourlyTraffic}} traffic
  * @property {PingData} ping
@@ -313,6 +313,10 @@
         tile(root, 'speed', now ? speed(now.speed_down_kbit) + ' / ' + speed(now.speed_up_kbit) : '–', 'link rate, down / up');
         const connection = now?.connected_seconds == null ? '' : 'connected for ' + duration(now.connected_seconds);
         tile(root, 'access-point', now?.via || '–', [now?.ssid, connection].filter(Boolean).join(', '));
+        const standard = now?.generation ? 'Wi-Fi ' + now.generation : (now?.standards ? '802.11 ' + now.standards : '–');
+        tile(root, 'standard', standard, [now?.generation && now.standards && '802.11 ' + now.standards, now?.width_mhz && now.width_mhz + ' MHz',
+            now?.streams && now.streams + ' × ' + now.streams].filter(Boolean).join(', '));
+        tile(root, 'security', now?.security || '–', (now?.features || '').split(',').filter(Boolean).join(', '));
         const used = data.traffic;
         tile(root, 'traffic', used.down_bytes === null ? '–' : formats.bytes(used.down_bytes) + ' / ' + formats.bytes(/** @type {number} */ (used.up_bytes)), 'down / up in this period');
         chart('signal', hasDbm ?

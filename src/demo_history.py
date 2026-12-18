@@ -29,6 +29,11 @@ _LINE_STEP = timedelta(minutes=5)
 _WIFI_STEP = timedelta(minutes=15)
 _EPOCH = datetime(2025, 1, 1)  # noqa: DTZ001  # stored times are naive UTC
 _NODES = ("Demo hub", "Demo studio", "Demo loft")
+_DEMO_WIFI: tuple[dict[str, object], ...] = (
+    {"standards": "a/n/ac/ax/be", "security": "WPA3", "width_mhz": 160, "streams": 2, "features": "MLO,11k,11v"},
+    {"standards": "a/n/ac/ax", "security": "WPA2/WPA3", "width_mhz": 80, "streams": 2, "features": "11k,11v"},
+    {"standards": "g/n", "security": "WPA2", "width_mhz": 20, "streams": 1, "features": None},
+)
 _WIFI_HISTORY = timedelta(days=7)
 
 
@@ -177,6 +182,7 @@ def _wifi(session: Session, macs: list[str], start: datetime, at: datetime) -> N
                 via=_NODES[(index + roam) % len(_NODES)],
                 ssid="DemoNet",
                 connected_seconds=900 + index * 913 + int((seen - _EPOCH).total_seconds()) % 86400,
+                **_DEMO_WIFI[index % len(_DEMO_WIFI)],
             )
             session.add(sample)
 
