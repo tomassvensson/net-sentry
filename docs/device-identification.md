@@ -175,7 +175,11 @@ again after a merge.
 ## Inspect a BLE device you own
 
 Choose the most recently seen Bluetooth address on the dashboard. On its detail
-page, confirm permission and click **Inspect BLE device**. This option requires
+page, confirm permission and click **Inspect BLE device**. The confirmation is remembered for
+that device: the box is ticked next time, and unticking it brings the question back. In the device
+table, select devices and use **Allow inspection** or **Ask before inspecting** to set it for many at
+once. If nobody else's devices are in range, `scan.ble_inspection_allowed_by_default: true` in the
+config file counts every device without its own decision as allowed. This option requires
 a stored BLE advertisement, an enabled BLE scanner and a live, unmerged record.
 It is unavailable in the synthetic demo. A rotating address can go out of range
 even when the same name is visible under a different address.

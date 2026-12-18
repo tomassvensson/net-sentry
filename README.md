@@ -167,6 +167,7 @@ scan:
   wifi_enabled: true
   bluetooth_enabled: false
   ble_enabled: true
+  ble_inspection_allowed_by_default: false  # true: no confirmation before reading a device over Bluetooth
   arp_enabled: true
   snmp_enabled: false
   monitor_mode_enabled: false
