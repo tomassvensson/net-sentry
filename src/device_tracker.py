@@ -13,11 +13,14 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from src.ap_samples import ApReading, security_label, short_band, store_readings
 from src.ble_metadata import merge_metadata
 from src.bluetooth_scanner import BluetoothDevice
 from src.config import BluetoothMergeConfig
 from src.models import Device, VisibilityWindow
 from src.network_discovery import NetworkDevice
+from src.presence_calendar import as_naive_utc, as_utc
+from src.routers.stations import frequency_band
 from src.wifi_scanner import WifiNetwork
 
 logger = logging.getLogger(__name__)
@@ -213,7 +216,31 @@ def track_wifi_scan(
         if is_new and device.reconnect_count is not None:
             device.reconnect_count += 1
         results.append((device, window, previous_last_seen))
+    store_scan_readings(session, networks)
     return results
+
+
+def store_scan_readings(session: Session, networks: list[WifiNetwork]) -> None:
+    """Keep what the scan saw of each access point (width, standards, load, signal) as history."""
+    readings = [
+        ApReading(
+            network.bssid,
+            short_band(frequency_band(network.frequency_mhz, network.channel)),
+            network.channel or None,
+            network.width_mhz,
+            network.standards,
+            security_label(network.authentication, network.encryption),
+            network.features,
+            None,
+            round(network.signal_dbm) if network.signal_dbm is not None else None,
+            None,
+            network.utilization_percent,
+            network.stations,
+        )
+        for network in networks
+    ]
+    if readings:
+        store_readings(session, readings, "scan", as_naive_utc(as_utc(max(network.scan_time for network in networks))))
 
 
 def track_bluetooth_scan(
