@@ -1,6 +1,7 @@
 /* Presence calendar: one row per week (local time, Monday first), coloured by presence state. */
 (() => {
     'use strict';
+    const {el} = window.NetSentryDom;
     const foundRoot = document.getElementById('presence-calendar');
     if (!foundRoot) return;
     const root = foundRoot;  // not null inside the functions below, too
@@ -67,19 +68,6 @@
         if (minutes < 1) return '< 1 min';
         const d = Math.floor(minutes / 1440), h = Math.floor((minutes % 1440) / 60), m = minutes % 60;
         return [d && d + 'd', h && h + 'h', m && !d && m + 'm'].filter(Boolean).join(' ');
-    }
-    /**
-     * @template {keyof HTMLElementTagNameMap} K
-     * @param {K} tag
-     * @param {string} [className]
-     * @param {string} [text]
-     * @returns {HTMLElementTagNameMap[K]}
-     */
-    function el(tag, className, text) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text !== undefined) node.textContent = text;
-        return node;
     }
 
     function headerRow() {
