@@ -799,11 +799,13 @@ def test_full_port_scan_shows_progress_and_result(page: Page, base_url: str) -> 
 
     page.route("**/api/v1/port-scan*", handle)
     page.goto(f"{base_url}/devices/{mac}")
-    page.once("dialog", lambda dialog: dialog.dismiss())
     page.get_by_role("button", name="Full port scan").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("65,535 TCP ports")  # one dialog: the warning comes with the question
+    dialog.get_by_role("button", name="Cancel", exact=True).click()
     expect(page.locator("#port-scan-status")).to_have_text("")  # cancelled at the confirmation
-    page.once("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name="Full port scan").click()
+    dialog.get_by_role("button", name=re.compile(r"^(Scan|Replace)$")).click()
     expect(page.locator("#port-scan-status")).to_contain_text("TCP ports checked, 2 open so far")
     expect(page.locator("#port-scan-status")).to_contain_text(
         "Full port scan finished: all 65,535 TCP ports checked, 2 open.", timeout=15000

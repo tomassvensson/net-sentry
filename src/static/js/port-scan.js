@@ -75,12 +75,15 @@
         const button = /** @type {HTMLElement | null} */ (/** @type {Element} */ (event.target).closest('[data-port-scan]'));
         if (!button || active) return;
         const full = button.dataset.full === '1';
-        if (full && !window.confirm('Scan all 65,535 TCP ports of this device?\n\nThis usually takes 1–5 minutes, sends a lot of connection attempts and may trigger security alerts on the device or network.')) return;
         // Only a device with ports on record can lose any; a scan of many devices may include some.
         const mac = button.dataset.portScan;
         let mode = 'replace';
-        if (!mac || button.dataset.known === '1') {
-            const choice = await window.NetSentryPortMode.ask(mac ? 'this device' : 'the devices');
+        const asksWhich = !mac || button.dataset.known === '1';
+        if (asksWhich || full) {
+            const choice = await window.NetSentryPortMode.ask(mac ? 'this device' : 'the devices', {
+                choose: asksWhich,
+                warning: full ? 'A full scan checks all 65,535 TCP ports. It usually takes 1–5 minutes, sends a lot of connection attempts and may trigger security alerts on the device or network.' : undefined,
+            });
             if (!choice) return;
             mode = choice;
         }

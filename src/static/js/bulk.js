@@ -92,7 +92,6 @@
     /** @type {Record<string, (n: number) => string>} */
     const confirms = {
         delete: n => `Delete ${plural(n, 'device')} with all their history?\n\nSightings, addresses, ping and Wi-Fi history, traffic, notifications and settings are removed. A device that is still around is added again as a new device at the next scan.`,
-        full_port_scan: n => `Scan all 65,535 TCP ports of ${plural(n, 'device')}, one after the other?\n\nThis takes about 1–5 minutes per device, sends a lot of connection attempts and may trigger security alerts.`,
         ble_inspection: n => `Connect to the selected Bluetooth LE devices, one after the other, and read their name, model, firmware and battery?\n\nOnly continue if you own these devices or may inspect them; this is remembered for them. Each takes up to 30 seconds; the readings are not saved. Devices without a BLE advertisement are skipped (${plural(n, 'device')} selected).`,
         inspection_allow: n => `Remember that you own the selected Bluetooth devices or may inspect them (${plural(n, 'device')} selected)?\n\nInspecting them then starts without asking. Devices that are not Bluetooth are left as they are.`,
     };
@@ -116,7 +115,11 @@
         if (confirms[action] && askFirst && !window.confirm(confirms[action](n))) return;
         let ports = 'replace';
         if (action === 'port_scan' || action === 'full_port_scan') {
-            const choice = await window.NetSentryPortMode.ask(plural(n, 'selected device'));
+            const choice = await window.NetSentryPortMode.ask(plural(n, 'selected device'), {
+                warning: action === 'full_port_scan'
+                    ? 'A full scan checks all 65,535 TCP ports of each device, one after the other. It takes about 1–5 minutes per device, sends a lot of connection attempts and may trigger security alerts.'
+                    : undefined,
+            });
             if (!choice) return;
             ports = choice;
         }

@@ -27,7 +27,7 @@ interface NetSentryDom {
 
 interface NetSentryPortMode {
     /** Asks whether a port scan merges into or replaces the stored open ports; null when cancelled. */
-    ask(subject: string): Promise<'merge' | 'replace' | null>;
+    ask(subject: string, options?: {warning?: string; choose?: boolean}): Promise<'merge' | 'replace' | null>;
 }
 
 interface NetSentryCharts {
