@@ -456,8 +456,10 @@ def load_config(config_path: str | None = None) -> AppConfig:
                 raw = yaml.safe_load(f) or {}
             config = _parse_raw_config(raw)
             logger.info("Configuration loaded from %s", path)
-        except Exception:
-            logger.exception("Failed to load config from %s, using defaults.", path)
+        except Exception as exc:
+            # Falling back to defaults would drop auth, the whitelist and the alert rules without anyone noticing.
+            logger.exception("Failed to load config from %s.", path)
+            raise ValueError(f"Invalid configuration file {path}: {exc}") from exc
     else:
         logger.debug("No config file at %s, using defaults.", path)
 
@@ -813,7 +815,12 @@ def _env_bool(name: str, legacy_name: str | None = None) -> bool | None:
         value = os.environ.get(legacy_name)
     if value is None:
         return None
-    return value.lower() in ("1", "true", "yes", "on")
+    text = value.strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off", ""):
+        return False
+    raise ValueError(f"{name} must be true or false, not {value!r}")
 
 
 def _apply_env_overrides(config: AppConfig) -> AppConfig:  # noqa: PLR0912  # legacy: split when next touched
