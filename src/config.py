@@ -35,6 +35,7 @@ class ScanConfig:
     linux_nearby_enabled: bool = False
     linux_nearby_interface: str = ""
     ble_enabled: bool = True
+    ble_inspection_allowed_by_default: bool = False
     ble_scanning_mode: Literal["active", "passive"] = "passive"
     arp_enabled: bool = True
     network_ping_enabled: bool = True
@@ -542,6 +543,10 @@ def _parse_raw_config(raw: dict[str, Any]) -> AppConfig:
             linux_nearby_enabled=s.get("linux_nearby_enabled") is True,
             linux_nearby_interface=str(s.get("linux_nearby_interface") or "").strip(),
             ble_enabled=s.get("ble_enabled", config.scan.ble_enabled),
+            ble_inspection_allowed_by_default=s.get(
+                "ble_inspection_allowed_by_default", config.scan.ble_inspection_allowed_by_default
+            )
+            is True,
             arp_enabled=s.get("arp_enabled", config.scan.arp_enabled),
             network_ping_enabled=s.get("network_ping_enabled", config.scan.network_ping_enabled),
             mdns_enabled=s.get("mdns_enabled", config.scan.mdns_enabled),

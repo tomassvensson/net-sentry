@@ -28,6 +28,9 @@ scan:
   linux_nearby_interface: ""  # The wifi-p2p device in nmcli device status
   windows_nearby_enabled: false # Windows WCN and Wi-Fi Direct watching
   ble_enabled: true         # BLE scanning on Linux (BlueZ) and Windows via bleak
+  # Treat every device as one you own or may inspect, so "Read device information" needs no confirmation
+  # (a device can still be set to "ask first"). Only turn this on where nobody else's devices are in range.
+  ble_inspection_allowed_by_default: false
   arp_enabled: true
   network_ping_enabled: true # One ICMP echo per discovered IPv4 host per scan cycle
   mdns_enabled: true

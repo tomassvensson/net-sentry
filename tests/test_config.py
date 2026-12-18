@@ -438,3 +438,10 @@ class TestJwtSecretPrivacy:
             load_config(str(path))
         assert path.read_text(encoding="utf-8") == original
         assert list(tmp_path.iterdir()) == [path]
+
+
+def test_ble_inspection_allowed_by_default_setting(tmp_path) -> None:
+    path = tmp_path / "config.yaml"
+    assert load_config(str(path)).scan.ble_inspection_allowed_by_default is False
+    path.write_text("scan:\n  ble_inspection_allowed_by_default: true\n", encoding="utf-8")
+    assert load_config(str(path)).scan.ble_inspection_allowed_by_default is True

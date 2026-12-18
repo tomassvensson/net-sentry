@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, DateTime, Float, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -36,6 +36,9 @@ class Device(Base):
     observations: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     preferences: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     ble_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # Permission to read this device over Bluetooth: True = remembered, False = ask each time, None = use the
+    # scan.ble_inspection_allowed_by_default setting.
+    inspection_allowed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     ping_rtt_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
     ping_rtt_upper_bound: Mapped[bool | None] = mapped_column(nullable=True)
     ping_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
