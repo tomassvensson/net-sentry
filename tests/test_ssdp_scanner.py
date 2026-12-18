@@ -36,7 +36,7 @@ class TestSsdpDevice:
 class TestParseSsdpResponse:
     """Tests for SSDP response parsing."""
 
-    @patch("src.ssdp_scanner._arp_lookup_mac", return_value="AA:BB:CC:DD:EE:FF")
+    @patch("src.ssdp_scanner.arp_lookup_mac", return_value="AA:BB:CC:DD:EE:FF")
     @patch("src.ssdp_scanner.lookup_vendor", return_value="TestVendor")
     @patch("src.ssdp_scanner.is_randomized_mac", return_value=False)
     @pytest.mark.timeout(30)
@@ -55,7 +55,7 @@ class TestParseSsdpResponse:
         assert device.mac_address == "AA:BB:CC:DD:EE:FF"
         assert device.vendor == "TestVendor"
 
-    @patch("src.ssdp_scanner._arp_lookup_mac", return_value="")
+    @patch("src.ssdp_scanner.arp_lookup_mac", return_value="")
     @pytest.mark.timeout(30)
     def test_no_mac_found(self, mock_arp) -> None:
         response = "HTTP/1.1 200 OK\r\nSERVER: Test/1.0\r\n"
@@ -64,7 +64,7 @@ class TestParseSsdpResponse:
         assert device.mac_address == ""
         assert device.vendor is None
 
-    @patch("src.ssdp_scanner._arp_lookup_mac", return_value="")
+    @patch("src.ssdp_scanner.arp_lookup_mac", return_value="")
     @pytest.mark.timeout(30)
     def test_empty_response(self, mock_arp) -> None:
         device = _parse_ssdp_response("192.168.1.1", "")
@@ -96,36 +96,3 @@ class TestScanSsdpDevices:
 
         result = scan_ssdp_devices(timeout=0.1)
         assert result == []
-
-
-class TestArpLookupMac:
-    """Tests for SSDP _arp_lookup_mac."""
-
-    @patch("subprocess.run")
-    @pytest.mark.timeout(30)
-    def test_found_mac(self, mock_run) -> None:
-        from src.ssdp_scanner import _arp_lookup_mac
-
-        mock_run.return_value = MagicMock(
-            returncode=0,
-            stdout="  192.168.1.10  aa-bb-cc-dd-ee-ff  dynamic",
-        )
-        result = _arp_lookup_mac("192.168.1.10")
-        assert result == "AA:BB:CC:DD:EE:FF"
-
-    @patch("subprocess.run")
-    @pytest.mark.timeout(30)
-    def test_not_found(self, mock_run) -> None:
-        from src.ssdp_scanner import _arp_lookup_mac
-
-        mock_run.return_value = MagicMock(returncode=1, stdout="")
-        result = _arp_lookup_mac("192.168.1.10")
-        assert result == ""
-
-    @patch("subprocess.run", side_effect=Exception("fail"))
-    @pytest.mark.timeout(30)
-    def test_exception(self, mock_run) -> None:
-        from src.ssdp_scanner import _arp_lookup_mac
-
-        result = _arp_lookup_mac("192.168.1.10")
-        assert result == ""

@@ -107,7 +107,7 @@ class TestMulticastInterfaces:
         with (
             patch("src.ssdp_scanner.multicast_interface_addresses", return_value=["10.8.0.6", "192.168.0.23"]),
             patch("src.ssdp_scanner.open_multicast_socket", side_effect=[vpn, lan]),
-            patch("src.ssdp_scanner._arp_lookup_mac", return_value=""),
+            patch("src.ssdp_scanner.arp_lookup_mac", return_value=""),
         ):
             devices = scan_ssdp_devices(timeout=0.01)
         assert [device.ip_address for device in devices] == ["192.168.0.49"]

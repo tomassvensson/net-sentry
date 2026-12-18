@@ -7,7 +7,6 @@ import pytest
 
 from src.mdns_scanner import (
     MdnsDevice,
-    _arp_lookup_mac,
     _build_devices_from_records,
     _build_ptr_query,
     _create_mdns_socket,
@@ -176,36 +175,6 @@ class TestParseDnsRecords:
         assert isinstance(result, list)
 
 
-class TestArpLookupMac:
-    """Tests for _arp_lookup_mac."""
-
-    @pytest.mark.timeout(10)
-    @patch("subprocess.run")
-    @pytest.mark.timeout(30)
-    def test_found_mac(self, mock_run) -> None:
-        mock_run.return_value = MagicMock(
-            returncode=0,
-            stdout="  192.168.1.10  aa-bb-cc-dd-ee-ff  dynamic",
-        )
-        result = _arp_lookup_mac("192.168.1.10")
-        assert result == "AA:BB:CC:DD:EE:FF"
-
-    @pytest.mark.timeout(10)
-    @patch("subprocess.run")
-    @pytest.mark.timeout(30)
-    def test_not_found(self, mock_run) -> None:
-        mock_run.return_value = MagicMock(returncode=1, stdout="")
-        result = _arp_lookup_mac("192.168.1.10")
-        assert result == ""
-
-    @pytest.mark.timeout(10)
-    @patch("subprocess.run", side_effect=OSError("command not found"))
-    @pytest.mark.timeout(30)
-    def test_command_failure(self, _mock_run) -> None:
-        result = _arp_lookup_mac("192.168.1.10")
-        assert result == ""
-
-
 class TestCreateMdnsSocket:
     """Tests for _create_mdns_socket."""
 
@@ -256,7 +225,7 @@ class TestBuildDevicesFromRecords:
     @pytest.mark.timeout(5)
     @patch("src.mdns_scanner.lookup_vendor", return_value="Acme")
     @patch("src.mdns_scanner.is_randomized_mac", return_value=False)
-    @patch("src.mdns_scanner._arp_lookup_mac", return_value="AA:BB:CC:DD:EE:FF")
+    @patch("src.mdns_scanner.arp_lookup_mac", return_value="AA:BB:CC:DD:EE:FF")
     @pytest.mark.timeout(30)
     def test_resolves_device(self, _m_arp, _m_rand, _m_vendor) -> None:
         records = [
@@ -276,7 +245,7 @@ class TestBuildDevicesFromRecords:
             {"type": 33, "name": "inst._http._tcp.local.", "target": "myhost.local.", "port": 80},
             {"type": 1, "name": "myhost.local.", "address": "192.168.1.50"},
         ]
-        with patch("src.mdns_scanner._arp_lookup_mac", return_value="AA:BB:CC:DD:EE:FF"):
+        with patch("src.mdns_scanner.arp_lookup_mac", return_value="AA:BB:CC:DD:EE:FF"):
             result = _build_devices_from_records(records, ["inst._http._tcp.local."], seen)
         assert result == []
 
@@ -298,7 +267,7 @@ class TestResolveInstance:
     @pytest.mark.timeout(5)
     @patch("src.mdns_scanner.lookup_vendor", return_value=None)
     @patch("src.mdns_scanner.is_randomized_mac", return_value=False)
-    @patch("src.mdns_scanner._arp_lookup_mac", return_value="")
+    @patch("src.mdns_scanner.arp_lookup_mac", return_value="")
     @pytest.mark.timeout(30)
     def test_resolves_with_minimal_data(self, _m_arp, _m_rand, _m_vendor) -> None:
         srv_by_name = {"inst._http._tcp.local.": {"target": "myhost.local.", "port": 80}}
