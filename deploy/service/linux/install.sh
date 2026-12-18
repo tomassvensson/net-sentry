@@ -41,7 +41,7 @@ if [[ -z "$UV" && -n "${SUDO_USER:-}" ]]; then
 fi
 [[ -x "$UV" ]] || { echo "uv not found; install it (https://docs.astral.sh/uv/) or pass UV=/path/to/uv." >&2; exit 1; }
 
-if ss -ltnH "sport = :$PORT" 2>/dev/null | grep -q . && ! systemctl is-active --quiet "$SERVICE"; then
+if [[ -n "$(ss -ltnH "sport = :$PORT" 2>/dev/null)" ]] && ! systemctl is-active --quiet "$SERVICE"; then
     echo "Port $PORT is already in use by another program; choose another with --port." >&2
     exit 1
 fi
