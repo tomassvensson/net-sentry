@@ -349,6 +349,35 @@ def test_port_scan_asks_whether_to_merge_or_replace_and_can_be_cancelled(page: P
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+@pytest.mark.parametrize("full", [False, True])
+def test_udp_scan_buttons_of_a_device_start_a_udp_scan(page: Page, base_url: str, full: bool) -> None:
+    mac = "02:E2:E0:00:00:5B" if full else "02:E2:E0:00:00:5A"
+    _seed_presence(mac, "UDP scan device")
+    sent: list[str] = []
+
+    def handle(route):
+        if route.request.method == "POST":
+            sent.append(route.request.url)
+            route.fulfill(status=202, json={"state": "running", "total": 1, "completed": 0, "failed": 0, "udp": True})
+        else:
+            state = "running" if sent else "idle"
+            route.fulfill(json={"state": state, "total": 1, "completed": 0, "failed": 0, "udp": True})
+
+    page.route(re.compile(r".*/api/v1/port-scan(\?.*)?$"), handle)
+    page.goto(f"{base_url}/devices/{mac}")
+    expect(page.get_by_role("heading", name="UDP ports")).to_be_visible()
+    page.get_by_role("button", name="Full UDP scan" if full else "Scan UDP ports").click()
+    if full:
+        dialog = page.get_by_role("dialog")
+        expect(dialog).to_contain_text("65,535 UDP ports")
+        dialog.get_by_role("button", name="Scan", exact=True).click()
+    expect(page.locator("#port-scan-status")).to_contain_text("UDP")
+    assert "udp=true" in sent[0]
+    assert ("full=true" in sent[0]) is full
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_manual_scan_error_visible(page: Page, base_url: str) -> None:
     """A refused scan leaves the control available and explains the error."""
 

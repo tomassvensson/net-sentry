@@ -7,6 +7,8 @@
         <button type="button" class="btn" data-bulk="unhide" title="Show hidden devices in the table again"{% if not device_filter.hidden %} hidden{% endif %}>Show again</button>
         <button type="button" class="btn" data-bulk="port_scan" title="Scan the configured TCP ports of devices with an IP address">Scan ports</button>
         <button type="button" class="btn" data-bulk="full_port_scan" title="Scan all 65,535 TCP ports, one device after the other">Full port scan</button>
+        <button type="button" class="btn" data-bulk="udp_scan" title="Probe the configured UDP ports (DNS, NTP, SNMP, SSDP, mDNS, …) of devices with an IP address">Scan UDP</button>
+        <button type="button" class="btn" data-bulk="full_udp_scan" title="Probe all 65,535 UDP ports, one device after the other; only ports that answer are listed">Full UDP scan</button>
         <button type="button" class="btn" data-bulk="merge_review" hidden title="Compare selected Bluetooth records before choosing which to merge">Review Bluetooth merge</button>
         <button type="button" class="btn" data-bulk="ble_inspection" title="Read name, model, firmware and battery from Bluetooth LE devices; the readings are not saved">Bluetooth inspection</button>
         <button type="button" class="btn" data-bulk="inspection_allow" title="Remember that you own the selected Bluetooth devices or may inspect them, so inspecting them does not ask again">Allow inspection</button>

@@ -36,16 +36,17 @@
             if (progressError && !initiated && job.state !== 'running') show('');
             progressError = null;
             const wasActive = active;
+            const proto = job.udp ? 'UDP' : 'TCP';
             active = job.state === 'running';
             disableButtons(active);
             if (active) {
                 initiated = true;
                 if (job.full) {
                     const which = job.total > 1 ? ', device ' + Math.min(job.completed + 1, job.total) + ' of ' + job.total : '';
-                    show('Full port scan' + which + ': ' + job.ports_done.toLocaleString() + ' / ' + job.ports_total.toLocaleString()
-                        + ' TCP ports checked, ' + job.open_found + ' open so far.');
+                    show((job.udp ? 'Full UDP scan' : 'Full port scan') + which + ': ' + job.ports_done.toLocaleString() + ' / ' + job.ports_total.toLocaleString()
+                        + ' ' + proto + ' ports checked, ' + job.open_found + (job.udp ? ' answered so far.' : ' open so far.'));
                 } else {
-                    show('Scanning TCP ports: ' + job.completed + '/' + job.total + ' devices processed.');
+                    show('Scanning ' + proto + ' ports: ' + job.completed + '/' + job.total + ' devices processed.');
                 }
             } else if (initiated || wasActive) {
                 const waiting = job.deferred || 0;
@@ -54,13 +55,13 @@
                 if (job.failed) result += ' ' + job.failed + ' failed.';
                 if (waiting) result += ' ' + waiting + ' waiting for device. The collector will retry automatically.';
                 if (job.full && job.total > 1) {
-                    result = 'Full port scan finished: ' + scanned + ' of ' + job.total + ' devices scanned, ' + job.open_found + ' open ports found.';
+                    result = (job.udp ? 'Full UDP scan' : 'Full port scan') + ' finished: ' + scanned + ' of ' + job.total + ' devices scanned, ' + job.open_found + (job.udp ? ' ports answered.' : ' open ports found.');
                     if (job.failed) result += ' ' + job.failed + ' failed.';
                     if (waiting) result += ' ' + waiting + ' did not respond.';
                 } else if (job.full) {
-                    result = job.deferred ? 'Full port scan not run: the device did not respond.'
-                        : job.failed ? 'Full port scan failed.'
-                        : 'Full port scan finished: all ' + job.ports_total.toLocaleString() + ' TCP ports checked, ' + job.open_found + ' open.';
+                    result = job.deferred ? 'Full ' + (job.udp ? 'UDP' : 'port') + ' scan not run: the device did not respond.'
+                        : job.failed ? 'Full ' + (job.udp ? 'UDP' : 'port') + ' scan failed.'
+                        : (job.udp ? 'Full UDP scan' : 'Full port scan') + ' finished: all ' + job.ports_total.toLocaleString() + ' ' + proto + ' ports checked, ' + job.open_found + (job.udp ? ' answered.' : ' open.');
                 }
                 sessionStorage.setItem('port-scan-result', result);
                 initiated = false;
@@ -75,6 +76,7 @@
         const button = /** @type {HTMLElement | null} */ (/** @type {Element} */ (event.target).closest('[data-port-scan]'));
         if (!button || active) return;
         const full = button.dataset.full === '1';
+        const udp = button.dataset.udp === '1';
         // Only a device with ports on record can lose any; a scan of many devices may include some.
         const mac = button.dataset.portScan;
         let mode = 'replace';
@@ -82,7 +84,9 @@
         if (asksWhich || full) {
             const choice = await window.NetSentryPortMode.ask(mac ? 'this device' : 'the devices', {
                 choose: asksWhich,
-                warning: full ? 'A full scan checks all 65,535 TCP ports. It usually takes 1–5 minutes, sends a lot of connection attempts and may trigger security alerts on the device or network.' : undefined,
+                warning: full ? (udp
+                    ? 'A full UDP scan sends a probe to all 65,535 UDP ports. It takes a few minutes, longer when the device limits its replies, and may trigger security alerts. Ports that stay silent cannot be told from firewalled ones, so only ports that answer are listed.'
+                    : 'A full scan checks all 65,535 TCP ports. It usually takes 1–5 minutes, sends a lot of connection attempts and may trigger security alerts on the device or network.') : undefined,
             });
             if (!choice) return;
             mode = choice;
@@ -90,14 +94,15 @@
         active = true;
         disableButtons(true);
         lastShown = null;  // a new attempt shows even the same text again
-        show(full ? 'Starting full port scan…' : 'Starting TCP port scan…');
+        show(full ? (udp ? 'Starting full UDP scan…' : 'Starting full port scan…') : (udp ? 'Starting UDP scan…' : 'Starting TCP port scan…'));
         try {
             const query = new URLSearchParams();
             if (mac) query.set('mac_address', mac);
             if (full) query.set('full', 'true');
+            if (udp) query.set('udp', 'true');
             query.set('mode', mode);
             const url = '/api/v1/port-scan?' + query;
-            await NetSentryRequests.fetchJson(full ? 'Start full port scan' : mac ? 'Start device port scan' : 'Start all-device port scan', url, {method: 'POST'});
+            await NetSentryRequests.fetchJson(udp ? 'Start UDP scan' : full ? 'Start full port scan' : mac ? 'Start device port scan' : 'Start all-device port scan', url, {method: 'POST'});
             initiated = true;
             await poll();
         } catch (error) {

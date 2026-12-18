@@ -114,11 +114,13 @@
         const askFirst = action === 'ble_inspection' ? allMatching || [...selected].some(([mac, kind]) => kind === 'bluetooth' && !allowed.has(mac)) : true;
         if (confirms[action] && askFirst && !window.confirm(confirms[action](n))) return;
         let ports = 'replace';
-        if (action === 'port_scan' || action === 'full_port_scan') {
+        if (['port_scan', 'full_port_scan', 'udp_scan', 'full_udp_scan'].includes(action)) {
             const choice = await window.NetSentryPortMode.ask(plural(n, 'selected device'), {
                 warning: action === 'full_port_scan'
                     ? 'A full scan checks all 65,535 TCP ports of each device, one after the other. It takes about 1–5 minutes per device, sends a lot of connection attempts and may trigger security alerts.'
-                    : undefined,
+                    : action === 'full_udp_scan'
+                        ? 'A full UDP scan probes all 65,535 UDP ports of each device, one after the other. It takes a few minutes per device, longer when a device limits its replies, and may trigger security alerts. Only ports that answer are listed.'
+                        : undefined,
             });
             if (!choice) return;
             ports = choice;
