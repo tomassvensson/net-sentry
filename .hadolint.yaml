@@ -1,0 +1,5 @@
+ignored:
+  # Pinning every apt package would break the image build whenever Debian rotates a point release.
+  - DL3008
+  # USER net-sentry is created in this Dockerfile, so the name always resolves.
+  - DL3066

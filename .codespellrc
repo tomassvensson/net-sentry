@@ -1,0 +1,5 @@
+[codespell]
+skip = *.min.js,*.lock,package-lock.json,*.csv,*.svg,*.db,*oui*,node_modules,.venv,.git,build,*.egg-info,.mypy_cache,.ruff_cache
+# offen/adresse: German words in the router and Wi-Fi tests; ue: the "ue" in "u-umlaut" SSID docs;
+# pasword: a deliberate typo the config-validation test feeds in; unparseable: accepted spelling.
+ignore-words-list = offen,adresse,ue,pasword,unparseable

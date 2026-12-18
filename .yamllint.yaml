@@ -1,0 +1,13 @@
+extends: relaxed
+
+ignore: |
+  node_modules/
+  .venv/
+  uv.lock
+
+rules:
+  line-length:
+    max: 160
+  # GitHub Actions use `on:` as a key.
+  truthy:
+    check-keys: false
