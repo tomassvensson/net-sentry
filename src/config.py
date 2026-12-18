@@ -119,6 +119,9 @@ class PortScanConfig:
     udp_retries: int = 1  # Extra attempts for a silent port of the shortlist.
     full_udp_timeout_seconds: float = 0.5  # Per-port timeout of the full UDP scan (all 65,535 ports).
     full_udp_workers: int = 256
+    # "Identify services": what answers on each open TCP port (src/service_probe.py).
+    probe_timeout_seconds: float = 2.0
+    probe_workers: int = 8  # Concurrent ports of one device.
 
 
 @dataclass
@@ -593,6 +596,8 @@ def _parse_raw_config(raw: dict[str, Any]) -> AppConfig:
             udp_retries=po.get("udp_retries", config.port_scan.udp_retries),
             full_udp_timeout_seconds=po.get("full_udp_timeout_seconds", config.port_scan.full_udp_timeout_seconds),
             full_udp_workers=po.get("full_udp_workers", config.port_scan.full_udp_workers),
+            probe_timeout_seconds=po.get("probe_timeout_seconds", config.port_scan.probe_timeout_seconds),
+            probe_workers=po.get("probe_workers", config.port_scan.probe_workers),
         )
 
     if "home_assistant" in raw:
@@ -991,6 +996,10 @@ def validate_config(config: AppConfig) -> None:  # noqa: PLR0912, PLR0915  # leg
         raise ValueError("port_scan.full_scan_workers must be between 1 and 1024")
     if not 0 < config.port_scan.udp_timeout_seconds <= 10 or not 0 < config.port_scan.full_udp_timeout_seconds <= 10:
         raise ValueError("port_scan.udp_timeout_seconds and full_udp_timeout_seconds must be above 0 and at most 10")
+    if not 0 < config.port_scan.probe_timeout_seconds <= 10:
+        raise ValueError("port_scan.probe_timeout_seconds must be above 0 and at most 10")
+    if not 1 <= config.port_scan.probe_workers <= 64:
+        raise ValueError("port_scan.probe_workers must be between 1 and 64")
     if not 0 <= config.port_scan.udp_retries <= 5:
         raise ValueError("port_scan.udp_retries must be between 0 and 5")
     if not 1 <= config.port_scan.full_udp_workers <= 1024:

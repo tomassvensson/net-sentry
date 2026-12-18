@@ -203,6 +203,10 @@ port_scan:
   # "Full UDP scan": all 65,535 UDP ports of one device; only ports that answer are listed.
   full_udp_timeout_seconds: 0.5
   full_udp_workers: 256
+  # "Identify services" button: connects to each open TCP port, reads what the service says (or sends the smallest
+  # request that suits it, e.g. GET /) and shows the product, banner and TLS certificate. Read-only.
+  probe_timeout_seconds: 2.0
+  probe_workers: 8
 
 # ---------------------------------------------------------------------------
 # Device identification (see docs/device-identification.md)

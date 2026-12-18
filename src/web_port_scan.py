@@ -18,7 +18,8 @@ from src.events.engine import evaluate_port_scan
 from src.events.facts import PortScanObservation
 from src.models import Device, VisibilityWindow
 from src.network_latency import ping_latency, record_ping
-from src.port_scanner import encode_open_ports, merge_open_ports, scan_host_ports
+from src.port_scanner import decode_open_ports, encode_open_ports, merge_open_ports, scan_host_ports
+from src.service_probe import probe_port
 from src.udp_scanner import UdpPort, encode_udp_ports, merge_udp_ports, scan_host_udp_ports
 
 FULL_TCP_PORTS = range(1, 65536)
@@ -41,7 +42,9 @@ class WebPortScan:
         self._status: dict[str, Any] = self._new_status("idle", 0)
 
     @staticmethod
-    def _new_status(state: str, total: int, full: bool = False, udp: bool = False) -> dict[str, Any]:
+    def _new_status(
+        state: str, total: int, full: bool = False, udp: bool = False, kind: str = "scan"
+    ) -> dict[str, Any]:
         return {
             "state": state,
             "total": total,
@@ -50,6 +53,7 @@ class WebPortScan:
             "deferred": 0,
             "full": full,
             "udp": udp,
+            "kind": kind,  # "scan", or "identify" for reading what answers on the open ports
             "ports_total": len(FULL_TCP_PORTS) * total if full else 0,
             "ports_done": 0,
             "open_found": 0,
@@ -61,12 +65,12 @@ class WebPortScan:
         with self._lock:
             return self._status.copy()
 
-    def reserve(self, total: int, full: bool = False, udp: bool = False) -> dict[str, Any]:
+    def reserve(self, total: int, full: bool = False, udp: bool = False, kind: str = "scan") -> dict[str, Any]:
         """Reserve the worker before returning the HTTP response."""
         with self._lock:
             if self._status["state"] == "running":
                 raise RuntimeError("A port scan is already running")
-            self._status = self._new_status("running", total, full, udp)
+            self._status = self._new_status("running", total, full, udp, kind)
             return self._status.copy()
 
     def cancel_reservation(self) -> None:
@@ -116,6 +120,43 @@ class WebPortScan:
         finally:
             with self._lock:
                 self._status["state"] = "completed" if not self._status["failed"] else "failed"
+
+    def run_identify(
+        self, engine: Engine, targets: list[tuple[str, str]], settings: PortScanConfig, gap_seconds: int = 300
+    ) -> None:
+        """Read what answers on each open TCP port of each device, one device after the other."""
+        try:
+            for mac, address in targets:
+                self._identify(engine, mac, address, settings, gap_seconds)
+        finally:
+            with self._lock:
+                self._status["state"] = "completed" if not self._status["failed"] else "failed"
+
+    def _identify(self, engine: Engine, mac: str, address: str, settings: PortScanConfig, gap_seconds: int) -> None:
+        failed = deferred = False
+        try:
+            if not self._reachable(engine, mac, address, gap_seconds):
+                deferred = True
+                return
+            with get_session(engine) as session:
+                device = session.query(Device).filter_by(mac_address=mac, ip_address=address).first()
+                ports = [port.port for port in decode_open_ports(device.open_ports if device else None)]
+            with ThreadPoolExecutor(max_workers=max(1, min(settings.probe_workers, 64))) as pool:
+                found = list(pool.map(lambda port: probe_port(address, port, settings.probe_timeout_seconds), ports))
+            with get_session(engine) as session:
+                device = session.query(Device).filter_by(mac_address=mac, ip_address=address).first()
+                if device is None:
+                    raise ValueError("Device address changed during scan")
+                device.service_info = {str(info.port): info.as_dict() for info in found}
+                device.services_probed_at = datetime.now(UTC)
+                device.keep_activity_time()
+        except Exception:
+            failed = True
+        finally:
+            with self._lock:
+                self._status["completed"] += 1
+                self._status["failed"] += int(failed)
+                self._status["deferred"] += int(deferred)
 
     def _scan_udp(
         self, engine: Engine, mac: str, address: str, settings: PortScanConfig, full: bool, merge: bool

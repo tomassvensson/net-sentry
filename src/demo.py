@@ -129,6 +129,32 @@ def _stamp(value: datetime) -> str:
     return value.isoformat()
 
 
+_DEMO_SERVICES: dict[str, dict[str, object]] = {
+    "22": {"service": "ssh", "product": "OpenSSH_9.2p1 Debian-2", "banner": "SSH-2.0-OpenSSH_9.2p1 Debian-2"},
+    "80": {"service": "http", "product": "nginx/1.22.1", "banner": "HTTP/1.1 200 OK · “Demo control panel”"},
+    "443": {
+        "service": "https",
+        "product": "nginx/1.22.1",
+        "banner": "HTTP/1.1 200 OK · “Demo control panel”",
+        "tls": {
+            "version": "TLSv1.3",
+            "subject": "demo.example",
+            "self_signed": True,
+            "expires": "2031-01-15T12:00:00+00:00",
+        },
+    },
+}
+
+
+def _demo_services(ports: str) -> dict[str, dict[str, object]]:
+    """What answered on the open ports of a demo device, made up."""
+    found = {}
+    for token in ports.split(","):
+        number = token.split("/")[0]
+        found[number] = {"port": int(number)} | (_DEMO_SERVICES.get(number) or {"by_port": token.split("/")[-1]})
+    return found
+
+
 def generate_dataset(seed: int = 42, count: int = 96, anchor: datetime = FIXED_ANCHOR) -> dict[str, Any]:
     """Generate reproducible data entirely from constants and a private PRNG."""
     if not 7 <= count <= 512:
@@ -196,6 +222,8 @@ def generate_dataset(seed: int = 42, count: int = 96, anchor: datetime = FIXED_A
                 "quick_port_scan_at": _stamp(anchor - timedelta(minutes=2 + i * 37 % 2900))
                 if ip and ports is not None
                 else None,
+                "service_info": _demo_services(ports) if ip and ports else None,
+                "services_probed_at": _stamp(anchor - timedelta(minutes=45 + i * 7 % 600)) if ip and ports else None,
                 "open_udp_ports": (None, "", "5353/mdns,1900/ssdp", "53/dns,123/ntp,161/snmp,5353/mdns?")[i % 4]
                 if ip
                 else None,

@@ -64,6 +64,8 @@ def _serialize_device(device: Device) -> dict[str, Any]:
         ),
         "open_ports": [{"port": p.port, "service": p.service} for p in decode_open_ports(device.open_ports)],
         "ports_scanned": device.open_ports is not None,
+        "services": device.service_info or {},
+        "services_probed_at": device.services_probed_at.isoformat() if device.services_probed_at else None,
         "open_udp_ports": [
             {"port": p.port, "service": p.service, "state": p.state} for p in decode_udp_ports(device.open_udp_ports)
         ],

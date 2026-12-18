@@ -632,6 +632,9 @@ def start_port_scan(
     session: DbSession,
     mac_address: Annotated[list[str] | None, Query(description="Devices to scan; all devices when left out.")] = None,
     full: Annotated[bool, Query(description="Scan all 65,535 TCP ports of the given devices.")] = False,
+    identify: Annotated[
+        bool, Query(description="Read what answers on the open TCP ports of the given devices instead of scanning.")
+    ] = False,
     udp: Annotated[
         bool, Query(description="Probe UDP ports (the shortlist, or all with full=true) instead of TCP.")
     ] = False,
@@ -648,12 +651,39 @@ def start_port_scan(
     """
     if full and not mac_address:
         raise HTTPException(status_code=422, detail="A full port scan needs the devices to scan (mac_address)")
+    if identify:
+        query = session.query(Device).filter(_NOT_MERGED)
+        if mac_address:
+            query = query.filter(Device.mac_address.in_(mac_address))
+        return _queue_identify(query.all(), background_tasks)
     query = session.query(Device)
     query = query.filter(Device.mac_address.in_(mac_address)) if mac_address else query.filter(_NOT_MERGED)
     devices = query.all()
     if mac_address and not devices:
         raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
     return _queue_port_scan(session, devices, full, background_tasks, merge=mode == "merge", udp=udp)
+
+
+def _queue_identify(devices: list[Device], background_tasks: BackgroundTasks) -> dict[str, Any]:
+    """Reserve the one job for reading what answers on the open TCP ports of the devices that have some."""
+    from src.config import load_config
+
+    targets = [
+        (d.mac_address, d.ip_address) for d in devices if d.ip_address and d.open_ports and can_scan(d.ip_address)
+    ]
+    if not targets:
+        raise HTTPException(
+            status_code=422, detail="No devices with open TCP ports to look at. Scan their ports first."
+        )
+    config = load_config()
+    if _engine is None:
+        raise HTTPException(status_code=503, detail="Database not initialized")
+    try:
+        status = _web_port_scan.reserve(len(targets), kind="identify")
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    background_tasks.add_task(_web_port_scan.run_identify, _engine, targets, config.port_scan, config.scan.gap_seconds)
+    return status
 
 
 def _queue_port_scan(
@@ -1895,6 +1925,7 @@ BulkAction = Literal[
     "full_port_scan",
     "udp_scan",
     "full_udp_scan",
+    "identify_services",
     "ble_inspection",
     "inspection_allow",
     "inspection_ask",
@@ -2011,6 +2042,14 @@ async def bulk_devices(
         return {"action": body.action, "count": len(targets), "skipped": len(devices) - len(targets), "job": status}
     if demo:
         raise HTTPException(403, "Port scans are disabled in the demo.")
+    if body.action == "identify_services":
+        status = _queue_identify(devices, background_tasks)
+        return {
+            "action": body.action,
+            "count": status["total"],
+            "skipped": len(devices) - status["total"],
+            "job": status,
+        }
     status = _queue_port_scan(
         session,
         devices,

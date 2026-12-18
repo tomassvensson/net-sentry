@@ -63,6 +63,10 @@ class Device(Base):
     quick_port_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     full_port_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # UDP ports apart from the TCP ones: "53/dns,123/ntp,5353/mdns?" (a ? marks a silent, open|filtered port).
+    # What answered on each open TCP port, by port number: {"22": {"service": "ssh", "product": "OpenSSH_9.2", ...}}
+    # (see src/service_probe.py), and when it was read.
+    service_info: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    services_probed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     open_udp_ports: Mapped[str | None] = mapped_column(Text, nullable=True)
     quick_udp_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     full_udp_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

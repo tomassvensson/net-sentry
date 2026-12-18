@@ -18,6 +18,8 @@
       "open_ports": null,
       "port_scan_requested_at": "2025-01-15T11:55:00+00:00",
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -48,6 +50,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -78,6 +82,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -108,6 +114,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -138,6 +146,13 @@
       "open_ports": "8443/https-alt",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-15T09:30:00+00:00",
+      "service_info": {
+        "8443": {
+          "port": 8443,
+          "by_port": "https-alt"
+        }
+      },
+      "services_probed_at": "2025-01-15T10:47:00+00:00",
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -168,6 +183,17 @@
       "open_ports": "5001/5001,8006/8006",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-15T08:53:00+00:00",
+      "service_info": {
+        "5001": {
+          "port": 5001,
+          "by_port": "5001"
+        },
+        "8006": {
+          "port": 8006,
+          "by_port": "8006"
+        }
+      },
+      "services_probed_at": "2025-01-15T10:40:00+00:00",
       "open_udp_ports": "",
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -198,6 +224,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "5353/mdns,1900/ssdp",
       "quick_udp_scan_at": "2025-01-15T10:24:00+00:00",
       "full_udp_scan_at": null,
@@ -228,6 +256,8 @@
       "open_ports": "",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-15T07:39:00+00:00",
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-15T10:13:00+00:00",
       "full_udp_scan_at": null,
@@ -258,6 +288,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -288,6 +320,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -318,6 +352,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -348,6 +384,17 @@
       "open_ports": "5001/5001,8006/8006",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-15T05:11:00+00:00",
+      "service_info": {
+        "5001": {
+          "port": 5001,
+          "by_port": "5001"
+        },
+        "8006": {
+          "port": 8006,
+          "by_port": "8006"
+        }
+      },
+      "services_probed_at": "2025-01-15T09:58:00+00:00",
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-15T09:29:00+00:00",
       "full_udp_scan_at": null,
@@ -382,6 +429,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -416,6 +465,8 @@
       "open_ports": "",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-15T03:57:00+00:00",
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "",
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -446,6 +497,27 @@
       "open_ports": "80/http,443/https",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-15T03:20:00+00:00",
+      "service_info": {
+        "80": {
+          "port": 80,
+          "service": "http",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”"
+        },
+        "443": {
+          "port": 443,
+          "service": "https",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”",
+          "tls": {
+            "version": "TLSv1.3",
+            "subject": "demo.example",
+            "self_signed": true,
+            "expires": "2031-01-15T12:00:00+00:00"
+          }
+        }
+      },
+      "services_probed_at": "2025-01-15T09:37:00+00:00",
       "open_udp_ports": "5353/mdns,1900/ssdp",
       "quick_udp_scan_at": "2025-01-15T08:56:00+00:00",
       "full_udp_scan_at": null,
@@ -476,6 +548,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -506,6 +580,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -536,6 +612,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -566,6 +644,8 @@
       "open_ports": null,
       "port_scan_requested_at": "2025-01-15T11:55:00+00:00",
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "5353/mdns,1900/ssdp",
       "quick_udp_scan_at": "2025-01-15T08:12:00+00:00",
       "full_udp_scan_at": null,
@@ -596,6 +676,8 @@
       "open_ports": "",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-15T00:15:00+00:00",
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-15T08:01:00+00:00",
       "full_udp_scan_at": null,
@@ -626,6 +708,27 @@
       "open_ports": "80/http,443/https",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T23:38:00+00:00",
+      "service_info": {
+        "80": {
+          "port": 80,
+          "service": "http",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”"
+        },
+        "443": {
+          "port": 443,
+          "service": "https",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”",
+          "tls": {
+            "version": "TLSv1.3",
+            "subject": "demo.example",
+            "self_signed": true,
+            "expires": "2031-01-15T12:00:00+00:00"
+          }
+        }
+      },
+      "services_probed_at": "2025-01-15T08:55:00+00:00",
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -660,6 +763,15 @@
       "open_ports": "22/ssh",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T23:01:00+00:00",
+      "service_info": {
+        "22": {
+          "port": 22,
+          "service": "ssh",
+          "product": "OpenSSH_9.2p1 Debian-2",
+          "banner": "SSH-2.0-OpenSSH_9.2p1 Debian-2"
+        }
+      },
+      "services_probed_at": "2025-01-15T08:48:00+00:00",
       "open_udp_ports": "",
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -694,6 +806,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -724,6 +838,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -754,6 +870,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -784,6 +902,8 @@
       "open_ports": "",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T20:33:00+00:00",
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "",
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -814,6 +934,27 @@
       "open_ports": "80/http,443/https",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T19:56:00+00:00",
+      "service_info": {
+        "80": {
+          "port": 80,
+          "service": "http",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”"
+        },
+        "443": {
+          "port": 443,
+          "service": "https",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”",
+          "tls": {
+            "version": "TLSv1.3",
+            "subject": "demo.example",
+            "self_signed": true,
+            "expires": "2031-01-15T12:00:00+00:00"
+          }
+        }
+      },
+      "services_probed_at": "2025-01-15T08:13:00+00:00",
       "open_udp_ports": "5353/mdns,1900/ssdp",
       "quick_udp_scan_at": "2025-01-15T06:44:00+00:00",
       "full_udp_scan_at": null,
@@ -844,6 +985,15 @@
       "open_ports": "22/ssh",
       "port_scan_requested_at": "2025-01-15T11:55:00+00:00",
       "quick_port_scan_at": "2025-01-14T19:19:00+00:00",
+      "service_info": {
+        "22": {
+          "port": 22,
+          "service": "ssh",
+          "product": "OpenSSH_9.2p1 Debian-2",
+          "banner": "SSH-2.0-OpenSSH_9.2p1 Debian-2"
+        }
+      },
+      "services_probed_at": "2025-01-15T08:06:00+00:00",
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-15T06:33:00+00:00",
       "full_udp_scan_at": null,
@@ -874,6 +1024,13 @@
       "open_ports": "8443/https-alt",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T18:42:00+00:00",
+      "service_info": {
+        "8443": {
+          "port": 8443,
+          "by_port": "https-alt"
+        }
+      },
+      "services_probed_at": "2025-01-15T07:59:00+00:00",
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -904,6 +1061,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -934,6 +1093,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -964,6 +1125,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -994,6 +1157,27 @@
       "open_ports": "80/http,443/https",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T16:14:00+00:00",
+      "service_info": {
+        "80": {
+          "port": 80,
+          "service": "http",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”"
+        },
+        "443": {
+          "port": 443,
+          "service": "https",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”",
+          "tls": {
+            "version": "TLSv1.3",
+            "subject": "demo.example",
+            "self_signed": true,
+            "expires": "2031-01-15T12:00:00+00:00"
+          }
+        }
+      },
+      "services_probed_at": "2025-01-15T07:31:00+00:00",
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1024,6 +1208,15 @@
       "open_ports": "22/ssh",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T15:37:00+00:00",
+      "service_info": {
+        "22": {
+          "port": 22,
+          "service": "ssh",
+          "product": "OpenSSH_9.2p1 Debian-2",
+          "banner": "SSH-2.0-OpenSSH_9.2p1 Debian-2"
+        }
+      },
+      "services_probed_at": "2025-01-15T07:24:00+00:00",
       "open_udp_ports": "",
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1054,6 +1247,13 @@
       "open_ports": "8443/https-alt",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T15:00:00+00:00",
+      "service_info": {
+        "8443": {
+          "port": 8443,
+          "by_port": "https-alt"
+        }
+      },
+      "services_probed_at": "2025-01-15T07:17:00+00:00",
       "open_udp_ports": "5353/mdns,1900/ssdp",
       "quick_udp_scan_at": "2025-01-15T05:16:00+00:00",
       "full_udp_scan_at": null,
@@ -1084,6 +1284,17 @@
       "open_ports": "5001/5001,8006/8006",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T14:23:00+00:00",
+      "service_info": {
+        "5001": {
+          "port": 5001,
+          "by_port": "5001"
+        },
+        "8006": {
+          "port": 8006,
+          "by_port": "8006"
+        }
+      },
+      "services_probed_at": "2025-01-15T07:10:00+00:00",
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-15T05:05:00+00:00",
       "full_udp_scan_at": null,
@@ -1114,6 +1325,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1144,6 +1357,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1174,6 +1389,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1204,6 +1421,15 @@
       "open_ports": "22/ssh",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T11:55:00+00:00",
+      "service_info": {
+        "22": {
+          "port": 22,
+          "service": "ssh",
+          "product": "OpenSSH_9.2p1 Debian-2",
+          "banner": "SSH-2.0-OpenSSH_9.2p1 Debian-2"
+        }
+      },
+      "services_probed_at": "2025-01-15T06:42:00+00:00",
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-15T04:21:00+00:00",
       "full_udp_scan_at": null,
@@ -1234,6 +1460,13 @@
       "open_ports": "8443/https-alt",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T11:18:00+00:00",
+      "service_info": {
+        "8443": {
+          "port": 8443,
+          "by_port": "https-alt"
+        }
+      },
+      "services_probed_at": "2025-01-15T06:35:00+00:00",
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1264,6 +1497,17 @@
       "open_ports": "5001/5001,8006/8006",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T10:41:00+00:00",
+      "service_info": {
+        "5001": {
+          "port": 5001,
+          "by_port": "5001"
+        },
+        "8006": {
+          "port": 8006,
+          "by_port": "8006"
+        }
+      },
+      "services_probed_at": "2025-01-15T06:28:00+00:00",
       "open_udp_ports": "",
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1294,6 +1538,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "5353/mdns,1900/ssdp",
       "quick_udp_scan_at": "2025-01-15T03:48:00+00:00",
       "full_udp_scan_at": null,
@@ -1324,6 +1570,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1354,6 +1602,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1384,6 +1634,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1414,6 +1666,13 @@
       "open_ports": "8443/https-alt",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T07:36:00+00:00",
+      "service_info": {
+        "8443": {
+          "port": 8443,
+          "by_port": "https-alt"
+        }
+      },
+      "services_probed_at": "2025-01-15T05:53:00+00:00",
       "open_udp_ports": "5353/mdns,1900/ssdp",
       "quick_udp_scan_at": "2025-01-15T03:04:00+00:00",
       "full_udp_scan_at": null,
@@ -1444,6 +1703,17 @@
       "open_ports": "5001/5001,8006/8006",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T06:59:00+00:00",
+      "service_info": {
+        "5001": {
+          "port": 5001,
+          "by_port": "5001"
+        },
+        "8006": {
+          "port": 8006,
+          "by_port": "8006"
+        }
+      },
+      "services_probed_at": "2025-01-15T05:46:00+00:00",
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-15T02:53:00+00:00",
       "full_udp_scan_at": null,
@@ -1474,6 +1744,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1504,6 +1776,8 @@
       "open_ports": "",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T05:45:00+00:00",
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "",
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1534,6 +1808,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1564,6 +1840,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1594,6 +1872,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1624,6 +1904,17 @@
       "open_ports": "5001/5001,8006/8006",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T03:17:00+00:00",
+      "service_info": {
+        "5001": {
+          "port": 5001,
+          "by_port": "5001"
+        },
+        "8006": {
+          "port": 8006,
+          "by_port": "8006"
+        }
+      },
+      "services_probed_at": "2025-01-15T05:04:00+00:00",
       "open_udp_ports": "",
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1654,6 +1945,8 @@
       "open_ports": null,
       "port_scan_requested_at": "2025-01-15T11:55:00+00:00",
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "5353/mdns,1900/ssdp",
       "quick_udp_scan_at": "2025-01-15T01:36:00+00:00",
       "full_udp_scan_at": null,
@@ -1684,6 +1977,8 @@
       "open_ports": "",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T02:03:00+00:00",
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-15T01:25:00+00:00",
       "full_udp_scan_at": null,
@@ -1714,6 +2009,27 @@
       "open_ports": "80/http,443/https",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-14T01:26:00+00:00",
+      "service_info": {
+        "80": {
+          "port": 80,
+          "service": "http",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”"
+        },
+        "443": {
+          "port": 443,
+          "service": "https",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”",
+          "tls": {
+            "version": "TLSv1.3",
+            "subject": "demo.example",
+            "self_signed": true,
+            "expires": "2031-01-15T12:00:00+00:00"
+          }
+        }
+      },
+      "services_probed_at": "2025-01-15T04:43:00+00:00",
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1744,6 +2060,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1774,6 +2092,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1804,6 +2124,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1834,6 +2156,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1864,6 +2188,8 @@
       "open_ports": "",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-13T22:21:00+00:00",
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "",
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1894,6 +2220,27 @@
       "open_ports": "80/http,443/https",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-13T21:44:00+00:00",
+      "service_info": {
+        "80": {
+          "port": 80,
+          "service": "http",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”"
+        },
+        "443": {
+          "port": 443,
+          "service": "https",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”",
+          "tls": {
+            "version": "TLSv1.3",
+            "subject": "demo.example",
+            "self_signed": true,
+            "expires": "2031-01-15T12:00:00+00:00"
+          }
+        }
+      },
+      "services_probed_at": "2025-01-15T04:01:00+00:00",
       "open_udp_ports": "5353/mdns,1900/ssdp",
       "quick_udp_scan_at": "2025-01-15T00:08:00+00:00",
       "full_udp_scan_at": null,
@@ -1924,6 +2271,15 @@
       "open_ports": "22/ssh",
       "port_scan_requested_at": "2025-01-15T11:55:00+00:00",
       "quick_port_scan_at": "2025-01-13T21:07:00+00:00",
+      "service_info": {
+        "22": {
+          "port": 22,
+          "service": "ssh",
+          "product": "OpenSSH_9.2p1 Debian-2",
+          "banner": "SSH-2.0-OpenSSH_9.2p1 Debian-2"
+        }
+      },
+      "services_probed_at": "2025-01-15T03:54:00+00:00",
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-14T23:57:00+00:00",
       "full_udp_scan_at": null,
@@ -1954,6 +2310,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -1984,6 +2342,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2014,6 +2374,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2044,6 +2406,8 @@
       "open_ports": "",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-13T18:39:00+00:00",
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-14T23:13:00+00:00",
       "full_udp_scan_at": null,
@@ -2074,6 +2438,27 @@
       "open_ports": "80/http,443/https",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-13T18:02:00+00:00",
+      "service_info": {
+        "80": {
+          "port": 80,
+          "service": "http",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”"
+        },
+        "443": {
+          "port": 443,
+          "service": "https",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”",
+          "tls": {
+            "version": "TLSv1.3",
+            "subject": "demo.example",
+            "self_signed": true,
+            "expires": "2031-01-15T12:00:00+00:00"
+          }
+        }
+      },
+      "services_probed_at": "2025-01-15T03:19:00+00:00",
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2104,6 +2489,15 @@
       "open_ports": "22/ssh",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-13T17:25:00+00:00",
+      "service_info": {
+        "22": {
+          "port": 22,
+          "service": "ssh",
+          "product": "OpenSSH_9.2p1 Debian-2",
+          "banner": "SSH-2.0-OpenSSH_9.2p1 Debian-2"
+        }
+      },
+      "services_probed_at": "2025-01-15T03:12:00+00:00",
       "open_udp_ports": "",
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2134,6 +2528,13 @@
       "open_ports": "8443/https-alt",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-13T16:48:00+00:00",
+      "service_info": {
+        "8443": {
+          "port": 8443,
+          "by_port": "https-alt"
+        }
+      },
+      "services_probed_at": "2025-01-15T03:05:00+00:00",
       "open_udp_ports": "5353/mdns,1900/ssdp",
       "quick_udp_scan_at": "2025-01-14T22:40:00+00:00",
       "full_udp_scan_at": null,
@@ -2164,6 +2565,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2194,6 +2597,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2224,6 +2629,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2254,6 +2661,27 @@
       "open_ports": "80/http,443/https",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-13T14:20:00+00:00",
+      "service_info": {
+        "80": {
+          "port": 80,
+          "service": "http",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”"
+        },
+        "443": {
+          "port": 443,
+          "service": "https",
+          "product": "nginx/1.22.1",
+          "banner": "HTTP/1.1 200 OK · “Demo control panel”",
+          "tls": {
+            "version": "TLSv1.3",
+            "subject": "demo.example",
+            "self_signed": true,
+            "expires": "2031-01-15T12:00:00+00:00"
+          }
+        }
+      },
+      "services_probed_at": "2025-01-15T02:37:00+00:00",
       "open_udp_ports": "5353/mdns,1900/ssdp",
       "quick_udp_scan_at": "2025-01-14T21:56:00+00:00",
       "full_udp_scan_at": null,
@@ -2284,6 +2712,15 @@
       "open_ports": "22/ssh",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-13T13:43:00+00:00",
+      "service_info": {
+        "22": {
+          "port": 22,
+          "service": "ssh",
+          "product": "OpenSSH_9.2p1 Debian-2",
+          "banner": "SSH-2.0-OpenSSH_9.2p1 Debian-2"
+        }
+      },
+      "services_probed_at": "2025-01-15T02:30:00+00:00",
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-14T21:45:00+00:00",
       "full_udp_scan_at": null,
@@ -2314,6 +2751,13 @@
       "open_ports": "8443/https-alt",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-13T13:06:00+00:00",
+      "service_info": {
+        "8443": {
+          "port": 8443,
+          "by_port": "https-alt"
+        }
+      },
+      "services_probed_at": "2025-01-15T02:23:00+00:00",
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2344,6 +2788,17 @@
       "open_ports": "5001/5001,8006/8006",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-13T12:29:00+00:00",
+      "service_info": {
+        "5001": {
+          "port": 5001,
+          "by_port": "5001"
+        },
+        "8006": {
+          "port": 8006,
+          "by_port": "8006"
+        }
+      },
+      "services_probed_at": "2025-01-15T02:16:00+00:00",
       "open_udp_ports": "",
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2374,6 +2829,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2404,6 +2861,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2434,6 +2893,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2464,6 +2925,15 @@
       "open_ports": "22/ssh",
       "port_scan_requested_at": "2025-01-15T11:55:00+00:00",
       "quick_port_scan_at": "2025-01-15T10:21:00+00:00",
+      "service_info": {
+        "22": {
+          "port": 22,
+          "service": "ssh",
+          "product": "OpenSSH_9.2p1 Debian-2",
+          "banner": "SSH-2.0-OpenSSH_9.2p1 Debian-2"
+        }
+      },
+      "services_probed_at": "2025-01-15T01:48:00+00:00",
       "open_udp_ports": "",
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2494,6 +2964,13 @@
       "open_ports": "8443/https-alt",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-15T09:44:00+00:00",
+      "service_info": {
+        "8443": {
+          "port": 8443,
+          "by_port": "https-alt"
+        }
+      },
+      "services_probed_at": "2025-01-15T01:41:00+00:00",
       "open_udp_ports": "5353/mdns,1900/ssdp",
       "quick_udp_scan_at": "2025-01-15T11:28:00+00:00",
       "full_udp_scan_at": null,
@@ -2524,6 +3001,17 @@
       "open_ports": "5001/5001,8006/8006",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-15T09:07:00+00:00",
+      "service_info": {
+        "5001": {
+          "port": 5001,
+          "by_port": "5001"
+        },
+        "8006": {
+          "port": 8006,
+          "by_port": "8006"
+        }
+      },
+      "services_probed_at": "2025-01-15T01:34:00+00:00",
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-15T11:17:00+00:00",
       "full_udp_scan_at": null,
@@ -2554,6 +3042,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2584,6 +3074,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2614,6 +3106,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2644,6 +3138,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2674,6 +3170,13 @@
       "open_ports": "8443/https-alt",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-15T06:02:00+00:00",
+      "service_info": {
+        "8443": {
+          "port": 8443,
+          "by_port": "https-alt"
+        }
+      },
+      "services_probed_at": "2025-01-15T10:59:00+00:00",
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2704,6 +3207,17 @@
       "open_ports": "5001/5001,8006/8006",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-15T05:25:00+00:00",
+      "service_info": {
+        "5001": {
+          "port": 5001,
+          "by_port": "5001"
+        },
+        "8006": {
+          "port": 8006,
+          "by_port": "8006"
+        }
+      },
+      "services_probed_at": "2025-01-15T10:52:00+00:00",
       "open_udp_ports": "",
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2734,6 +3248,8 @@
       "open_ports": null,
       "port_scan_requested_at": "2025-01-15T11:55:00+00:00",
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "5353/mdns,1900/ssdp",
       "quick_udp_scan_at": "2025-01-15T10:00:00+00:00",
       "full_udp_scan_at": null,
@@ -2764,6 +3280,8 @@
       "open_ports": "",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-15T04:11:00+00:00",
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-15T09:49:00+00:00",
       "full_udp_scan_at": null,
@@ -2794,6 +3312,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2824,6 +3344,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2854,6 +3376,8 @@
       "open_ports": null,
       "port_scan_requested_at": null,
       "quick_port_scan_at": null,
+      "service_info": null,
+      "services_probed_at": null,
       "open_udp_ports": null,
       "quick_udp_scan_at": null,
       "full_udp_scan_at": null,
@@ -2884,6 +3408,17 @@
       "open_ports": "5001/5001,8006/8006",
       "port_scan_requested_at": null,
       "quick_port_scan_at": "2025-01-15T01:43:00+00:00",
+      "service_info": {
+        "5001": {
+          "port": 5001,
+          "by_port": "5001"
+        },
+        "8006": {
+          "port": 8006,
+          "by_port": "8006"
+        }
+      },
+      "services_probed_at": "2025-01-15T10:10:00+00:00",
       "open_udp_ports": "53/dns,123/ntp,161/snmp,5353/mdns?",
       "quick_udp_scan_at": "2025-01-15T09:05:00+00:00",
       "full_udp_scan_at": null,
@@ -10404,6 +10939,8 @@
           "open_ports": null,
           "port_scan_requested_at": "2025-01-15T11:55:00+00:00",
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10435,6 +10972,8 @@
           "open_ports": null,
           "port_scan_requested_at": null,
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10466,6 +11005,8 @@
           "open_ports": null,
           "port_scan_requested_at": null,
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10497,6 +11038,8 @@
           "open_ports": null,
           "port_scan_requested_at": null,
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10528,6 +11071,13 @@
           "open_ports": "8443/https-alt",
           "port_scan_requested_at": null,
           "quick_port_scan_at": "2025-01-15T09:30:00+00:00",
+          "service_info": {
+            "8443": {
+              "port": 8443,
+              "by_port": "https-alt"
+            }
+          },
+          "services_probed_at": "2025-01-15T10:47:00+00:00",
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10559,6 +11109,17 @@
           "open_ports": "5001/5001,8006/8006",
           "port_scan_requested_at": null,
           "quick_port_scan_at": "2025-01-15T08:53:00+00:00",
+          "service_info": {
+            "5001": {
+              "port": 5001,
+              "by_port": "5001"
+            },
+            "8006": {
+              "port": 8006,
+              "by_port": "8006"
+            }
+          },
+          "services_probed_at": "2025-01-15T10:40:00+00:00",
           "open_udp_ports": "",
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10590,6 +11151,8 @@
           "open_ports": null,
           "port_scan_requested_at": null,
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": "5353/mdns,1900/ssdp",
           "quick_udp_scan_at": "2025-01-15T10:24:00+00:00",
           "full_udp_scan_at": null,
@@ -10626,6 +11189,8 @@
           "open_ports": null,
           "port_scan_requested_at": "2025-01-15T11:55:00+00:00",
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10657,6 +11222,8 @@
           "open_ports": null,
           "port_scan_requested_at": null,
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10688,6 +11255,8 @@
           "open_ports": null,
           "port_scan_requested_at": null,
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10719,6 +11288,13 @@
           "open_ports": "8443/https-alt",
           "port_scan_requested_at": null,
           "quick_port_scan_at": "2025-01-15T09:30:00+00:00",
+          "service_info": {
+            "8443": {
+              "port": 8443,
+              "by_port": "https-alt"
+            }
+          },
+          "services_probed_at": "2025-01-15T10:47:00+00:00",
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10750,6 +11326,17 @@
           "open_ports": "5001/5001,8006/8006",
           "port_scan_requested_at": null,
           "quick_port_scan_at": "2025-01-15T08:53:00+00:00",
+          "service_info": {
+            "5001": {
+              "port": 5001,
+              "by_port": "5001"
+            },
+            "8006": {
+              "port": 8006,
+              "by_port": "8006"
+            }
+          },
+          "services_probed_at": "2025-01-15T10:40:00+00:00",
           "open_udp_ports": "",
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10781,6 +11368,8 @@
           "open_ports": null,
           "port_scan_requested_at": null,
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": "5353/mdns,1900/ssdp",
           "quick_udp_scan_at": "2025-01-15T10:24:00+00:00",
           "full_udp_scan_at": null,
@@ -10817,6 +11406,8 @@
           "open_ports": null,
           "port_scan_requested_at": "2025-01-15T11:55:00+00:00",
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10848,6 +11439,8 @@
           "open_ports": null,
           "port_scan_requested_at": null,
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10879,6 +11472,8 @@
           "open_ports": null,
           "port_scan_requested_at": null,
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10910,6 +11505,8 @@
           "open_ports": null,
           "port_scan_requested_at": null,
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10941,6 +11538,13 @@
           "open_ports": "8443/https-alt",
           "port_scan_requested_at": null,
           "quick_port_scan_at": "2025-01-15T09:30:00+00:00",
+          "service_info": {
+            "8443": {
+              "port": 8443,
+              "by_port": "https-alt"
+            }
+          },
+          "services_probed_at": "2025-01-15T10:47:00+00:00",
           "open_udp_ports": null,
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -10972,6 +11576,17 @@
           "open_ports": "5001/5001,8006/8006",
           "port_scan_requested_at": null,
           "quick_port_scan_at": "2025-01-15T08:53:00+00:00",
+          "service_info": {
+            "5001": {
+              "port": 5001,
+              "by_port": "5001"
+            },
+            "8006": {
+              "port": 8006,
+              "by_port": "8006"
+            }
+          },
+          "services_probed_at": "2025-01-15T10:40:00+00:00",
           "open_udp_ports": "",
           "quick_udp_scan_at": null,
           "full_udp_scan_at": null,
@@ -11003,6 +11618,8 @@
           "open_ports": null,
           "port_scan_requested_at": null,
           "quick_port_scan_at": null,
+          "service_info": null,
+          "services_probed_at": null,
           "open_udp_ports": "5353/mdns,1900/ssdp",
           "quick_udp_scan_at": "2025-01-15T10:24:00+00:00",
           "full_udp_scan_at": null,

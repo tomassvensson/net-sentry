@@ -187,6 +187,19 @@ def test_port_scans_of_the_selection(client, monkeypatch) -> None:
     assert full_one.json()["total"] == 2  # the plain endpoint takes several devices too
 
 
+def test_bulk_identify_services_skips_devices_without_open_ports(client, monkeypatch, engine) -> None:
+    from src.service_probe import ServiceInfo
+    from src.web_port_scan import WebPortScan
+
+    monkeypatch.setattr("src.api._web_port_scan", WebPortScan())
+    with get_session(engine) as session:
+        session.query(Device).filter_by(mac_address=TV).one().open_ports = "22/ssh"
+    with patch("src.web_port_scan.probe_port", return_value=ServiceInfo(22, "ssh")):
+        result = bulk(client, action="identify_services", macs=[TV, PHONE]).json()
+    assert (result["count"], result["skipped"]) == (1, 1)
+    assert client.get(f"/api/v1/devices/{TV}").json()["services"]["22"]["service"] == "ssh"
+
+
 def test_bulk_udp_scans(client, monkeypatch) -> None:
     from src.udp_scanner import UdpPort
     from src.web_port_scan import WebPortScan
