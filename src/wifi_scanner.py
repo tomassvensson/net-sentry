@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from src.oui_lookup import is_randomized_mac, lookup_vendor, normalize_mac
-from src.platform_utils import console_encoding
+from src.platform_utils import console_encoding, is_wsl
 from src.scan_health import report_failure
 
 logger = logging.getLogger(__name__)
@@ -89,7 +89,7 @@ def scan_wifi_networks() -> list[WifiNetwork]:
         return networks
 
     if system_name == "linux":
-        if _is_wsl():
+        if is_wsl():
             logger.info("Skipping WiFi scan: direct WiFi access is not typically available under WSL")
             return []
         networks = _scan_linux_wifi_networks()
@@ -453,12 +453,6 @@ def _safe_int(value: str, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
-
-
-def _is_wsl() -> bool:
-    """Return True when running under Windows Subsystem for Linux."""
-    if platform.system().lower() != "linux":
-        return False
     if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
         return True
     for version_path in ("/proc/sys/kernel/osrelease", "/proc/version"):

@@ -58,7 +58,7 @@ SSID 1 : TestNetwork
         with pytest.raises(RuntimeError, match="timed out"):
             scan_wifi_networks()
 
-    @patch("src.wifi_scanner._is_wsl", return_value=False)
+    @patch("src.wifi_scanner.is_wsl", return_value=False)
     @patch("src.wifi_scanner.subprocess.run")
     @patch("src.wifi_scanner.platform.system", return_value="Linux")
     @pytest.mark.timeout(30)
@@ -80,7 +80,7 @@ SECURITY:WPA2
         assert networks[0].ssid == "LinuxWifi"
         assert networks[0].channel == 11
 
-    @patch("src.wifi_scanner._is_wsl", return_value=False)
+    @patch("src.wifi_scanner.is_wsl", return_value=False)
     @patch("src.wifi_scanner.subprocess.run")
     @patch("src.wifi_scanner.platform.system", return_value="Linux")
     @pytest.mark.timeout(30)
@@ -106,7 +106,7 @@ BSS aa:bb:cc:dd:ee:ff(on wlan0)
         assert networks[0].ssid == "FallbackWifi"
         assert networks[0].channel == 1
 
-    @patch("src.wifi_scanner._is_wsl", return_value=False)
+    @patch("src.wifi_scanner.is_wsl", return_value=False)
     @patch("src.wifi_scanner.subprocess.run")
     @patch("src.wifi_scanner.platform.system", return_value="Linux")
     @pytest.mark.timeout(30)
@@ -114,7 +114,7 @@ BSS aa:bb:cc:dd:ee:ff(on wlan0)
         mock_run.side_effect = [FileNotFoundError(), FileNotFoundError()]
         assert scan_wifi_networks() == []
 
-    @patch("src.wifi_scanner._is_wsl", return_value=True)
+    @patch("src.wifi_scanner.is_wsl", return_value=True)
     @patch("src.wifi_scanner.platform.system", return_value="Linux")
     @pytest.mark.timeout(30)
     def test_wsl_returns_empty(self, _mock_platform, _mock_wsl) -> None:

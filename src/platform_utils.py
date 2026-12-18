@@ -3,6 +3,8 @@
 import functools
 import locale
 import logging
+import os
+import platform
 import socket
 import sys
 
@@ -23,6 +25,22 @@ def console_encoding() -> str:
         code_page = ctypes.windll.kernel32.GetConsoleOutputCP() or ctypes.windll.kernel32.GetOEMCP()
         return f"cp{code_page}"
     return locale.getpreferredencoding(False)
+
+
+def is_wsl() -> bool:
+    """Return True when running under Windows Subsystem for Linux."""
+    if platform.system().lower() != "linux":
+        return False
+    if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
+        return True
+    for version_path in ("/proc/sys/kernel/osrelease", "/proc/version"):
+        try:
+            with open(version_path, encoding="utf-8") as version_file:
+                if "microsoft" in version_file.read().lower():
+                    return True
+        except OSError:
+            continue
+    return False
 
 
 def configure_output_streams() -> None:
