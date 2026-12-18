@@ -103,3 +103,5 @@ src/data/*.txt
 
 config.yaml
 
+
+node_modules/
