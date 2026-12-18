@@ -18,6 +18,7 @@
 /** What one address advertised, by field name (`name`, `vendor`, `type`, `power`, `companies`, ...). @typedef {Record<string, string | number | string[] | null>} BleRecord */
 (() => {
     'use strict';
+    const {el} = window.NetSentryDom;
     const foundRoot = document.getElementById('ble-timeline');
     if (!foundRoot) return;
     const root = foundRoot;  // not null inside the functions below, too
@@ -35,19 +36,6 @@
     const stamp = (value, style) => window.NetSentryTime.format(new Date(value), style);
     /** @param {number | null | undefined} value */
     const signal = value => value == null ? 'Unknown' : value + ' dBm';
-    /**
-     * @template {keyof HTMLElementTagNameMap} K
-     * @param {K} tag
-     * @param {string | null} [text]
-     * @param {string} [cls]
-     * @returns {HTMLElementTagNameMap[K]}
-     */
-    const node = (tag, text, cls) => {
-        const element = document.createElement(tag);
-        if (text != null) element.textContent = text;
-        if (cls) element.className = cls;
-        return element;
-    };
     /** @param {number} value */
     const number = value => Math.round(value * 10) / 10;
     /** @param {number} ms */
@@ -132,19 +120,19 @@
         const style = new Date(start).toDateString() === new Date(end).toDateString() ? 'datetime' : 'short';
         const ticks = Array.from({length: 5}, (_,i) => {
             const formatted = stamp(start + (end-start)*i/4, style);
-            return node('span', style === 'short' ? formatted : formatted.slice(-8));
+            return el('span', null, style === 'short' ? formatted : formatted.slice(-8));
         });
         get('axis').replaceChildren(...ticks);
     }
     /** @param {BleWindow} w @param {number} start @param {number} end */
     function track(w, start, end) {
-        const lane = node('span', null, 'bt-track');
+        const lane = el('span', 'bt-track');
         /** @param {number} t */
         const pct = t => Math.max(0, Math.min(100, 100*(t-start)/(end-start)));
         /** @param {'b' | 'i'} tag @param {number} from @param {number} to */
         function segment(tag, from, to) {
             if (to < start || from > end) return;
-            const mark = node(tag);
+            const mark = el(tag);
             mark.style.left = pct(from) + '%';
             mark.style.width = (pct(to)-pct(from)) + '%';
             lane.append(mark);
@@ -159,8 +147,8 @@
         const shared = labels.filter((label,i) => visible[0].values[i] && !varying.includes(label));
         const summary = get('summary');
         summary.replaceChildren();
-        if (shared.length) summary.append(node('span','Same throughout · ' + shared.join(', '),'bt-common'));
-        if (varying.length) summary.append(node('span','Varies · ' + varying.join(', '),'bt-change'));
+        if (shared.length) summary.append(el('span', 'bt-common', 'Same throughout · ' + shared.join(', ')));
+        if (varying.length) summary.append(el('span', 'bt-change', 'Varies · ' + varying.join(', ')));
         differences = visible.filter(w => w.prev && w.values.some((v,i) => v !== /** @type {BleWindow} */ (w.prev).values[i]));
         getButton('difference').disabled = differences.length === 0;
     }
@@ -187,21 +175,21 @@
         const last = Math.max(...visible.map(w => w.end));
         const period = Math.max(1, last-first);
         const box = get('overview');
-        const dates = node('div',null,'bt-dates');
-        dates.append(node('span',stamp(first,'minute')),node('span',stamp(last,'minute')));
+        const dates = el('div', 'bt-dates');
+        dates.append(el('span', null, stamp(first,'minute')),el('span', null, stamp(last,'minute')));
         box.replaceChildren(dates);
         /** @type {Map<number | null, HTMLElement>} */
         const lanes = new Map();
         for (const w of visible) {
             if (!lanes.has(w.chain)) {
-                const lane = node('div',null,'bt-spark');
-                const line = node('div',null,'bt-lane');
+                const lane = el('div', 'bt-spark');
+                const line = el('div', 'bt-lane');
                 const title = w.chain ? 'Chain ' + w.chain : 'Unlinked';
-                line.append(node('span',title),lane);
+                line.append(el('span', null, title),lane);
                 box.append(line);
                 lanes.set(w.chain,lane);
             }
-            const point = node('button',null,'bt-' + classify(w));
+            const point = el('button', 'bt-' + classify(w));
             point.type = 'button';
             point.dataset.index = String(w.id);
             point.style.left = Math.min(99.6,100*(w.start-first)/period) + '%';
@@ -224,7 +212,7 @@
     /** @param {BleWindow} w @param {number} start @param {number} end */
     function row(w, start, end) {
         const tone = classify(w);
-        const button = node('button', null, 'bt-line bt-' + tone);
+        const button = el('button', 'bt-line bt-' + tone);
         button.type = 'button';
         button.dataset.index = String(w.id);
         button.setAttribute('aria-pressed', String(w === selected));
@@ -235,18 +223,18 @@
         const gapText = clash ? 'Overlap' : gapLabel(w);
         button.title = [label, stamp(w.start) + ' – ' + stamp(w.end), signal(w.signal), gapText, diff].join(' · ');
         button.setAttribute('aria-label', button.title);
-        const code = node('code',label);
+        const code = el('code', null, label);
         code.dataset.short = (w.chain || '–') + ' · …' + w.mac.slice(-5);
-        button.append(code, track(w, start, end), node('span', gapText, 'bt-gap'),
-            node('span', signal(w.signal)), node('span', diff, ['—','Same','Unknown'].includes(diff) ? '' : 'bt-change'));
+        button.append(code, track(w, start, end), el('span', 'bt-gap', gapText),
+            el('span', null, signal(w.signal)), el('span', ['—','Same','Unknown'].includes(diff) ? '' : 'bt-change', diff));
         return button;
     }
     /** @param {string} label @param {string} [left] @param {string} [right] @param {boolean} [same] */
     function valueRow(label, left, right, same = false) {
-        const line = node('div', null, 'bt-values');
-        line.append(node('span', label));
-        if (same) line.append(node('span', left, 'bt-same'));
-        else line.append(node('span', left || 'Unknown'), node('span', right || 'Unknown'));
+        const line = el('div', 'bt-values');
+        line.append(el('span', null, label));
+        if (same) line.append(el('span', 'bt-same', left));
+        else line.append(el('span', null, left || 'Unknown'), el('span', null, right || 'Unknown'));
         return line;
     }
     /** @param {BleWindow} w */
@@ -260,7 +248,7 @@
         const missing = a.signal == null || b.signal == null;
         // Only shown when `missing` is false; with a missing signal the null still coerces to 0 as before.
         const change = number(/** @type {number} */ (b.signal) - /** @type {number} */ (a.signal));
-        const reason = node('p', null, 'bt-reason');
+        const reason = el('p', 'bt-reason');
         let timing = 'Gap ' + duration(Math.max(0, interval));
         let verdict = 'Separate chains or unlinked';
         let tone = 'check';
@@ -292,8 +280,8 @@
         panel.replaceChildren(explain(a,b), valueRow('Address',address(a),address(b)),
             valueRow('Local time',times(a),times(b)),valueRow('Signal',reading(a),reading(b)),
             valueRow('Scans',String(a.scans),String(b.scans)));
-        const same = node('details',null,'bt-details');
-        const summary = node('summary');
+        const same = el('details', 'bt-details');
+        const summary = el('summary');
         same.open = Boolean(wasOpen);
         same.append(summary);
         let matches = 0;
@@ -310,8 +298,8 @@
                 if (Array.isArray(oldList) && Array.isArray(newList)) {
                     const removed = oldList.filter(v => !newList.includes(v));
                     const added = newList.filter(v => !oldList.includes(v));
-                    if (removed.length) line.children[1].append(node('small','Only here · ' + removed.join(', ')));
-                    if (added.length) line.children[2].append(node('small','Only here · ' + added.join(', ')));
+                    if (removed.length) line.children[1].append(el('small', null, 'Only here · ' + removed.join(', ')));
+                    if (added.length) line.children[2].append(el('small', null, 'Only here · ' + added.join(', ')));
                 }
                 line.classList.add('bt-change');
                 panel.append(line);
@@ -319,7 +307,7 @@
         });
         summary.textContent = 'Matching properties (' + matches + ')';
         if (matches) panel.append(same);
-        if (!a.values.some(Boolean) && !b.values.some(Boolean)) panel.append(node('p','No recorded properties to compare.'));
+        if (!a.values.some(Boolean) && !b.values.some(Boolean)) panel.append(el('p', null, 'No recorded properties to compare.'));
     }
     /** @param {boolean} [focus] */
     function render(focus = false) {
