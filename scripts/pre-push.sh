@@ -34,6 +34,8 @@ else
 fi
 
 echo "Running quick tests..."
-pytest tests/ --timeout=60 -x -q
+# The browser (e2e) and Docker (integration) tests run in their own CI jobs. Running the e2e tests first
+# leaves an event loop running that breaks the async tests after them.
+pytest tests/ -m "not integration and not e2e" --timeout=60 -x -q
 
 echo "Pre-push checks passed."
