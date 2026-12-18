@@ -243,7 +243,9 @@ def purge_old_windows(engine: Engine, retention_days: int) -> int:
     if retention_days <= 0:
         return 0
 
-    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
+    # Stored values read "YYYY-MM-DD HH:MM:SS.ffffff" (naive UTC) and are compared as text, so the cutoff must use the
+    # same format: the sqlite adapter would write a "T" that sorts after the space and delete a day too much.
+    cutoff = (datetime.now(UTC) - timedelta(days=retention_days)).strftime("%Y-%m-%d %H:%M:%S.%f")
     deleted = 0
 
     with engine.begin() as conn:
