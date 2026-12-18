@@ -33,8 +33,7 @@ def get_quality_gate_status(base_url: str, project_key: str, token: str) -> dict
     req = urllib.request.Request(url, headers={"Authorization": f"Basic {auth}"})
 
     with urllib.request.urlopen(req) as response:
-        data = json.loads(response.read())
-        return data
+        return json.loads(response.read())
 
 
 def get_measures(base_url: str, project_key: str, token: str, metric_keys: list[str]) -> dict[str, Any]:
@@ -55,8 +54,7 @@ def get_measures(base_url: str, project_key: str, token: str, metric_keys: list[
     req = urllib.request.Request(url, headers={"Authorization": f"Basic {auth}"})
 
     with urllib.request.urlopen(req) as response:
-        data = json.loads(response.read())
-        return data
+        return json.loads(response.read())
 
 
 def main() -> int:

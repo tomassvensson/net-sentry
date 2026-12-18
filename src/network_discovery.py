@@ -558,7 +558,7 @@ def discover_default_gateways() -> list[str]:
     The gateway is normally the home router, which also answers DNS for the hostnames its DHCP clients sent.
     """
     windows = platform.system().lower() == "windows"
-    command = ["route", "print", "-4", "0.0.0.0"] if windows else ["ip", "-4", "route", "show", "default"]
+    command = ["route", "print", "-4", "0.0.0.0"] if windows else ["ip", "-4", "route", "show", "default"]  # nosec B104  # a route-table query, not a socket bind
     try:
         result = subprocess.run(
             command,
@@ -582,7 +582,7 @@ def parse_default_gateways(output: str, windows: bool) -> list[str]:
         parts = line.split()
         if windows:
             # "          0.0.0.0          0.0.0.0     192.168.178.1   192.168.178.20     25"
-            candidate = parts[2] if len(parts) >= 5 and parts[0] == "0.0.0.0" and parts[1] == "0.0.0.0" else None
+            candidate = parts[2] if len(parts) >= 5 and parts[0] == "0.0.0.0" and parts[1] == "0.0.0.0" else None  # nosec B104  # compares route-table text, not a socket bind
         else:
             # "default via 192.168.178.1 dev eth0 proto dhcp metric 100"
             candidate = parts[parts.index("via") + 1] if "via" in parts[:-1] and parts[0] == "default" else None
