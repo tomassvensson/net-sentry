@@ -229,6 +229,14 @@ def _span(value: timedelta | None) -> str:
 
 
 templates.env.filters["span"] = _span
+
+
+def _inspection_default() -> bool:
+    """scan.ble_inspection_allowed_by_default: devices without their own decision count as allowed."""
+    return bool(_runtime_config and _runtime_config.scan.ble_inspection_allowed_by_default)
+
+
+templates.env.globals["inspection_default"] = _inspection_default
 templates.env.globals["TRUST_STATUSES"] = TRUST_STATUSES
 
 # Module-level engine reference (set during lifespan)
@@ -871,19 +879,23 @@ async def inspect_ble_device(
     request: Request,
     mac_address: str,
     session: DbSession,
-    confirmed: Annotated[bool, Form()],
+    confirmed: Annotated[bool, Form()] = False,
     _user: AuthUser = None,
 ) -> JSONResponse:
-    """Inspect one known BLE device on demand. Only enrolled battery levels are retained."""
-    from src.ble_inspection import InspectionBusyError, InspectionError, inspect_device
+    """Inspect one known BLE device on demand. Only enrolled battery levels are retained.
+
+    The operator confirms that they own the device or may inspect it, unless that is already remembered for it
+    (or allowed by default). Confirming is remembered.
+    """
+    from src.ble_inspection import InspectionBusyError, InspectionError, inspect_device, inspection_allowed
 
     if request.scope.get("synthetic_demo") or (_runtime_config and not _runtime_config.scan.ble_enabled):
         raise HTTPException(403, "BLE inspection is disabled.")
-    if not confirmed:
-        raise HTTPException(422, "Confirm that you own this device or have permission to inspect it.")
     device = session.query(Device).filter(_NOT_MERGED, Device.mac_address == mac_address).first()
     if device is None:
         raise HTTPException(404, _DEVICE_NOT_FOUND)
+    if not confirmed and not inspection_allowed(device, _inspection_default()):
+        raise HTTPException(422, "Confirm that you own this device or have permission to inspect it.")
     if device.device_type != "bluetooth" or not device.ble_metadata:
         raise HTTPException(422, "A BLE advertisement for this address is required.")
     try:
@@ -893,8 +905,33 @@ async def inspect_ble_device(
     except InspectionError as exc:
         raise HTTPException(503, str(exc)) from exc
     session.refresh(device)
+    if confirmed:
+        device.inspection_allowed = True
     device_settings.store_battery(session, device, services)
     return JSONResponse({"services": services}, headers={"Cache-Control": "no-store"})
+
+
+class InspectionPermission(BaseModel):
+    """Whether the operator owns the device or may inspect it; null goes back to the configured default."""
+
+    allowed: StrictBool | None
+
+
+@v1.put("/devices/{mac_address}/inspection-permission", responses={404: {"description": "Device not found"}})
+@limiter.limit("60/minute")
+def set_inspection_permission(
+    request: Request,
+    mac_address: str,
+    body: InspectionPermission,
+    session: DbSession,
+    _user: AuthUser = None,
+) -> dict[str, bool | None]:
+    """Remember (or forget) that this device may be inspected over Bluetooth."""
+    device = session.query(Device).filter(_NOT_MERGED, Device.mac_address == mac_address).first()
+    if device is None:
+        raise HTTPException(404, _DEVICE_NOT_FOUND)
+    device.inspection_allowed = body.allowed
+    return {"allowed": body.allowed}
 
 
 @v1.get("/devices/{mac_address}/windows", responses={404: {"description": "Device not found"}})
@@ -2050,6 +2087,8 @@ def device_detail_page(
                 raise HTTPException(422, "Choose Bluetooth records from the device table again.")
         lookalikes = ble_lookalikes.find(session, device, selection)
 
+    from src.ble_inspection import inspection_allowed
+
     return templates.TemplateResponse(
         request=request,
         name="device_detail.html",
@@ -2058,6 +2097,7 @@ def device_detail_page(
             "presence": evidence_context(device),
             **device_settings.policy_context(session, device),
             "ble_enabled": _runtime_config is None or _runtime_config.scan.ble_enabled,
+            "inspection_allowed": inspection_allowed(device, _inspection_default()),
             "similar_devices": similar,
             "lookalikes": lookalikes,
             "addresses": addresses_by_mac(session, [device.mac_address]).get(device.mac_address, []),

@@ -57,6 +57,20 @@
         results.replaceChildren(readings, clear, groups);
     }
 
+    // The tick is the remembered decision: changing it saves it for this device.
+    const permission = /** @type {HTMLInputElement} */ (form.querySelector('input[type=checkbox]'));
+    permission.addEventListener('change', async () => {
+        try {
+            await NetSentryRequests.fetchJson(
+                'Remember inspection permission',
+                '/api/v1/devices/' + encodeURIComponent(String(panel.dataset.mac)) + '/inspection-permission',
+                {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({allowed: permission.checked})});
+            status.textContent = '';
+        } catch (error) {
+            status.textContent = /** @type {Error} */ (error).message;
+        }
+    });
+
     form.addEventListener('submit', async event => {
         event.preventDefault();
         if (button.disabled || !form.reportValidity()) return;
@@ -73,7 +87,6 @@
             status.textContent = /** @type {Error} */ (error).message;
         } finally {
             button.disabled = false;
-            form.reset();
         }
     });
 })();

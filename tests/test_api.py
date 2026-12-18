@@ -940,3 +940,75 @@ def test_vendor_sort_includes_visible_fallbacks_across_pages(client, db_engine):
         for prefix in ("/?", "/api/v1/devices-table?"):
             html = "".join(client.get(f"{prefix}sort=vendor&order={order}&page={page}").text for page in (1, 2))
             assert re.findall(r"<code>([^<]+)</code>", html) == [f"02:00:00:00:00:{i:02X}" for i in expected]
+
+
+def _bluetooth_device(db_engine, mac="02:00:00:00:00:03"):
+    with get_session(db_engine) as session:
+        session.add(Device(mac_address=mac, device_type="bluetooth", ble_metadata={"at": "2026-01-01T10:00:00+00:00"}))
+    return mac
+
+
+def _inspection_allowed(db_engine, mac):
+    with get_session(db_engine) as session:
+        return session.query(Device).filter_by(mac_address=mac).one().inspection_allowed
+
+
+def test_ble_inspection_permission_is_remembered(client, db_engine, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src import ble_inspection
+
+    mac = _bluetooth_device(db_engine)
+    inspect = AsyncMock(return_value=[])
+    monkeypatch.setattr(ble_inspection, "inspect_device", inspect)
+    client.get("/")  # the CSRF cookie
+    headers = {"X-CSRFToken": client.cookies["csrftoken"]}
+    url = f"/api/v1/devices/{mac}/ble-inspection"
+    permission = f"/api/v1/devices/{mac}/inspection-permission"
+    assert "checked" not in client.get("/devices/" + mac).text.split('id="ble-inspection"')[1].split("</form>")[0]
+
+    assert client.post(url, headers=headers).status_code == 422  # nothing remembered yet
+    assert client.post(url, data={"confirmed": "true"}, headers=headers).status_code == 200
+    assert _inspection_allowed(db_engine, mac) is True  # confirming is remembered
+    assert client.post(url, headers=headers).status_code == 200  # so it is not asked again
+    assert " checked" in client.get("/devices/" + mac).text.split('id="ble-inspection"')[1].split("</form>")[0]
+
+    assert client.put(permission, json={"allowed": False}, headers=headers).json() == {"allowed": False}
+    assert client.post(url, headers=headers).status_code == 422
+    assert client.put(permission, json={"allowed": None}, headers=headers).json() == {"allowed": None}
+    assert _inspection_allowed(db_engine, mac) is None
+    assert client.put(permission, json={"allowed": "yes"}, headers=headers).status_code == 422
+    assert (
+        client.put(
+            "/api/v1/devices/02:00:00:00:99:99/inspection-permission", json={"allowed": True}, headers=headers
+        ).status_code
+        == 404
+    )
+
+
+def test_ble_inspection_allowed_by_default(client, db_engine, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src import api, ble_inspection
+    from src.config import AppConfig
+
+    config = AppConfig()
+    config.scan.ble_inspection_allowed_by_default = True
+    monkeypatch.setattr(api, "_runtime_config", config)
+    monkeypatch.setattr(ble_inspection, "inspect_device", AsyncMock(return_value=[]))
+    client.get("/")  # the CSRF cookie
+    headers = {"X-CSRFToken": client.cookies["csrftoken"]}
+    fresh = _bluetooth_device(db_engine)
+    declined = _bluetooth_device(db_engine, "02:00:00:00:00:04")
+
+    assert (
+        client.put(
+            f"/api/v1/devices/{declined}/inspection-permission", json={"allowed": False}, headers=headers
+        ).status_code
+        == 200
+    )
+    assert client.post(f"/api/v1/devices/{fresh}/ble-inspection", headers=headers).status_code == 200  # the default
+    assert (
+        client.post(f"/api/v1/devices/{declined}/ble-inspection", headers=headers).status_code == 422
+    )  # its own decision
+    assert " checked" in client.get("/devices/" + fresh).text.split('id="ble-inspection"')[1].split("</form>")[0]
