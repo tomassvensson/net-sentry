@@ -15,6 +15,7 @@ from src.database import get_session
 from src.history import insights, pings
 from src.history.record import TOTAL
 from src.models import (
+    AccessPointSample,
     Base,
     CollectorRun,
     Device,
@@ -183,6 +184,29 @@ def test_roaming_spans_and_clients_per_access_point(session) -> None:
     assert sum(data["per_node"]["Loft"]) == 2 and sum(data["per_band"]["6 GHz"]) == 1
 
 
+def test_radio_environment_busy_bands_and_networks_nearby(session) -> None:
+    def add(mac: str, source: str, band: str, channel: int, **fields) -> None:
+        session.add(
+            AccessPointSample(
+                mac_address=mac, source=source, at=NOW - timedelta(minutes=5), band=band, channel=channel, **fields
+            )
+        )
+
+    add("02:00:5E:00:00:10", "router", "5", 100, utilization_percent=30)
+    add("02:00:5E:00:00:10", "router", "5", 100, utilization_percent=50)
+    add("02:00:5E:00:00:21", "scan", "5", 100, standards="n/ac/ax", width_mhz=80)
+    add("02:00:5E:00:00:22", "scan", "2.4", 6, standards="g/n")
+    add("02:00:5E:00:00:23", "scan", "2.4", 6)
+    session.flush()
+    result = insights.radios(session, 24, NOW)
+    assert [value for value in result["busy"]["5"] if value is not None] == [40]
+    near = result["nearby"]
+    assert (near["total"], near["bands"], near["channels"]) == (3, ["2.4", "5"], [6, 100])
+    assert near["counts"] == {"2.4:6": 2, "5:100": 1}
+    assert near["mine"] == ["5:100"]
+    assert near["generations"] == {"Wi-Fi 4": 1, "Wi-Fi 6": 1, "older or unknown": 1}
+
+
 def test_traffic_busiest_devices_and_heatmap(session) -> None:
     hour = (NOW - timedelta(hours=2)).replace(minute=0)
     for subject, amount in ((LAN, 600), (PHONE, 300), ("02:00:5E:00:02:99", 50)):
@@ -255,7 +279,7 @@ def client(engine) -> Generator[TestClient]:
     set_engine(None)
 
 
-@pytest.mark.parametrize("part", ["presence", "signal", "connections", "roaming", "traffic", "scanner"])
+@pytest.mark.parametrize("part", ["presence", "signal", "connections", "roaming", "radios", "traffic", "scanner"])
 def test_statistics_api_and_page(client, part) -> None:
     response = client.get(f"/api/v1/statistics/{part}?hours=24&tz=Europe/Berlin&mac_address={PHONE}")
     assert response.status_code == 200

@@ -67,6 +67,19 @@
         </div>
         <p class="history-note">From the router's Wi-Fi client list, read every 5 minutes. Devices that switched access point most often come first.</p>
 
+        <h2 id="radios">Wi-Fi: radio environment</h2>
+        <div class="history-tiles">
+        {% for key, label in [('nearby', 'Networks nearby'), ('modern', 'Wi-Fi 6 or newer'), ('crowded', 'Most crowded channel')] %}
+            <div class="history-tile" data-tile="{{ key }}"><span>{{ label }}</span><b></b><small></small></div>
+        {% endfor %}
+        </div>
+        <div class="history-grid two">
+            <div class="chart" data-chart="busy"></div>
+            <div class="chart" data-chart="generations"></div>
+            <div class="chart wide" data-chart="channels"></div>
+        </div>
+        <p class="history-note">Busy: channel utilization reported by the router's own radios. Channels and generations: networks heard by this scanner in the last hour, per band and channel.</p>
+
         <h2 id="traffic">Traffic</h2>
         <div class="history-grid two">
             <div class="chart wide" data-chart="talkers"></div>

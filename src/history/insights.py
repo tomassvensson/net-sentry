@@ -16,6 +16,7 @@ from src.history.pings import FINE, interval_start
 from src.history.queries import step_seconds
 from src.history.record import TOTAL
 from src.models import (
+    AccessPointSample,
     CollectorRun,
     Device,
     PingSample,
@@ -26,6 +27,7 @@ from src.models import (
     WifiSample,
 )
 from src.presence_calendar import as_naive_utc, as_utc, collector_coverage
+from src.routers.stations import wifi_generation
 
 # Device types grouped as the charts show them.
 KINDS = {"lan": "Network (LAN)", "wifi": "Wi-Fi clients", "ap": "Wi-Fi networks", "bluetooth": "Bluetooth"}
@@ -403,6 +405,70 @@ def traffic(session: Session, hours: int, now: datetime, tz: tzinfo) -> dict[str
             "other": rest,
         },
         "heatmap": {"days": (end - heat_since).days, "values": _fold(grid, total, measured, tz)},
+    }
+
+
+_NEARBY_FOR = timedelta(hours=1)
+_BANDS = ("2.4", "5", "6")
+
+
+def radios(session: Session, hours: int, now: datetime) -> dict[str, Any]:
+    """How busy each band is over time, and what the networks around use: channels, widths and Wi-Fi generations.
+
+    ``busy`` is the average channel utilization of the router's own radios per band; ``nearby`` counts the networks
+    the scanner heard in the last hour per band and channel, and ``mine`` marks the channels the router uses.
+    """
+    start, end = _window(hours, now)
+    grid = _Grid(start, end, step_seconds(timedelta(hours=hours), 900))
+    busy: dict[str, list[list[int]]] = {band: [[] for _ in grid.seconds] for band in _BANDS}
+    rows = session.query(AccessPointSample).filter(AccessPointSample.at >= start, AccessPointSample.at <= end)
+    for row in rows.order_by(AccessPointSample.at):
+        index = grid.index(row.at)
+        if (
+            row.source != "scan"
+            and row.band in busy
+            and row.utilization_percent is not None
+            and 0 <= index < len(grid.seconds)
+        ):
+            busy[row.band][index].append(row.utilization_percent)
+    newest: dict[str, AccessPointSample] = {}
+    for row in (
+        session.query(AccessPointSample)
+        .filter(AccessPointSample.at >= end - _NEARBY_FOR, AccessPointSample.at <= end)
+        .order_by(AccessPointSample.at)
+    ):
+        newest[f"{row.source == 'scan'}{row.mac_address}{row.band}"] = row
+    per_channel: dict[tuple[str, int], int] = defaultdict(int)
+    mine: set[tuple[str, int]] = set()
+    widths: dict[str, int] = defaultdict(int)
+    generations: dict[str, int] = defaultdict(int)
+    for row in newest.values():
+        if row.band and row.channel:
+            if row.source == "scan":
+                per_channel[(row.band, row.channel)] += 1
+                widths[f"{row.width_mhz} MHz" if row.width_mhz else "unknown"] += 1
+                generation = wifi_generation(row.standards)
+                generations[f"Wi-Fi {generation}" if generation else "older or unknown"] += 1
+            else:
+                mine.add((row.band, row.channel))
+    channels = sorted({channel for _, channel in per_channel} | {channel for _, channel in mine})
+    return {
+        "times": grid.times,
+        "offline": [False] * len(grid.seconds),
+        "busy": {
+            band: [round(sum(v) / len(v)) if v else None for v in values]
+            for band, values in busy.items()
+            if any(values)
+        },
+        "nearby": {
+            "bands": [band for band in _BANDS if any(b == band for b, _ in [*per_channel, *mine])],
+            "channels": channels,
+            "counts": {f"{band}:{channel}": count for (band, channel), count in per_channel.items()},
+            "mine": [f"{band}:{channel}" for band, channel in sorted(mine)],
+            "total": sum(per_channel.values()),
+            "widths": dict(sorted(widths.items())),
+            "generations": dict(sorted(generations.items())),
+        },
     }
 
 

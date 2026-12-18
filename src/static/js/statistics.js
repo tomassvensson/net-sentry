@@ -35,6 +35,9 @@
      * @typedef {{times: string[], start: string, end: string, nodes: string[], bands: string[],
      *   per_node: Record<string, number[]>, per_band: Record<string, number[]>,
      *   devices: (DeviceRef & {switches: number, spans: [string, string, string, string][]})[]}} RoamingStats
+     * @typedef {{times: string[], offline: boolean[], busy: Record<string, (number | null)[]>,
+     *   nearby: {bands: string[], channels: number[], counts: Record<string, number>, mine: string[], total: number,
+     *     widths: Record<string, number>, generations: Record<string, number>}}} RadioStats
      * @typedef {{hourly: {times: string[], devices: {name: string, bytes: number[]}[], other: number[]},
      *   heatmap: {days: number, values: number[][]}}} TrafficStats
      * @typedef {{times: string[], offline: boolean[], coverage_percent: number | null, scans: number,
@@ -193,6 +196,36 @@
         });
     }
 
+    /** @param {RadioStats} data */
+    function showRadios(data) {
+        const {render, heatmap, formats} = charts();
+        const near = data.nearby;
+        const BAND_COLOR = {'2.4': 'chart-important', '5': 'chart-down', '6': 'chart-default'};
+        tile('nearby', near.total.toLocaleString(), near.total ? 'heard by the scanner in the last hour' : 'none heard recently');
+        const modern = Object.entries(near.generations).filter(([name]) => /Wi-Fi (6|7|8)/.test(name)).reduce((sum, [, count]) => sum + count, 0);
+        tile('modern', near.total ? formats.percent(Math.round(100 * modern / near.total)) : '–', 'of the networks nearby');
+        const crowded = Object.entries(near.counts).sort((a, b) => b[1] - a[1])[0];
+        const mine = near.mine.map(key => key.replace(':', ' GHz, channel ')).join('; ');
+        tile('crowded', crowded ? `Channel ${crowded[0].split(':')[1]}` : '–',
+            [crowded && `${crowded[0].split(':')[0]} GHz, ${crowded[1]} networks`, mine && 'your router: ' + mine].filter(Boolean).join('; '));
+        render(host('busy'), {
+            title: 'Channel utilization of your router’s radios', format: 'percent', zero: true, times: data.times, shade: data.offline,
+            series: Object.entries(data.busy).map(([band, values]) => ({name: band + ' GHz', values, color: BAND_COLOR[/** @type {'2.4' | '5' | '6'} */ (band)] || 'chart-up'})),
+            empty: 'The router reported no radio load in this period.',
+        });
+        const generations = Object.keys(near.generations);
+        heatmap(host('generations'), {
+            title: 'Networks nearby by Wi-Fi generation', rows: ['Networks'], columns: generations,
+            values: [generations.map(name => near.generations[name])], format: 'count', unit: 'networks', color: 'chart-realtime',
+            empty: 'No scan with this information in the last hour.',
+        });
+        heatmap(host('channels'), {
+            title: 'Networks nearby per channel', rows: near.bands.map(band => band + ' GHz'), columns: near.channels.map(String),
+            values: near.bands.map(band => near.channels.map(channel => near.counts[`${band}:${channel}`] || null)),
+            format: 'count', unit: 'networks', color: 'chart-important', empty: 'No scan with this information in the last hour.',
+        });
+    }
+
     /**
      * @param {TrafficStats} data
      * @param {number} hours
@@ -266,15 +299,16 @@
         root.setAttribute('aria-busy', 'true');
         try {
             const mac = signalDevice.value;
-            const [presence, signal, connections, roaming, traffic, scanner] = await Promise.all([
+            const [presence, signal, connections, roaming, radios, traffic, scanner] = await Promise.all([
                 get('presence'), get('signal', mac ? '&mac_address=' + encodeURIComponent(mac) : ''), get('connections'),
-                get('roaming'), get('traffic'), get('scanner'),
+                get('roaming'), get('radios'), get('traffic'), get('scanner'),
             ]);
             if (mine !== request) return;
             showPresence(presence);
             showSignal(signal, mac);
             showConnections(connections);
             showRoaming(roaming);
+            showRadios(radios);
             showTraffic(traffic, hours);
             showScanner(scanner);
             status.textContent = 'Updated ' + window.NetSentryTime.format(new Date(), 'minute');
