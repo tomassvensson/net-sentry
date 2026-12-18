@@ -11,7 +11,7 @@
     const FLUSH_MS = 5000;  // how often a queued refresh checks whether it may run
     const refreshedText = /** @type {HTMLTimeElement} */ (document.getElementById('table-refreshed'));
     const nextText = /** @type {HTMLTimeElement} */ (document.getElementById('table-next-refresh'));
-    let refreshedAt = Number(body.dataset.refreshedAt) || Date.now();  // preset when Back restored older rows
+    let refreshedAt = Date.now();
     let nextTick = Date.now() + REFRESH_MS;
     let nextFlush = Date.now() + FLUSH_MS;
     let pointerInside = false;
@@ -134,33 +134,33 @@
     /** @type {HTMLElement} */ (document.getElementById('device-refresh')).addEventListener('click', refresh);  // explicit: always refresh
     document.body.addEventListener('htmx:afterSwap', /** @type {EventListener} */ (/** @param {CustomEvent} event */ event => {
         if (event.detail.target !== body || !event.detail.xhr) return;
-        delete body.dataset.restored;
         const url = new URL(event.detail.xhr.responseURL);
-        if (url.pathname !== '/api/v1/devices-table') return;
+        if (url.pathname !== '/api/v1/devices-table' || url.searchParams.has('restore')) return;
         body.dataset.refreshUrl = url.pathname + url.search;
         refreshedAt = Date.now();
         showRefreshTimes();
     }));
-    // Restored rows keep their order, but get current contents (e.g. a status changed on the device page).
-    async function updateRestoredRows() {
+    // Never use markup or request URLs from browser storage. Ask the same, filtered
+    // table endpoint to render up to one page of current records in their previous order.
+    async function restoreOrder() {
+        const nav = /** @type {PerformanceNavigationTiming | undefined} */ (performance.getEntriesByType('navigation')[0]);
+        if (nav?.type !== 'back_forward') return;
         try {
-            const response = await fetch(/** @type {string} */ (body.dataset.refreshUrl), {credentials: 'same-origin'});
-            if (!response.ok || !body.dataset.restored) return;
-            const fresh = document.createElement('tbody');
-            fresh.innerHTML = await response.text();
-            const rowFor = /** @param {ParentNode} root */ root => new Map(Array.from(
-                /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll('button[data-status-mac]')),
-                button => /** @type {[string | undefined, HTMLElement]} */ ([button.dataset.statusMac, /** @type {HTMLElement} */ (button.closest('tr'))])));
-            const current = rowFor(fresh);
-            rowFor(body).forEach((row, mac) => {
-                if (current.has(mac)) row.replaceWith(/** @type {HTMLElement} */ (current.get(mac)));
-            });
-            htmx.process(body);
-        } catch (error) {
-            console.error(error);
-        }
+            const saved = JSON.parse(sessionStorage.getItem('ns-device-table') || 'null');
+            if (saved?.url !== location.pathname + location.search || !Number.isFinite(saved.at)
+                || Math.abs(Date.now() - saved.at) > 3600000 || !Array.isArray(saved.ids)
+                || !saved.ids.length || saved.ids.length > 50 || !saved.ids.every(Number.isSafeInteger)) return;
+            const params = new URLSearchParams(location.search);
+            params.set('restore', saved.ids.join(','));
+            await htmx.ajax('GET', '/api/v1/devices-table?' + params.toString(), {target: body, swap: 'innerHTML'});
+            if (Number.isSafeInteger(saved.refreshedAt) && saved.refreshedAt > 0 && saved.refreshedAt <= saved.at) {
+                refreshedAt = saved.refreshedAt;
+                showRefreshTimes();
+            }
+            if (Number.isFinite(saved.scrollY)) window.scrollTo(0, saved.scrollY);
+        } catch { /* Missing or outdated state leaves the fresh table in place. */ }
     }
-    if (body.dataset.restored) updateRestoredRows();
+    restoreOrder().catch(console.error);
     setInterval(() => {
         nextTick = Date.now() + REFRESH_MS;
         autoRefresh();
@@ -173,18 +173,16 @@
     setInterval(showRefreshTimes, 1000);
     showRefreshTimes();
 
-    // Remember the rows as shown, so Back from a device page restores them (see the script after the table).
+    // Save ordering only. Row text, attributes and links are always server-rendered.
     window.addEventListener('pagehide', () => {
         try {
             sessionStorage.setItem('ns-device-table', JSON.stringify({
                 url: location.pathname + location.search,
-                refreshUrl: body.dataset.refreshUrl,
-                html: body.innerHTML.replace(/aria-expanded="true"/g, 'aria-expanded="false"'),
+                ids: Array.from(body.querySelectorAll('[data-row-id]'), row => Number(row.getAttribute('data-row-id'))),
                 scrollY: window.scrollY,
                 refreshedAt,
-                columns: /** @type {HTMLTableSectionElement} */ (/** @type {HTMLTableElement} */ (body.closest('table')).tHead).rows[0].cells.length,  // the device table's own columns
                 at: Date.now(),
             }));
-        } catch (_) { /* storage full or unavailable: Back shows a fresh table */ }
+        } catch { /* Storage unavailable. */ }
     });
 })();

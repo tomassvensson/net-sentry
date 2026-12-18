@@ -991,7 +991,15 @@ def test_back_from_a_device_page_restores_the_rows_as_left(page: Page, base_url:
     page.locator("label[for='status-business']").click()
     expect(page.locator("#status-message")).to_have_text("Saved: Business.")
     _seen_now("02:E2:E0:00:00:0B", "Arrived while away")  # would be first in a fresh table
-    page.go_back()
+    page.evaluate("""() => {
+        const saved = JSON.parse(sessionStorage.getItem('ns-device-table'));
+        if ('html' in saved) throw new Error('Stored dashboard markup');
+        saved.html = '<tr id="untrusted"><td>Forged row</td></tr>';
+        sessionStorage.setItem('ns-device-table', JSON.stringify(saved));
+    }""")
+    with page.expect_response(lambda response: "restore=" in response.url):
+        page.go_back()
+    expect(page.locator("#untrusted")).to_have_count(0)
     expect(page.locator(f"button.trust-icon[data-status-mac='{mac}']")).to_have_attribute("data-status", "business")
     assert _names(page) == before
     assert "Arrived while away" not in _names(page)

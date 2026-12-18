@@ -54,6 +54,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from starlette.datastructures import URL
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request as StarletteRequest
@@ -952,8 +953,8 @@ async def inspect_ble_device(
         raise HTTPException(422, "A BLE advertisement for this address is required.")
     try:
         services = await inspect_device(mac_address)
-    except InspectionBusyError as exc:
-        raise HTTPException(409, str(exc)) from exc
+    except InspectionBusyError:
+        raise HTTPException(409, "A BLE inspection is already running. Try again when it finishes.") from None
     except InspectionError as exc:
         raise HTTPException(503, str(exc)) from exc
     session.refresh(device)
@@ -1875,7 +1876,7 @@ def dashboard(
         default = session.query(SavedFilter).filter_by(is_default=True).first()
         if default is not None and (query := DeviceFilter.from_query_string(default.query).query_string()):
             ordering = "" if sort == "recent" and order == "desc" else f"&sort={sort}&order={order}"
-            return RedirectResponse(url=f"/?{query}{ordering}", status_code=303)
+            return RedirectResponse(url=URL("/").replace(query=query + ordering), status_code=303)
     device_filter = DeviceFilter.from_params(request.query_params)
     saved = session.query(SavedFilter).order_by(func.lower(SavedFilter.name)).all()
     return templates.TemplateResponse(
@@ -1913,7 +1914,14 @@ def devices_table_fragment(
     return templates.TemplateResponse(
         request=request,
         name="devices_table.html",
-        context=_dashboard_context(session, page, sort, order, DeviceFilter.from_params(request.query_params)),
+        context=_dashboard_context(
+            session,
+            page,
+            sort,
+            order,
+            DeviceFilter.from_params(request.query_params),
+            restore=request.query_params.get("restore", ""),
+        ),
     )
 
 
@@ -2040,8 +2048,8 @@ async def bulk_devices(
                 secure=request.url.scheme == "https",
                 path="/api/v1/ble-inspection",
             )
-        except InspectionBusyError as exc:
-            raise HTTPException(409, str(exc)) from exc
+        except InspectionBusyError:
+            raise HTTPException(409, "A BLE inspection is already running. Try again when it finishes.") from None
         return {"action": body.action, "count": len(targets), "skipped": len(devices) - len(targets), "job": status}
     if demo:
         raise HTTPException(403, "Port scans are disabled in the demo.")

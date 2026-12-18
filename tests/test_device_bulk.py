@@ -355,3 +355,15 @@ def test_confirmed_bulk_inspection_is_remembered(client, engine, monkeypatch) ->
     monkeypatch.setattr(ble_inspection, "inspection_job", ble_inspection.InspectionJob())
     assert bulk(client, action="ble_inspection", macs=[BUDS], confirmed=True).status_code == 200
     assert _allowed(engine, BUDS) is True
+
+
+def test_busy_inspection_does_not_expose_exception(client, monkeypatch) -> None:
+    from src import ble_inspection
+
+    def busy(*args):
+        raise ble_inspection.InspectionBusyError("private diagnostic")
+
+    monkeypatch.setattr(ble_inspection.inspection_job, "start", busy)
+    result = bulk(client, action="ble_inspection", macs=[BUDS], confirmed=True)
+    assert result.status_code == 409
+    assert "private diagnostic" not in result.text

@@ -289,23 +289,6 @@
             </tbody>
         </table>
         </div>
-        <script nonce="{{ request.state.csp_nonce }}">
-            // Back from a device page: show the rows exactly as they were left (see dashboard.js), not re-sorted.
-            (() => {
-                try {
-                    if (performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return;
-                    const saved = JSON.parse(sessionStorage.getItem('ns-device-table') || 'null');
-                    if (!saved || saved.url !== location.pathname + location.search || Date.now() - saved.at > 3600000) return;
-                    if (saved.columns !== document.getElementById('device-table-body').closest('table').tHead.rows[0].cells.length) return;  // saved by a version with other columns
-                    const body = document.getElementById('device-table-body');
-                    body.innerHTML = saved.html;
-                    body.dataset.refreshUrl = saved.refreshUrl;
-                    body.dataset.restored = '1';
-                    body.dataset.refreshedAt = saved.refreshedAt || saved.at;
-                    window.scrollTo(0, saved.scrollY);
-                } catch (_) { /* storage unavailable: show the fresh table */ }
-            })();
-        </script>
         {% include "bulk_actions.html" %}
     </div>
     </main>
