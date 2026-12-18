@@ -6,6 +6,7 @@
 # Job map (GitHub -> GitLab):
 #   lint          -> lint
 #   type-check    -> type-check
+#   js-check      -> js-check
 #   test          -> test:linux + test:windows on request (Python 3.13, like the GitHub matrix)
 #   security      -> security (pip-audit, bandit) + trivy (filesystem scan)
 #   integration   -> not mirrored (needs Docker; continue-on-error on GitHub)
@@ -50,6 +51,19 @@ type-check:
   extends: .python
   script:
     - mypy src/ --ignore-missing-imports
+
+js-check:
+  stage: check
+  image: node:24
+  interruptible: true
+  cache:
+    key: npm
+    paths:
+      - .npm
+  script:
+    - npm ci --ignore-scripts --cache .npm
+    - npm run typecheck
+    - npm run lint
 
 test:linux:
   extends: .python
