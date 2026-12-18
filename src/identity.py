@@ -43,7 +43,7 @@ SOURCE_LABELS: dict[str, str] = {
     "netbios": "NetBIOS",
     "llmnr": "LLMNR",
     "dns": "Reverse DNS",
-    "ports": "Open TCP ports",
+    "ports": "Open ports",
     "ttl": "Ping TTL",
 }
 # Most trusted first. Names a person typed (Home Assistant, router nicknames) beat names devices report.

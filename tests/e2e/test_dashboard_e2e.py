@@ -306,7 +306,7 @@ def test_manual_port_scan_controls(page: Page, base_url: str, deferred: int) -> 
 
     page.route(re.compile(r".*/api/v1/port-scan(\?.*)?$"), handle)
     page.goto(base_url)
-    expect(page.get_by_role("columnheader", name="Open TCP ports")).to_be_visible()
+    expect(page.get_by_role("columnheader", name="Open ports")).to_be_visible()
     button = page.get_by_role("button", name="Scan ports on all devices", exact=True)
     button.click()
     page.get_by_role("dialog").get_by_role("button", name="Merge", exact=True).click()

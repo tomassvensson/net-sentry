@@ -24,7 +24,7 @@ SEEN: dict[str, tuple[str, str, timedelta]] = {
     "away7d": ("Not seen for 7 days", "away", timedelta(days=7)),
     "away30d": ("Not seen for 30 days", "away", timedelta(days=30)),
 }
-PORTS = {"open": "Open TCP ports", "none": "No open ports found", "unscanned": "Not port-scanned"}
+PORTS = {"open": "Open TCP or UDP ports", "none": "No open ports found", "unscanned": "Not port-scanned"}
 ADDRESS = {"yes": "Has an IP address", "no": "No IP address"}
 # Without this, hidden devices are left out: hiding is not a filter, but it is undone the same way.
 HIDDEN = {"include": "Including hidden devices", "only": "Only hidden devices"}
@@ -152,11 +152,20 @@ class DeviceFilter:
             else:
                 query = query.filter(or_(latest.last_seen.is_(None), latest.last_seen < since))
         if self.ports == "open":
-            query = query.filter(Device.open_ports.is_not(None), Device.open_ports != "")
+            query = query.filter(
+                or_(
+                    func.coalesce(Device.open_ports, "") != "",
+                    func.coalesce(Device.open_udp_ports, "") != "",
+                )
+            )
         elif self.ports == "none":
-            query = query.filter(Device.open_ports == "")
+            query = query.filter(
+                or_(Device.open_ports.is_not(None), Device.open_udp_ports.is_not(None)),
+                func.coalesce(Device.open_ports, "") == "",
+                func.coalesce(Device.open_udp_ports, "") == "",
+            )
         elif self.ports == "unscanned":
-            query = query.filter(Device.open_ports.is_(None))
+            query = query.filter(Device.open_ports.is_(None), Device.open_udp_ports.is_(None))
         has_ip = or_(
             func.coalesce(Device.ip_address, "") != "",
             exists().where(DeviceAddress.mac_address == Device.mac_address),

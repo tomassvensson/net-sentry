@@ -275,7 +275,7 @@
                         ('first_seen', 'First Seen', 'Sort by actual window start time, newest or oldest', 'desc'),
                         ('scans', 'Replies / scans', 'Ping replies/attempts for network devices, otherwise number of sightings', 'asc'),
                         ('ping_loss', 'Ping loss', 'Sort by measured ping loss', 'desc'),
-                        ('ports', 'Open TCP ports', 'Sort by number of open TCP ports', 'asc'),
+                        ('ports', 'Open ports', 'Sort by number of open TCP and UDP ports', 'asc'),
                         ('port_scan', 'Port scan', 'Sort by scan availability and pending requests', 'asc')
                     ] %}
                     {% set next_order = ('desc' if order == 'asc' else 'asc') if sort == key else initial_order %}

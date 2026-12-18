@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from ipaddress import ip_address
 from typing import Any
 
-from sqlalchemy import case, func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session, aliased
 
 from src.categorizer import CATEGORY_LABELS
@@ -148,10 +148,17 @@ def _device_column_order(latest: Any, sort: str, order: str) -> tuple[Any, ...]:
         *((Device.category == key, label) for key, label in CATEGORY_LABELS.items()),
         else_=func.replace(Device.category, "_", " "),
     )
+
+    def _count(column: Any) -> Any:
+        return case(
+            (column.is_(None), 0),
+            (column == "", 0),
+            else_=func.length(column) - func.length(func.replace(column, ",", "")) + 1,
+        )
+
     ports = case(
-        (Device.open_ports.is_(None), None),
-        (Device.open_ports == "", 0),
-        else_=func.length(Device.open_ports) - func.length(func.replace(Device.open_ports, ",", "")) + 1,
+        (and_(Device.open_ports.is_(None), Device.open_udp_ports.is_(None)), None),
+        else_=_count(Device.open_ports) + _count(Device.open_udp_ports),
     )
     scans = case(
         (Device.ping_attempts > 0, Device.ping_replies),
