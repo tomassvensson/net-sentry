@@ -26,10 +26,20 @@ FULL_TCP_PORTS = range(1, 65536)
 
 
 def can_scan(address: str | None) -> bool:
-    """Accept literal unicast IPv4 addresses supported by the TCP scanner."""
+    """Keep browser-initiated scans on private IPv4 networks."""
     try:
         value = ip_address(address or "")
-        return value.version == 4 and not (value.is_multicast or value.is_unspecified or value.is_reserved)
+        return (
+            value.version == 4
+            and value.is_private
+            and not (
+                value.is_loopback
+                or value.is_link_local
+                or value.is_multicast
+                or value.is_unspecified
+                or value.is_reserved
+            )
+        )
     except ValueError:
         return False
 

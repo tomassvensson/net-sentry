@@ -216,6 +216,8 @@ port_scan:
 identification:
   # Listen for DHCP requests (UDP 67): hostname and OS of devices joining the
   # network. Needs root or CAP_NET_BIND_SERVICE; turn off on a DHCP server.
+  # Linux limits reception to the default IPv4 interface selected at startup.
+  # Restart after changing the default route (for example, Wi-Fi to Ethernet).
   dhcp_listen: true
   # Reverse DNS asked at the router, which knows its DHCP clients' hostnames.
   router_dns: true

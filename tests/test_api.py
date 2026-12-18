@@ -413,7 +413,20 @@ class TestWebPortScan:
         assert _web_port_scan.status()["state"] == "failed"
         assert "80/http" in seeded_client.get("/").text
 
-    @pytest.mark.parametrize("address", [None, "host.example", "0.0.0.0", "224.0.0.1", "::1", "255.255.255.255"])
+    @pytest.mark.parametrize(
+        "address",
+        [
+            None,
+            "host.example",
+            "127.0.0.1",
+            "169.254.169.254",
+            "8.8.8.8",
+            "0.0.0.0",
+            "224.0.0.1",
+            "::1",
+            "255.255.255.255",
+        ],
+    )
     def test_unscannable_addresses(self, address):
         from src.web_port_scan import can_scan
 

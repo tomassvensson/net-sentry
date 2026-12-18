@@ -16,6 +16,7 @@ from src.dhcp_listener import (
     DHCP_SIGNATURES,
     DhcpListener,
     DhcpObservation,
+    _linux_interface,
     dhcp_evidence,
     parse_dhcp_packet,
 )
@@ -525,3 +526,14 @@ class TestListenerErrors:
         listener = DhcpListener(socket_factory=factory)
         assert listener.start() is False
         assert listener.error is not None and "no IPv4" in listener.error
+
+
+def test_listener_scope() -> None:
+    routes = """vpn0 00000000 0 0000 0 0 1 00000000
+wlan0 00000000 0 0003 0 0 600 00000000
+eth0 00000000 0 0003 0 0 100 00000000"""
+    assert _linux_interface(routes) == "eth0"
+    with pytest.raises(OSError, match="No active"):
+        _linux_interface("")
+    with pytest.raises(ValueError, match="specific"):
+        DhcpListener(bind_address="0.0.0.0")
