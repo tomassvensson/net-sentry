@@ -1447,6 +1447,69 @@ def test_back_to_dashboard_button_keeps_the_sort(page: Page, base_url: str) -> N
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+def test_u_goes_up_a_level_but_not_while_typing(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:00:1F"
+    _seed_presence(mac, "Up a level device")
+    page.goto(f"{base_url}/devices/{mac}/timeline")
+    page.keyboard.press("u")
+    page.wait_for_url(f"**/devices/{mac}")
+    page.keyboard.press("u")
+    page.wait_for_url("**/")
+    page.goto(f"{base_url}/alerts")
+    field = page.locator("input[type=text], input:not([type]), textarea").first
+    if field.count():
+        field.focus()
+        page.keyboard.press("u")
+        expect(page).to_have_url(f"{base_url}/alerts")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_the_table_is_used_with_the_arrow_keys_enter_and_s(page: Page, base_url: str) -> None:
+    macs = ["02:E2:E0:00:00:2A", "02:E2:E0:00:00:2B", "02:E2:E0:00:00:2C"]
+    for index, mac in enumerate(macs):
+        _seed_presence(mac, f"Keyboard device {index}")
+    page.goto(f"{base_url}/?q=Keyboard+device&sort=name&order=asc")
+    selected = page.locator("#device-table-body tr.kbd-selected")
+    expect(selected).to_have_count(0)
+    page.keyboard.press("ArrowDown")
+    expect(selected).to_have_count(1)
+    first = selected.inner_text()
+    page.keyboard.press("ArrowDown")
+    assert selected.inner_text() != first
+    page.keyboard.press("ArrowUp")
+    assert selected.inner_text() == first
+    box = selected.locator("input[data-select]")
+    expect(box).not_to_be_checked()
+    page.keyboard.press("Space")
+    expect(box).to_be_checked()
+    page.keyboard.press("Space")
+    expect(box).not_to_be_checked()
+    page.keyboard.press("s")
+    expect(page.locator("#status-menu")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#status-menu")).to_be_hidden()
+    page.evaluate("document.activeElement.blur()")  # closing the picker leaves focus on the status button
+    page.keyboard.press("Enter")
+    page.wait_for_url("**/devices/**")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_the_arrow_keys_hold_back_a_refresh_until_the_pointer_moves(page: Page, base_url: str) -> None:
+    _seed_presence("02:E2:E0:00:00:3A", "Held back device")
+    page.clock.install()
+    page.goto(base_url)
+    page.mouse.move(2, 2)  # outside the table
+    page.keyboard.press("ArrowDown")
+    page.clock.fast_forward(35_000)
+    expect(page.locator("#refresh-paused")).to_be_visible()
+    page.mouse.move(6, 6)  # the pointer takes over, and it is not over the table
+    expect(page.locator("#refresh-paused")).to_be_hidden()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_device_page_suggests_the_same_device_under_an_older_mac(page: Page, base_url: str) -> None:
     from datetime import UTC, datetime, timedelta
 

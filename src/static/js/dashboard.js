@@ -16,6 +16,7 @@
     let nextFlush = Date.now() + FLUSH_MS;
     let pointerInside = false;
     let touch = false;
+    let keyboard = false;  // the arrow keys were the last input: hold back refreshes until the pointer moves
     let lastActivity = 0;
     let pending = false;
 
@@ -27,10 +28,10 @@
     }
 
     // In use: the status picker is open, or the table was used in the last minute and the pointer is still
-    // over it (touch screens have no hover, so recent touches alone count).
+    // over it (touch screens have no hover, so recent touches alone count, and neither do keys, see table-keys.js).
     function inUse() {
         if (statusMenu && !statusMenu.hidden) return true;
-        return Date.now() - lastActivity < QUIET_MS && (pointerInside || touch);
+        return Date.now() - lastActivity < QUIET_MS && (pointerInside || touch || keyboard);
     }
 
     function showPaused() {
@@ -95,6 +96,19 @@
         lastActivity = Date.now();
     }
 
+    // Keys moved the selection: that is the last input until the pointer moves. After that the pointer decides,
+    // so a pointer outside the table lets the queued refresh run.
+    document.addEventListener('ns-table-keyboard', () => {
+        keyboard = true;
+        lastActivity = Date.now();
+        showRefreshTimes();
+    });
+    document.addEventListener('pointermove', () => {
+        if (!keyboard) return;
+        keyboard = false;
+        flushPending();
+        showRefreshTimes();
+    }, {passive: true});
     region.addEventListener('pointerenter', event => {
         pointerInside = true;
         activity(event);

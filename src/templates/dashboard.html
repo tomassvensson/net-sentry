@@ -177,6 +177,8 @@
         .wifi-speed { color: var(--text-dim); }
         .device-signal { text-align: right; font-variant-numeric: tabular-nums; }
         tr:hover { background: rgba(255,255,255,0.03); }
+        #device-table-body tr.kbd-selected > td { background: rgba(255, 213, 79, 0.12); }
+        #device-table-body tr.kbd-selected > td:first-child { box-shadow: inset 3px 0 0 #ffd54f; }
         .badge {
             display: inline-block;
             padding: 0 0.35rem;
@@ -252,6 +254,7 @@
                 <span title="When this table was last loaded from the server, in your local time. This is not the time of the last scan.">Last refreshed: <time id="table-refreshed">…</time></span>
                 <span title="Estimate. The table refreshes every 30 seconds, but waits while you use it: until the pointer leaves it, or after a minute without activity.">Next refresh: <time id="table-next-refresh">…</time></span>
             </p>
+            <p class="status-hint">Keys: ↑ ↓ highlight a device, Space ticks it, Enter opens it, s sets its status. On other pages, u goes up a level.</p>
         </div>
         {% include "device_filter.html" %}
         <div class="table-scroll" role="region" aria-label="Devices">
@@ -347,5 +350,6 @@
 <script src="/static/js/filters.js" defer></script>
 <script src="/static/js/bulk.js" defer></script>
 <script src="/static/js/status-picker.js" defer></script>
+<script src="/static/js/table-keys.js" defer></script>
 </body>
 </html>
