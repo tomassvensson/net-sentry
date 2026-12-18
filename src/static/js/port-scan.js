@@ -37,11 +37,14 @@
             progressError = null;
             const wasActive = active;
             const proto = job.udp ? 'UDP' : 'TCP';
+            const identifying = job.kind === 'identify';
             active = job.state === 'running';
             disableButtons(active);
             if (active) {
                 initiated = true;
-                if (job.full) {
+                if (identifying) {
+                    show('Identifying services: ' + job.completed + '/' + job.total + ' devices processed.');
+                } else if (job.full) {
                     const which = job.total > 1 ? ', device ' + Math.min(job.completed + 1, job.total) + ' of ' + job.total : '';
                     show((job.udp ? 'Full UDP scan' : 'Full port scan') + which + ': ' + job.ports_done.toLocaleString() + ' / ' + job.ports_total.toLocaleString()
                         + ' ' + proto + ' ports checked, ' + job.open_found + (job.udp ? ' answered so far.' : ' open so far.'));
@@ -54,7 +57,11 @@
                 let result = scanned + ' of ' + job.total + ' devices scanned.';
                 if (job.failed) result += ' ' + job.failed + ' failed.';
                 if (waiting) result += ' ' + waiting + ' waiting for device. The collector will retry automatically.';
-                if (job.full && job.total > 1) {
+                if (identifying) {
+                    result = job.deferred ? 'Services not read: the device did not respond.'
+                        : job.failed ? 'Reading the services failed.'
+                        : 'Services read on ' + scanned + ' of ' + job.total + ' devices.';
+                } else if (job.full && job.total > 1) {
                     result = (job.udp ? 'Full UDP scan' : 'Full port scan') + ' finished: ' + scanned + ' of ' + job.total + ' devices scanned, ' + job.open_found + (job.udp ? ' ports answered.' : ' open ports found.');
                     if (job.failed) result += ' ' + job.failed + ' failed.';
                     if (waiting) result += ' ' + waiting + ' did not respond.';
@@ -77,11 +84,12 @@
         if (!button || active) return;
         const full = button.dataset.full === '1';
         const udp = button.dataset.udp === '1';
+        const identify = button.dataset.identify === '1';
         // Only a device with ports on record can lose any; a scan of many devices may include some.
         const mac = button.dataset.portScan;
         let mode = 'replace';
-        const asksWhich = !mac || button.dataset.known === '1';
-        if (asksWhich || full) {
+        const asksWhich = !identify && (!mac || button.dataset.known === '1');
+        if (asksWhich || (full && !identify)) {
             const choice = await window.NetSentryPortMode.ask(mac ? 'this device' : 'the devices', {
                 choose: asksWhich,
                 warning: full ? (udp
@@ -94,15 +102,16 @@
         active = true;
         disableButtons(true);
         lastShown = null;  // a new attempt shows even the same text again
-        show(full ? (udp ? 'Starting full UDP scan…' : 'Starting full port scan…') : (udp ? 'Starting UDP scan…' : 'Starting TCP port scan…'));
+        show(identify ? 'Identifying services…' : full ? (udp ? 'Starting full UDP scan…' : 'Starting full port scan…') : (udp ? 'Starting UDP scan…' : 'Starting TCP port scan…'));
         try {
             const query = new URLSearchParams();
             if (mac) query.set('mac_address', mac);
             if (full) query.set('full', 'true');
             if (udp) query.set('udp', 'true');
-            query.set('mode', mode);
+            if (identify) query.set('identify', 'true');
+            if (!identify) query.set('mode', mode);
             const url = '/api/v1/port-scan?' + query;
-            await NetSentryRequests.fetchJson(udp ? 'Start UDP scan' : full ? 'Start full port scan' : mac ? 'Start device port scan' : 'Start all-device port scan', url, {method: 'POST'});
+            await NetSentryRequests.fetchJson(identify ? 'Identify services' : udp ? 'Start UDP scan' : full ? 'Start full port scan' : mac ? 'Start device port scan' : 'Start all-device port scan', url, {method: 'POST'});
             initiated = true;
             await poll();
         } catch (error) {

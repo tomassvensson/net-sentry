@@ -378,6 +378,42 @@ def test_udp_scan_buttons_of_a_device_start_a_udp_scan(page: Page, base_url: str
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+def test_identify_services_button_reads_the_open_ports_and_shows_the_result(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    mac = "02:E2:E0:00:00:5C"
+    _seed_presence(mac, "Identify device")
+    with get_session(_engine) as session:
+        device = session.query(Device).filter_by(mac_address=mac).one()
+        device.open_ports = "22/ssh,8080/http-alt"
+        device.service_info = {
+            "22": {"port": 22, "service": "ssh", "product": "OpenSSH_9.2", "banner": "SSH-2.0-OpenSSH_9.2"},
+            "8080": {"port": 8080, "by_port": "http-alt"},
+        }
+    sent: list[str] = []
+
+    def handle(route):
+        if route.request.method == "POST":
+            sent.append(route.request.url)
+            route.fulfill(status=202, json={"state": "running", "total": 1, "completed": 0, "kind": "identify"})
+        else:
+            state = "running" if sent else "idle"
+            route.fulfill(json={"state": state, "total": 1, "completed": 0, "failed": 0, "kind": "identify"})
+
+    page.route(re.compile(r".*/api/v1/port-scan(\?.*)?$"), handle)
+    page.goto(f"{base_url}/devices/{mac}")
+    table = page.get_by_role("table", name="What answers on the open ports")
+    expect(table).to_contain_text("OpenSSH_9.2")
+    expect(table).to_contain_text("http-alt?")
+    page.get_by_role("button", name="Identify services").click()
+    expect(page.locator("#port-scan-status")).to_contain_text("Identifying services")
+    assert "identify=true" in sent[0] and "mode=" not in sent[0]  # nothing to merge, so no question
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_manual_scan_error_visible(page: Page, base_url: str) -> None:
     """A refused scan leaves the control available and explains the error."""
 

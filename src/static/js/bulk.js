@@ -158,7 +158,7 @@
             if (action === 'ble_inspection') {
                 showInspection(result.job);
             } else {
-                message.textContent = `Port scan started for ${plural(result.count, 'device')}.${skipped} Progress is shown at the bottom of the page.`;
+                message.textContent = `${action === 'identify_services' ? 'Reading the services' : 'Port scan started'} for ${plural(result.count, 'device')}.${skipped} Progress is shown at the bottom of the page.`;
                 bar.hidden = false;
             }
         } catch (error) {
