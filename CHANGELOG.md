@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Identify services** (device page and bulk action): connects to each open TCP port, reads what the service says first (SSH, FTP, SMTP, POP3, IMAP, Telnet, VNC, MySQL) or sends the smallest request that suits it (`GET /`, a TLS handshake, Redis `PING`, an RDP connection request) and shows service, product and version, the first line or page title, login realm and the TLS certificate (subject, issuer, self-signed, expiry). It only reads and never logs in (`port_scan.probe_timeout_seconds`, `probe_workers`).
 - UDP port scans, kept apart from the TCP ports: **Scan UDP ports** probes a shortlist of services with a real request (DNS, DHCP, TFTP, NTP, NetBIOS, SNMP, IKE, SSDP, STUN, WS-Discovery, NAT-T, mDNS, CoAP, WireGuard; `port_scan.udp_ports`), **Full UDP scan** all 65,535 ports. A port that answers is open; one that stays silent is shown as open or filtered (UDP cannot tell the two apart; a full scan lists only ports that answered). Available on the device page and as bulk actions.
 - A port scan asks whether to merge with the known open ports or replace them (`mode=merge|replace` in the API).
 - Keyboard: u goes up a level; in the device table Up/Down highlight, Space or x tick, Enter opens, s sets the status, Esc clears; / searches, r refreshes and g then a letter opens a page.
