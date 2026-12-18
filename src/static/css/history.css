@@ -69,3 +69,4 @@
 .history [data-asus-only][hidden] {
     display: none;
 }
+.history .radio h3 { font-size: 0.95rem; margin: 1.1rem 0 0.2rem; }

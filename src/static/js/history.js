@@ -33,7 +33,10 @@
  * @property {{down_bytes: number | null, up_bytes: number | null, hourly: HourlyTraffic}} traffic
  * @property {PingData} ping
  * @property {RouterLatencyData} router_latency
+ * @property {RadioData[]} [radios]
  */
+/** @typedef {{at: string, source: string, band: string | null, channel: number | null, width_mhz: number | null, standards: string | null, generation: number | null, security: string | null, features: string | null, streams: number | null, signal_dbm: number | null, noise_dbm: number | null, utilization_percent: number | null, stations: number | null}} RadioReading */
+/** What an access point's radio supports and how busy it is, one per band. @typedef {{band: string | null, current: RadioReading | null, last: RadioReading, series: Record<string, Series>}} RadioData */
 (() => {
     'use strict';
     const {el} = window.NetSentryDom;
@@ -327,6 +330,55 @@
         render(/** @type {HTMLElement} */ (root.querySelector('[data-chart="traffic"]')), {title: 'Internet traffic', kind: 'bar', format: 'bytes', times: sums.times, series: pair(sums.down, sums.up)});
         showPing(root, data.ping, chart);
         showRouterLatency(root, data.router_latency, chart);
+        showRadios(root, data);
+    }
+
+    /* An access point (the router's own radios, or a network seen by a scan): one block per band. */
+    /** @param {HTMLElement} root @param {DeviceData} data */
+    function showRadios(root, data) {
+        const {render, formats} = window.NetSentryCharts;
+        const host = /** @type {HTMLElement} */ (root.querySelector('[data-radios]'));
+        host.replaceChildren();
+        const radios = data.radios || [];
+        host.hidden = !radios.length;
+        radios.forEach(radio => {
+            const now = radio.current || radio.last;
+            const block = el('section', 'radio');
+            block.append(el('h3', '', (radio.band ? radio.band + ' GHz' : 'Radio') + (radio.current ? '' : ' (not seen recently)')));
+            const tiles = el('div', 'history-tiles');
+            /** @param {string} label @param {string} value @param {string} detail */
+            const add = (label, value, detail) => {
+                const box = el('div', 'history-tile');
+                box.append(el('span', '', label), el('b', '', value), el('small', '', detail));
+                tiles.append(box);
+            };
+            add('Wi-Fi standard', now.generation ? 'Wi-Fi ' + now.generation : (now.standards ? '802.11 ' + now.standards : '–'),
+                [now.generation && now.standards && '802.11 ' + now.standards, now.streams && now.streams + ' × ' + now.streams].filter(Boolean).join(', '));
+            add('Channel', now.channel ? String(now.channel) : '–', now.width_mhz ? now.width_mhz + ' MHz wide' : '');
+            add('Encryption', now.security || '–', (now.features || '').split(',').filter(Boolean).join(', '));
+            add('Busy', now.utilization_percent == null ? '–' : formats.percent(now.utilization_percent),
+                now.stations == null ? 'channel utilization' : `channel utilization, ${now.stations} ${now.stations === 1 ? 'client' : 'clients'}`);
+            if (now.noise_dbm != null) add('Noise floor', formats.dbm(now.noise_dbm), 'background noise on the channel');
+            if (now.signal_dbm != null) add('Signal here', formats.dbm(now.signal_dbm), 'as heard by this scanner');
+            block.append(tiles);
+            const grid = el('div', 'history-grid');
+            /** @param {string} title @param {ChartFormat} format @param {string} key @param {string} name @param {string} color @param {boolean} [zero] */
+            const line = (title, format, key, name, color, zero = false) => {
+                const values = radio.series[key];
+                if (!values || !values.some(value => value !== null)) return;
+                const box = el('div', 'chart');
+                grid.append(box);
+                render(box, {title, format, zero, times: data.times, series: [{name, values, color}]});
+            };
+            line('Channel utilization', 'percent', 'utilization_percent', 'Busy', 'chart-important', true);
+            line('Clients on this radio', 'count', 'stations', 'Clients', 'chart-down', true);
+            line('Noise floor', 'dbm', 'noise_dbm', 'Noise', 'chart-up');
+            line('Signal strength here', 'dbm', 'signal_dbm', 'Signal', 'chart-down');
+            line('Channel', 'raw', 'channel', 'Channel', 'chart-default');
+            line('Channel width (MHz)', 'raw', 'width_mhz', 'Width', 'chart-realtime', true);
+            block.append(grid);
+            host.append(block);
+        });
     }
 
     /* The router's own measurement (FRITZ!Box rt_latency): AVM documents no unit, so it is shown as reported. */
