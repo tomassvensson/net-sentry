@@ -332,7 +332,7 @@ def test_port_scan_asks_whether_to_merge_or_replace_and_can_be_cancelled(page: P
             sent.append(route.request.url)
             route.fulfill(status=202, json={"state": "running", "total": 1, "completed": 0, "failed": 0})
         else:
-            route.fulfill(json={"state": "idle", "total": 1, "completed": 0, "failed": 0})
+            route.fulfill(json={"state": "running" if sent else "idle", "total": 1, "completed": 0, "failed": 0})
 
     page.route(re.compile(r".*/api/v1/port-scan(\?.*)?$"), handle)
     page.goto(base_url)
@@ -347,12 +347,30 @@ def test_port_scan_asks_whether_to_merge_or_replace_and_can_be_cancelled(page: P
     assert sent and "mode=merge" in sent[0]
 
 
+@pytest.fixture
+def scan_target(base_url: str) -> Generator[str]:
+    """The port dialog needs one known address, scoped to this test in the shared browser database."""
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    mac = "02:E2:E0:00:00:5A"
+    with get_session(_engine) as session:
+        session.add(
+            Device(mac_address=mac, device_type="network", device_name="Scan dialog test", ip_address="192.0.2.77")
+        )
+    try:
+        yield mac
+    finally:
+        with get_session(_engine) as session:
+            session.query(Device).filter_by(mac_address=mac).delete()
+
+
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
 @pytest.mark.parametrize("full", [False, True])
-def test_udp_scan_buttons_of_a_device_start_a_udp_scan(page: Page, base_url: str, full: bool) -> None:
-    mac = "02:E2:E0:00:00:5B" if full else "02:E2:E0:00:00:5A"
-    _seed_presence(mac, "UDP scan device")
+def test_udp_scan_buttons_of_a_device_start_a_udp_scan(page: Page, base_url: str, full: bool, scan_target: str) -> None:
+    mac = scan_target
     sent: list[str] = []
 
     def handle(route):
@@ -378,13 +396,14 @@ def test_udp_scan_buttons_of_a_device_start_a_udp_scan(page: Page, base_url: str
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
-def test_identify_services_button_reads_the_open_ports_and_shows_the_result(page: Page, base_url: str) -> None:
+def test_identify_services_button_reads_the_open_ports_and_shows_the_result(
+    page: Page, base_url: str, scan_target: str
+) -> None:
     from src.api import _engine
     from src.database import get_session
     from src.models import Device
 
-    mac = "02:E2:E0:00:00:5C"
-    _seed_presence(mac, "Identify device")
+    mac = scan_target
     with get_session(_engine) as session:
         device = session.query(Device).filter_by(mac_address=mac).one()
         device.open_ports = "22/ssh,8080/http-alt"
