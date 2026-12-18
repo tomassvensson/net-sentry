@@ -114,7 +114,7 @@
     });
     menu.addEventListener('click', event => {
         const item = /** @type {HTMLElement | null} */ (/** @type {Element} */ (event.target).closest('[data-status-option]'));
-        if (item) choose(item);
+        if (item) choose(item).catch(console.error);
     });
     /** @type {HTMLElement} */ (document.getElementById('status-menu-close')).addEventListener('click', () => close(true));
     document.addEventListener('click', event => {
