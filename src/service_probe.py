@@ -13,10 +13,12 @@ import logging
 import re
 import socket
 import ssl
+import struct
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from src.port_scanner import port_to_service
+from src.udp_scanner import describe_udp_reply, udp_reply, udp_service
 
 logger = logging.getLogger(__name__)
 
@@ -240,6 +242,80 @@ def _probe_plain(ip_address: str, port: int, timeout: float) -> ServiceInfo | No
     return ServiceInfo(port)
 
 
+_SMB_DIALECTS = {
+    0x0202: "SMB 2.0.2",
+    0x0210: "SMB 2.1",
+    0x0300: "SMB 3.0",
+    0x0302: "SMB 3.0.2",
+    0x0311: "SMB 3.1.1",
+}
+
+
+def smb2_negotiate_request() -> bytes:
+    """An SMB2 NEGOTIATE offering every dialect: the server says which it picks and whether it requires signing."""
+    dialects = list(_SMB_DIALECTS)
+    header = struct.pack("<4sHHIHHIIQIIQ16s", b"\xfeSMB", 64, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, bytes(16))
+    fixed = 64 + 36 + 2 * len(dialects)
+    contexts_at = (fixed + 7) // 8 * 8
+    body = struct.pack("<HHHHI16sIHH", 36, len(dialects), 1, 0, 0, bytes(16), contexts_at, 1, 0)
+    body += b"".join(struct.pack("<H", item) for item in dialects)
+    padding = bytes(contexts_at - fixed)
+    salt = bytes(32)
+    preauth = struct.pack("<HHI", 1, 38, 0) + struct.pack("<HHH", 1, len(salt), 1) + salt  # SHA-512
+    message = header + body + padding + preauth
+    return b"\x00" + len(message).to_bytes(3, "big") + message
+
+
+def parse_smb_negotiate(data: bytes) -> ServiceInfo | None:
+    """The dialect and the signing requirement from an SMB negotiate reply."""
+    if data[4:8] == b"\xffSMB":
+        return ServiceInfo(445, "smb", "SMB 1 (old and insecure)", "the server answers with the SMB 1 protocol")
+    if len(data) < 72 or data[4:8] != b"\xfeSMB":
+        return None
+    mode, dialect = struct.unpack_from("<HH", data, 70)
+    name = _SMB_DIALECTS.get(dialect)
+    if name is None:
+        return ServiceInfo(445, "smb", f"SMB (dialect 0x{dialect:04x})", None)
+    signing = "signing required" if mode & 2 else "signing enabled" if mode & 1 else "signing off"
+    return ServiceInfo(445, "smb", name, signing)
+
+
+def _probe_smb(ip_address: str, timeout: float) -> ServiceInfo | None:
+    try:
+        with _connect(ip_address, 445, timeout) as sock:
+            sock.sendall(smb2_negotiate_request())
+            return parse_smb_negotiate(_read(sock, timeout))
+    except OSError:
+        return None
+
+
+def probe_udp(ip_address: str, port: int, timeout: float = 2.0) -> ServiceInfo:
+    """What a UDP port is: what it answers to its request, read like the TCP banners. Silent ports stay unnamed."""
+    reply = udp_reply(ip_address, port, timeout)
+    if not reply:
+        usual = udp_service(port)
+        return ServiceInfo(port, by_port=usual if usual != str(port) else None)
+    service, product, banner = describe_udp_reply(port, reply)
+    return ServiceInfo(port, service, product, banner)
+
+
+UDP_PREFIX = "udp/"
+
+
+def split_services(
+    found: dict[str, Any] | None,
+) -> tuple[list[tuple[int, dict[str, Any]]], list[tuple[int, dict[str, Any]]]]:
+    """The stored services as (TCP rows, UDP rows), each sorted by port. UDP entries are stored as ``udp/161``."""
+    tcp: list[tuple[int, dict[str, Any]]] = []
+    udp: list[tuple[int, dict[str, Any]]] = []
+    for key, value in (found or {}).items():
+        udp_key = key.startswith(UDP_PREFIX)
+        number = key[len(UDP_PREFIX) :] if udp_key else key
+        if number.isdigit() and isinstance(value, dict):
+            (udp if udp_key else tcp).append((int(number), value))
+    return sorted(tcp), sorted(udp)
+
+
 def _probes_for(ip_address: str, port: int) -> list[bytes]:
     if port == 3389:
         return [_RDP_REQUEST]
@@ -253,7 +329,9 @@ def _probes_for(ip_address: str, port: int) -> list[bytes]:
 def probe_port(ip_address: str, port: int, timeout: float = 2.0) -> ServiceInfo:
     """What is on this port. Never raises: an unreachable port gives an empty result."""
     info: ServiceInfo | None = None
-    if port in TLS_PORTS:
+    if port == 445:
+        info = _probe_smb(ip_address, timeout)
+    if info is None and port in TLS_PORTS:
         info = _probe_tls(ip_address, port, timeout)
     if info is None:
         info = _probe_plain(ip_address, port, timeout)

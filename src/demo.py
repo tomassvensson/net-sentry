@@ -146,10 +146,34 @@ _DEMO_SERVICES: dict[str, dict[str, object]] = {
 }
 
 
-def _demo_services(ports: str) -> dict[str, dict[str, object]]:
+_DEMO_UDP_SERVICES: dict[str, dict[str, object]] = {
+    "53": {"service": "dns", "banner": "answers queries, offers recursion"},
+    "123": {"service": "ntp", "product": "NTPv4, stratum 2"},
+    "161": {
+        "service": "snmp",
+        "product": "Demo switch 24 ports, firmware 1.2",
+        "banner": "SNMP answers to the community “public”",
+    },
+    "1900": {"service": "ssdp", "product": "Linux UPnP/1.0 DemoUPnP/2.0", "banner": "upnp:rootdevice"},
+    "5353": {"service": "mdns", "banner": "offers _airplay, _raop, _http"},
+}
+
+
+def _demo_udp_services(ports: str) -> dict[str, dict[str, Any]]:
+    """What answered on the UDP ports of a demo device, made up; silent ports (a trailing ?) answer nothing."""
+    found = {}
+    for token in filter(None, ports.split(",")):
+        number = token.split("/")[0]
+        found["udp/" + number] = {"port": int(number)} | (
+            {"by_port": token.split("/")[-1].rstrip("?")} if token.endswith("?") else _DEMO_UDP_SERVICES.get(number, {})
+        )
+    return found
+
+
+def _demo_services(ports: str) -> dict[str, dict[str, Any]]:
     """What answered on the open ports of a demo device, made up."""
     found = {}
-    for token in ports.split(","):
+    for token in filter(None, ports.split(",")):
         number = token.split("/")[0]
         found[number] = {"port": int(number)} | (_DEMO_SERVICES.get(number) or {"by_port": token.split("/")[-1]})
     return found
@@ -196,6 +220,7 @@ def generate_dataset(seed: int = 42, count: int = 96, anchor: datetime = FIXED_A
         attempts = 0 if i % 6 == 0 or kind != "network" else rng.randrange(25, 3000)
         replies = attempts - rng.randrange(attempts + 1) if attempts else 0
         ports = (None, "", "80/http,443/https", "22/ssh", "8443/https-alt", "5001/5001,8006/8006")[i % 6]
+        udp_ports = (None, "", "5353/mdns,1900/ssdp", "53/dns,123/ntp,161/snmp,5353/mdns?")[i % 4]
         metadata = {
             "roles": ["client"],
             "frame_types": ["probe_request"],
@@ -222,11 +247,13 @@ def generate_dataset(seed: int = 42, count: int = 96, anchor: datetime = FIXED_A
                 "quick_port_scan_at": _stamp(anchor - timedelta(minutes=2 + i * 37 % 2900))
                 if ip and ports is not None
                 else None,
-                "service_info": _demo_services(ports) if ip and ports else None,
-                "services_probed_at": _stamp(anchor - timedelta(minutes=45 + i * 7 % 600)) if ip and ports else None,
-                "open_udp_ports": (None, "", "5353/mdns,1900/ssdp", "53/dns,123/ntp,161/snmp,5353/mdns?")[i % 4]
-                if ip
+                "service_info": (_demo_services(ports or "") | _demo_udp_services(udp_ports or ""))
+                if ip and (ports or udp_ports)
                 else None,
+                "services_probed_at": _stamp(anchor - timedelta(minutes=45 + i * 7 % 600))
+                if ip and (ports or udp_ports)
+                else None,
+                "open_udp_ports": udp_ports if ip else None,
                 "quick_udp_scan_at": _stamp(anchor - timedelta(minutes=30 + i * 11 % 900))
                 if ip and i % 4 in (2, 3)
                 else None,

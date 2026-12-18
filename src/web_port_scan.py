@@ -19,8 +19,8 @@ from src.events.facts import PortScanObservation
 from src.models import Device, VisibilityWindow
 from src.network_latency import ping_latency, record_ping
 from src.port_scanner import decode_open_ports, encode_open_ports, merge_open_ports, scan_host_ports
-from src.service_probe import probe_port
-from src.udp_scanner import UdpPort, encode_udp_ports, merge_udp_ports, scan_host_udp_ports
+from src.service_probe import UDP_PREFIX, probe_port, probe_udp
+from src.udp_scanner import UdpPort, decode_udp_ports, encode_udp_ports, merge_udp_ports, scan_host_udp_ports
 
 FULL_TCP_PORTS = range(1, 65536)
 
@@ -141,13 +141,18 @@ class WebPortScan:
             with get_session(engine) as session:
                 device = session.query(Device).filter_by(mac_address=mac, ip_address=address).first()
                 ports = [port.port for port in decode_open_ports(device.open_ports if device else None)]
+                udp_ports = [port.port for port in decode_udp_ports(device.open_udp_ports if device else None)]
             with ThreadPoolExecutor(max_workers=max(1, min(settings.probe_workers, 64))) as pool:
-                found = list(pool.map(lambda port: probe_port(address, port, settings.probe_timeout_seconds), ports))
+                timeout = settings.probe_timeout_seconds
+                found = list(pool.map(lambda port: probe_port(address, port, timeout), ports))
+                found_udp = list(pool.map(lambda port: probe_udp(address, port, timeout), udp_ports))
             with get_session(engine) as session:
                 device = session.query(Device).filter_by(mac_address=mac, ip_address=address).first()
                 if device is None:
                     raise ValueError("Device address changed during scan")
-                device.service_info = {str(info.port): info.as_dict() for info in found}
+                device.service_info = {str(info.port): info.as_dict() for info in found} | {
+                    UDP_PREFIX + str(info.port): info.as_dict() for info in found_udp
+                }
                 device.services_probed_at = datetime.now(UTC)
                 device.keep_activity_time()
         except Exception:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import socket
 import ssl
+import struct
 import threading
 from typing import TYPE_CHECKING
 
@@ -14,7 +15,17 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from src.service_probe import ServiceInfo, classify, clean, probe_port
+from src.service_probe import (
+    ServiceInfo,
+    classify,
+    clean,
+    parse_smb_negotiate,
+    probe_port,
+    probe_udp,
+    smb2_negotiate_request,
+    split_services,
+)
+from src.udp_scanner import describe_udp_reply
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -166,3 +177,121 @@ def test_a_tls_service_on_any_port_shows_its_certificate(serve, tls_context) -> 
     assert found.tls["self_signed"] is True
     assert found.tls["names"] == ["invented.example"]
     assert found.tls["version"].startswith("TLSv1")
+
+
+# -- SMB ---------------------------------------------------------------------------------------------------------
+def smb_reply(dialect: int, mode: int) -> bytes:
+    message = b"\xfeSMB" + bytes(60) + struct.pack("<HHH", 65, mode, dialect) + bytes(60)
+    return b"\x00" + len(message).to_bytes(3, "big") + message
+
+
+def test_the_smb_request_is_a_well_formed_negotiate() -> None:
+    request = smb2_negotiate_request()
+    assert int.from_bytes(request[1:4], "big") == len(request) - 4
+    assert request[4:8] == b"\xfeSMB"
+    assert struct.unpack_from("<H", request, 4 + 12)[0] == 0  # command: NEGOTIATE
+    contexts_at = struct.unpack_from("<I", request, 4 + 64 + 28)[0]
+    assert contexts_at % 8 == 0 and contexts_at < len(request)
+
+
+@pytest.mark.parametrize(
+    ("dialect", "mode", "product", "signing"),
+    [
+        (0x0311, 3, "SMB 3.1.1", "signing required"),
+        (0x0210, 1, "SMB 2.1", "signing enabled"),
+        (0x0302, 0, "SMB 3.0.2", "signing off"),
+    ],
+)
+def test_smb_dialect_and_signing_are_read_from_the_reply(dialect: int, mode: int, product: str, signing: str) -> None:
+    found = parse_smb_negotiate(smb_reply(dialect, mode))
+    assert found is not None
+    assert (found.service, found.product, found.banner) == ("smb", product, signing)
+
+
+def test_an_smb1_reply_is_flagged_and_other_data_is_not_smb() -> None:
+    old = parse_smb_negotiate(b"\x00\x00\x00\x40\xffSMB" + bytes(60))
+    assert old is not None and "SMB 1" in (old.product or "")
+    assert parse_smb_negotiate(b"HTTP/1.1 400 Bad Request") is None
+
+
+def test_probe_port_asks_an_smb_server_on_445(serve, monkeypatch) -> None:
+    port = serve(answer(smb_reply(0x0311, 3)), None)
+    monkeypatch.setattr(
+        "src.service_probe._connect", lambda ip, _port, timeout: socket.create_connection((ip, port), timeout)
+    )
+    found = probe_port("127.0.0.1", 445, 1.0)
+    assert (found.service, found.product, found.banner) == ("smb", "SMB 3.1.1", "signing required")
+
+
+# -- UDP replies -------------------------------------------------------------------------------------------------
+def snmp_reply(text: bytes) -> bytes:
+    oid = bytes.fromhex("2b06010201010100")
+    value = b"\x04" + bytes([len(text)]) + text
+    varbind = b"\x30" + bytes([2 + len(oid) + len(value)]) + b"\x06" + bytes([len(oid)]) + oid + value
+    return (
+        b"\x30\x81\x40\x02\x01\x00\x04\x06public\xa2\x30\x02\x04\x00\x00\x00\x01\x02\x01\x00\x02\x01\x00\x30" + varbind
+    )
+
+
+def netbios_reply(names: list[str]) -> bytes:
+    entries = b"".join(name.ljust(15).encode() + b"\x00\x04\x00" for name in names)
+    return bytes(12) + b"\x20" + b"CKAAAA" * 5 + b"AA" + b"\x00" + bytes(10) + bytes([len(names)]) + entries
+
+
+@pytest.mark.parametrize(
+    ("port", "data", "service", "product", "banner"),
+    [
+        (
+            161,
+            snmp_reply(b"Linux gateway 5.15.0"),
+            "snmp",
+            "Linux gateway 5.15.0",
+            "SNMP answers to the community “public”",
+        ),
+        (123, bytes([0x24, 2]) + bytes(46), "ntp", "NTPv4, stratum 2", None),
+        (123, bytes([0x24, 1]) + bytes(10) + b"GPS\x00" + bytes(32), "ntp", "NTPv4, stratum 1", "reference clock GPS"),
+        (137, netbios_reply(["PRINTSRV", "WORKGROUP"]), "netbios-ns", "PRINTSRV", "WORKGROUP"),
+        (
+            1900,
+            b"HTTP/1.1 200 OK\r\nSERVER: Linux UPnP/1.0 MiniUPnPd/2.2\r\nST: upnp:rootdevice\r\n\r\n",
+            "ssdp",
+            "Linux UPnP/1.0 MiniUPnPd/2.2",
+            "upnp:rootdevice",
+        ),
+        (
+            5353,
+            b"\x00\x00\x84\x00_airplay\x04_tcp\x05local\x00_raop\x04_tcp\x00",
+            "mdns",
+            None,
+            "offers _airplay, _raop",
+        ),
+        (53, bytes([0, 0, 0x81, 0x80]) + bytes(8), "dns", None, "answers queries, offers recursion"),
+        (69, b"\x00\x05\x00\x01File not found\x00", "tftp", None, "TFTP server (File not found)"),
+    ],
+)
+def test_what_a_udp_port_answered_is_read(
+    port: int, data: bytes, service: str, product: str | None, banner: str | None
+) -> None:
+    assert describe_udp_reply(port, data) == (service, product, banner)
+
+
+def test_probe_udp_asks_a_port_and_names_a_silent_one_by_its_number(monkeypatch) -> None:
+    replies = {161: snmp_reply(b"Invented switch"), 53: None}
+    monkeypatch.setattr("src.service_probe.udp_reply", lambda ip, port, timeout: replies[port])
+    assert probe_udp("192.0.2.1", 161).product == "Invented switch"
+    silent = probe_udp("192.0.2.1", 53)
+    assert (silent.service, silent.by_port) == ("", "dns")
+
+
+def test_services_are_split_into_tcp_and_udp_rows() -> None:
+    stored = {
+        "22": {"service": "ssh"},
+        "udp/161": {"service": "snmp"},
+        "8080": {"by_port": "http-alt"},
+        "x": {},
+        "udp/y": {},
+    }
+    tcp, udp = split_services(stored)
+    assert [number for number, _ in tcp] == [22, 8080]
+    assert udp == [(161, {"service": "snmp"})]
+    assert split_services(None) == ([], [])

@@ -147,6 +147,7 @@ from src.oui_lookup import is_randomized_mac
 from src.port_scanner import decode_open_ports
 from src.presence_calendar import as_naive_utc, device_presence
 from src.radio_diagnostics import import_radar_events
+from src.service_probe import split_services
 from src.tracing import instrument_fastapi
 from src.udp_scanner import decode_udp_ports
 from src.web_dependencies import _DEVICE_NOT_FOUND, AuthUser, DbSession, NearbyIdentity, UiAuthUser, limiter
@@ -163,6 +164,8 @@ templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
 templates.env.filters["presence_decision"] = device_settings.decision
 templates.env.filters["open_ports"] = decode_open_ports
 templates.env.filters["udp_ports"] = decode_udp_ports
+templates.env.filters["tcp_services"] = lambda found: split_services(found)[0]
+templates.env.filters["udp_services"] = lambda found: split_services(found)[1]
 templates.env.filters["can_scan"] = can_scan
 templates.env.filters["category_label"] = get_category_label
 templates.env.filters["category_icon"] = get_category_icon
@@ -669,12 +672,12 @@ def _queue_identify(devices: list[Device], background_tasks: BackgroundTasks) ->
     from src.config import load_config
 
     targets = [
-        (d.mac_address, d.ip_address) for d in devices if d.ip_address and d.open_ports and can_scan(d.ip_address)
+        (d.mac_address, d.ip_address)
+        for d in devices
+        if d.ip_address and (d.open_ports or d.open_udp_ports) and can_scan(d.ip_address)
     ]
     if not targets:
-        raise HTTPException(
-            status_code=422, detail="No devices with open TCP ports to look at. Scan their ports first."
-        )
+        raise HTTPException(status_code=422, detail="No devices with open ports to look at. Scan their ports first.")
     config = load_config()
     if _engine is None:
         raise HTTPException(status_code=503, detail="Database not initialized")
