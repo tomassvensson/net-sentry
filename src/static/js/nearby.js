@@ -66,7 +66,7 @@
         if (!perDevice) {
             for (const name of ['notify_new', 'notify_return']) body.set(name, String(/** @type {HTMLInputElement} */ (form.elements.namedItem(name)).checked));
         }
-        act('Save nearby notifications', URL_BASE, {method: 'PUT', body}, () => {
+        void act('Save nearby notifications', URL_BASE, {method: 'PUT', body}, () => {
             say('Saved.', true);
             setTimeout(() => window.location.reload(), 600);
         });
@@ -79,7 +79,7 @@
         body.append('ntfy_topic', topic.value.trim());
         body.append('timezone', timezoneField.value);
         say('Sending…', true);
-        act('Send nearby test notification', URL_BASE + '/test', {method: 'POST', body}, result => {
+        void act('Send nearby test notification', URL_BASE + '/test', {method: 'POST', body}, result => {
             const outcomes = Object.entries(result.results);
             const parts = outcomes.map(([channel, outcome]) => channel + ': ' + outcome);
             if (chosen.includes('toast')) parts.unshift('pop-up: shown');
@@ -88,6 +88,6 @@
         });
     });
     document.getElementById('nearby-notify-off')?.addEventListener('click', () => {
-        act('Turn off nearby notifications', URL_BASE, {method: 'DELETE'}, () => window.location.reload());
+        void act('Turn off nearby notifications', URL_BASE, {method: 'DELETE'}, () => window.location.reload());
     });
 })();

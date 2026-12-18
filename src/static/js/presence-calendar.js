@@ -22,7 +22,7 @@
     const WEEKS_KEY = 'net-sentry-calendar-weeks';
     let offset = 0; // in pages of `weeks` weeks, 0 = ending with the current week
     // Start an async task without awaiting it; unexpected failures are logged, never unhandled.
-    const run = /** @param {Promise<unknown>} promise */ promise => promise.catch(/** @param {unknown} error */ error => console.error(error));
+    const run = /** @param {Promise<unknown>} promise */ promise => { promise.catch(/** @param {unknown} error */ error => console.error(error)); };
 
     try {
         const saved = localStorage.getItem(WEEKS_KEY);

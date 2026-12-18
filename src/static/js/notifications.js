@@ -20,7 +20,7 @@
     let dismissAll = null;
     let overflow = 0; // unread notifications beyond FETCH_LIMIT
     // Start an async task without awaiting it; unexpected failures are logged, never unhandled.
-    const run = /** @param {Promise<unknown>} promise */ promise => promise.catch(/** @param {unknown} error */ error => console.error(error));
+    const run = /** @param {Promise<unknown>} promise */ promise => { promise.catch(/** @param {unknown} error */ error => console.error(error)); };
 
     function csrf() {
         const part = document.cookie.split('; ').find(item => item.startsWith('csrftoken='));

@@ -224,5 +224,5 @@
     });
     /** @type {HTMLElement} */ (root.querySelector('[data-reload]')).addEventListener('click', load);
     filter.addEventListener('input', applyFilter);
-    load();
+    void load();
 })();

@@ -413,9 +413,9 @@
         if (router) router.addEventListener('change', load);
         // Redrawing under the pointer or the focus would take away what is being read.
         setInterval(() => {
-            if (!document.hidden && !root.querySelector('.chart-plot:hover, .chart-plot :focus, .chart-table[open]')) load();
+            if (!document.hidden && !root.querySelector('.chart-plot:hover, .chart-plot :focus, .chart-table[open]')) void load();
         }, 60000);
-        load();
+        void load();
     }
     const init = () => /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-history]')).forEach(start);
     if (document.readyState === 'complete') init();

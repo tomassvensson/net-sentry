@@ -7,7 +7,7 @@
     let progressError = null;
     const status = () => document.getElementById('port-scan-status');
     // Start an async task without awaiting it; unexpected failures are logged, never unhandled.
-    const run = /** @param {Promise<unknown>} promise */ promise => promise.catch(/** @param {unknown} error */ error => console.error(error));
+    const run = /** @param {Promise<unknown>} promise */ promise => { promise.catch(/** @param {unknown} error */ error => console.error(error)); };
     /** @type {string | null} */
     let lastShown = null;  // polling repeats the text: a message that was closed stays closed
     /** @param {string} message */
