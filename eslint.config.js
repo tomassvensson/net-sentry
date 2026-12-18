@@ -14,6 +14,7 @@ export default [
                 htmx: 'readonly',
                 // Shared between scripts through window (typed in src/static/js/globals.d.ts).
                 NetSentryRequests: 'readonly',
+                NetSentryDom: 'readonly',
             },
         },
         rules: {

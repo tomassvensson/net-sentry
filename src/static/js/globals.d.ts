@@ -20,6 +20,11 @@ interface NetSentryNetworks {
     read(root: ParentNode): {ssid: string; aps: string[]}[];
 }
 
+interface NetSentryDom {
+    /** Create an element with an optional class and text (set as text, never parsed as HTML). */
+    el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string | null, text?: string | null): HTMLElementTagNameMap[K];
+}
+
 interface NetSentryCharts {
     /* The spec types are the @typedefs at the top of charts.js. */
     render(host: ChartHost, spec: ChartSeriesSpec): void;
@@ -37,9 +42,11 @@ interface Window {
     NetSentryTime: NetSentryTime;
     NetSentryNetworks: NetSentryNetworks;
     NetSentryCharts: NetSentryCharts;
+    NetSentryDom: NetSentryDom;
 }
 
 declare const NetSentryRequests: NetSentryRequests;
+declare const NetSentryDom: NetSentryDom;
 declare const htmx: {
     ajax(verb: string, path: string, context?: any): Promise<void>;
     trigger(element: Element | string, event: string, detail?: any): void;
