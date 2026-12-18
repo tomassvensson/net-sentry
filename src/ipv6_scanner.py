@@ -68,6 +68,7 @@ def _scan_windows() -> list[Ipv6Neighbor]:
         text=True,
         encoding=console_encoding(),
         errors="replace",
+        check=False,
         timeout=30,
     )
 
@@ -149,6 +150,7 @@ def _scan_linux() -> list[Ipv6Neighbor]:
         text=True,
         encoding=console_encoding(),
         errors="replace",
+        check=False,
         timeout=30,
     )
 

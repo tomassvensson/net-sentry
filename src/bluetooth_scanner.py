@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from src.oui_lookup import is_randomized_mac, lookup_vendor, normalize_mac
-from src.platform_utils import console_encoding
+from src.platform_utils import console_encoding, is_wsl
 from src.scan_health import report_failure
 
 logger = logging.getLogger(__name__)
@@ -134,7 +134,7 @@ def scan_bluetooth_devices() -> list[BluetoothDevice]:
         return _scan_windows_bluetooth_devices()
 
     if system_name == "linux":
-        if _is_wsl():
+        if is_wsl():
             logger.info("Skipping classic Bluetooth scan: direct Bluetooth access is not typically available under WSL")
             return []
         logger.info("Skipping classic Bluetooth scan on Linux; use ble_enabled for BLE discovery")
@@ -195,7 +195,7 @@ def scan_ble_devices(
     if system_name == "linux" and scanning_mode == "passive":
         logger.debug("BlueZ needs advertisement filters for passive scanning; using active mode.")
         scanning_mode = "active"
-    if _is_wsl():
+    if is_wsl():
         logger.info("Skipping BLE scan: direct Bluetooth access is not typically available under WSL")
         return []
 
@@ -300,7 +300,7 @@ def _process_ble_item(
     )
 
 
-def _extract_ble_dict_items(discovered_devices: dict) -> list[tuple[object, object | None]]:
+def _extract_ble_dict_items(discovered_devices: dict[str, Any]) -> list[tuple[object, object | None]]:
     """Extract (device, advertisement) pairs from a dict discovery result."""
     parsed_items: list[tuple[object, object | None]] = []
     for value in discovered_devices.values():
@@ -433,12 +433,6 @@ def _is_bluetooth_adapter(name: str) -> bool:
         r"(?i)microsoft.*bluetooth.*enumerator",
     ]
     return any(re.search(pattern, name) for pattern in adapter_patterns)
-
-
-def _is_wsl() -> bool:
-    """Return True when running under Windows Subsystem for Linux."""
-    if platform.system().lower() != "linux":
-        return False
     if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
         return True
     for version_path in ("/proc/sys/kernel/osrelease", "/proc/version"):

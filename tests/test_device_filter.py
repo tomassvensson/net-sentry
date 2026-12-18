@@ -32,7 +32,7 @@ def reset_api_rate_limits():
     limiter.reset()
 
 
-@pytest.fixture()
+@pytest.fixture
 def engine():
     made = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(made)
@@ -63,7 +63,7 @@ def engine():
     made.dispose()
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(engine) -> Generator[TestClient]:
     def _override_get_db() -> Generator[Session]:
         with get_session(engine) as session:
@@ -189,3 +189,15 @@ def test_nothing_to_save(client, body) -> None:
     client.get("/")
     response = client.post("/api/v1/filters", json=body, headers={"X-CSRFToken": client.cookies["csrftoken"]})
     assert response.status_code == 422
+
+
+def test_default_filter_cannot_redirect_off_site(client) -> None:
+    client.get("/")
+    client.post(
+        "/api/v1/filters",
+        json={"name": "Search", "query": "q=//example.invalid/path&next=//example.invalid", "default": True},
+        headers={"X-CSRFToken": client.cookies["csrftoken"]},
+    ).raise_for_status()
+    response = client.get("/", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/?q=%2F%2Fexample.invalid%2Fpath"

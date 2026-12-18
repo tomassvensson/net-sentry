@@ -121,7 +121,7 @@ def test_generated_raw_samples_work_with_production_parsers():
         patch("src.wifi_scanner.lookup_vendor", return_value="Synthetic vendor"),
         patch("src.network_discovery.lookup_vendor", return_value="Synthetic vendor"),
         patch("src.bluetooth_scanner.lookup_vendor", return_value="Synthetic vendor"),
-        patch("src.ssdp_scanner._arp_lookup_mac", return_value=""),
+        patch("src.ssdp_scanner.arp_lookup_mac", return_value=""),
         patch("subprocess.run", side_effect=AssertionError("No live ARP in raw parser tests")),
     ):
         assert _parse_netsh_output(raw["netsh"])[0].bssid == data["devices"][1]["mac_address"]

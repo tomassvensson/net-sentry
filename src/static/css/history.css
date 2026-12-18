@@ -2,11 +2,14 @@
     --chart-surface: #16213e; --chart-ink: #eee; --chart-muted: #aaa; --chart-rule: #2a2a4a;
     --chart-down: #3987e5; --chart-up: #d95926;
     --chart-realtime: #199e70; --chart-important: #c98500; --chart-default: #9085e9; --chart-background: #d55181;
+    /* Second shade of a colour, for the "highest" line next to the average: solid, never dashed. */
+    --chart-down-alt: #a5cbf7; --chart-up-alt: #f5b08f; --chart-important-alt: #f2d283;
 }
 [data-theme="light"] .history {
     --chart-surface: #fff; --chart-ink: #222; --chart-muted: #555; --chart-rule: #e2e2e2;
     --chart-down: #2a78d6; --chart-up: #eb6834;
     --chart-realtime: #1baf7a; --chart-important: #eda100; --chart-default: #6250d6; --chart-background: #e87ba4;
+    --chart-down-alt: #123f7a; --chart-up-alt: #962f0a; --chart-important-alt: #7a5300;
 }
 .history h2 { font-size: 1.05rem; margin: 1.3rem 0 0.4rem; }
 .history-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; margin: 0.7rem 0; }
@@ -33,7 +36,6 @@
 .chart-legend { display: flex; flex-wrap: wrap; gap: 0.2rem 0.9rem; margin: 0.2rem 0; padding: 0; list-style: none; font-size: 0.8rem; }
 .chart-legend li { display: flex; align-items: center; gap: 0.3rem; }
 .chart-key { display: inline-block; flex: none; width: 14px; height: 4px; border-radius: 2px; background: var(--key); }
-.chart-key.dashed { background: repeating-linear-gradient(90deg, var(--key) 0 5px, transparent 5px 8px); }
 .chart-plot { position: relative; min-width: 0; }
 .chart-plot svg { display: block; max-width: 100%; touch-action: pan-y; }
 .chart-plot svg:focus-visible, .chart-span:focus-visible { outline: 2px solid #ffd54f; outline-offset: 2px; }
@@ -42,13 +44,12 @@
 .chart-tick { fill: var(--chart-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .chart-label { fill: var(--chart-ink); font-size: 12px; }
 .chart-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.chart-line.dashed { stroke-dasharray: 5 4; stroke-linecap: butt; }
 .chart-area, .chart-span { stroke: var(--chart-surface); stroke-width: 1; }
 .chart-area.dense { stroke-width: 0.3; }
 .chart-dot { stroke: var(--chart-surface); stroke-width: 2; pointer-events: none; }
 .chart-offline { fill: var(--chart-muted); opacity: 0.22; }
 .chart-heat { stroke: none; }
-.chart-heat.empty { fill: none; stroke: var(--chart-rule); stroke-dasharray: 2 2; }
+.chart-heat.empty { fill: none; stroke: var(--chart-rule); }
 .chart-heat-focus { fill: none; stroke: var(--chart-ink); stroke-width: 2; pointer-events: none; }
 .chart-point { fill-opacity: 0.7; stroke: var(--chart-surface); stroke-width: 1; }
 .chart-point-focus { fill: none; stroke: var(--chart-ink); stroke-width: 2; pointer-events: none; }
@@ -68,3 +69,4 @@
 .history [data-asus-only][hidden] {
     display: none;
 }
+.history .radio h3 { font-size: 0.95rem; margin: 1.1rem 0 0.2rem; }

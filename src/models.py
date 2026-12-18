@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, DateTime, Float, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -36,6 +36,9 @@ class Device(Base):
     observations: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     preferences: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     ble_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # Permission to read this device over Bluetooth: True = remembered, False = ask each time, None = use the
+    # scan.ble_inspection_allowed_by_default setting.
+    inspection_allowed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     ping_rtt_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
     ping_rtt_upper_bound: Mapped[bool | None] = mapped_column(nullable=True)
     ping_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -59,6 +62,14 @@ class Device(Base):
     # scanned. open_ports holds the newer result; an automatic rescan keeps ports it did not probe.
     quick_port_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     full_port_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # UDP ports apart from the TCP ones: "53/dns,123/ntp,5353/mdns?" (a ? marks a silent, open|filtered port).
+    # What answered on each open TCP port, by port number: {"22": {"service": "ssh", "product": "OpenSSH_9.2", ...}}
+    # (see src/service_probe.py), and when it was read.
+    service_info: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    services_probed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    open_udp_ports: Mapped[str | None] = mapped_column(Text, nullable=True)
+    quick_udp_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    full_udp_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Subnet/VLAN label from ping_sweep config, e.g. "office", "IoT".
     network_segment: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # MAC address of the canonical device this record was merged into.
@@ -348,6 +359,8 @@ class LineSample(Base):
     crc_exchange: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     fec_errors: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     errored_seconds: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    severe_seconds: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    fec_exchange: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     used_down_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     used_up_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # Upload by priority class; together they are used_up_bps. There is no such split for the download.
@@ -389,11 +402,45 @@ class WifiSample(Base):
     via: Mapped[str | None] = mapped_column(String(80), nullable=True)
     ssid: Mapped[str | None] = mapped_column(String(64), nullable=True)
     connected_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    standards: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    security: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    width_mhz: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    streams: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    features: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     __table_args__ = (
         Index("ix_wifi_samples_mac_address_at", "mac_address", "at"),
         Index("ix_wifi_samples_router_at", "router", "at"),
     )
+
+
+class AccessPointSample(Base):
+    """One radio of an access point as the router or a Wi-Fi scan saw it: what it supports and how busy it is.
+
+    A FRITZ!Box and its repeaters report each of their radios (``source`` "router", one row per band); the scan of
+    nearby networks reports one row per BSSID (``source`` "scan"). Rows are written when something changed or now
+    and then, not on every poll (see ``src/ap_samples.py``).
+    """
+
+    __tablename__ = "ap_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    mac_address: Mapped[str] = mapped_column(String(17), nullable=False)
+    source: Mapped[str] = mapped_column(String(8), nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    band: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    channel: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    width_mhz: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    standards: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    security: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    features: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    streams: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    signal_dbm: Mapped[int | None] = mapped_column(Integer, nullable=True)  # scans only
+    noise_dbm: Mapped[int | None] = mapped_column(Integer, nullable=True)  # router radios only
+    utilization_percent: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    stations: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    __table_args__ = (Index("ix_ap_samples_mac_address_at", "mac_address", "at"),)
 
 
 class RouterLatencySample(Base):

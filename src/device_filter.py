@@ -24,7 +24,7 @@ SEEN: dict[str, tuple[str, str, timedelta]] = {
     "away7d": ("Not seen for 7 days", "away", timedelta(days=7)),
     "away30d": ("Not seen for 30 days", "away", timedelta(days=30)),
 }
-PORTS = {"open": "Open TCP ports", "none": "No open ports found", "unscanned": "Not port-scanned"}
+PORTS = {"open": "Open TCP or UDP ports", "none": "No open ports found", "unscanned": "Not port-scanned"}
 ADDRESS = {"yes": "Has an IP address", "no": "No IP address"}
 # Without this, hidden devices are left out: hiding is not a filter, but it is undone the same way.
 HIDDEN = {"include": "Including hidden devices", "only": "Only hidden devices"}
@@ -100,7 +100,7 @@ class DeviceFilter:
             pairs.extend((key, value) for value in getattr(self, key))
         for key in ("seen", "ports", "ip", "hidden"):
             if value := getattr(self, key):
-                pairs.append((key, value))
+                pairs.append((key, value))  # noqa: PERF401  # the walrus filter reads better as a loop
         if self.watched:
             pairs.append(("watched", "1"))
         return urlencode(pairs)
@@ -152,11 +152,20 @@ class DeviceFilter:
             else:
                 query = query.filter(or_(latest.last_seen.is_(None), latest.last_seen < since))
         if self.ports == "open":
-            query = query.filter(Device.open_ports.is_not(None), Device.open_ports != "")
+            query = query.filter(
+                or_(
+                    func.coalesce(Device.open_ports, "") != "",
+                    func.coalesce(Device.open_udp_ports, "") != "",
+                )
+            )
         elif self.ports == "none":
-            query = query.filter(Device.open_ports == "")
+            query = query.filter(
+                or_(Device.open_ports.is_not(None), Device.open_udp_ports.is_not(None)),
+                func.coalesce(Device.open_ports, "") == "",
+                func.coalesce(Device.open_udp_ports, "") == "",
+            )
         elif self.ports == "unscanned":
-            query = query.filter(Device.open_ports.is_(None))
+            query = query.filter(Device.open_ports.is_(None), Device.open_udp_ports.is_(None))
         has_ip = or_(
             func.coalesce(Device.ip_address, "") != "",
             exists().where(DeviceAddress.mac_address == Device.mac_address),
@@ -240,7 +249,7 @@ def options(session: Session) -> dict[str, list[tuple[str, str]]]:
         "status": [(status.key, f"{status.icon} {status.label}") for status in TRUST_STATUSES],
         "type": [(value, value) for value in sorted(types)],
         "category": sorted(((value, category_label(value)) for value in categories), key=lambda item: item[1].lower()),
-        "seen": list((key, label) for key, (label, _, _) in SEEN.items()),
+        "seen": [(key, label) for key, (label, _, _) in SEEN.items()],
         "ports": list(PORTS.items()),
         "ip": list(ADDRESS.items()),
         "hidden": list(HIDDEN.items()),

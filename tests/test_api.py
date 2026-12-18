@@ -24,7 +24,7 @@ def reset_api_rate_limits():
     limiter.reset()
 
 
-@pytest.fixture()
+@pytest.fixture
 def db_engine():
     """Create an in-memory database engine for testing."""
     engine = create_engine(
@@ -40,7 +40,7 @@ def db_engine():
         engine.dispose()
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(db_engine):
     """Create a test client with dependency override."""
 
@@ -56,7 +56,7 @@ def client(db_engine):
     set_engine(None)
 
 
-@pytest.fixture()
+@pytest.fixture
 def seeded_client(db_engine):
     """Create a test client with seeded data."""
     now = datetime.now(UTC)
@@ -413,7 +413,20 @@ class TestWebPortScan:
         assert _web_port_scan.status()["state"] == "failed"
         assert "80/http" in seeded_client.get("/").text
 
-    @pytest.mark.parametrize("address", [None, "host.example", "0.0.0.0", "224.0.0.1", "::1", "255.255.255.255"])
+    @pytest.mark.parametrize(
+        "address",
+        [
+            None,
+            "host.example",
+            "127.0.0.1",
+            "169.254.169.254",
+            "8.8.8.8",
+            "0.0.0.0",
+            "224.0.0.1",
+            "::1",
+            "255.255.255.255",
+        ],
+    )
     def test_unscannable_addresses(self, address):
         from src.web_port_scan import can_scan
 
@@ -421,7 +434,7 @@ class TestWebPortScan:
 
 
 @pytest.mark.parametrize(
-    "rtt,bound,text,detail_text",
+    ("rtt", "bound", "text", "detail_text"),
     [
         (3.2, False, "3.2 ms", "3.2 ms"),
         (59.5, False, "60 ms", "59.5 ms"),
@@ -509,7 +522,7 @@ def test_persisted_pending_scan_retries_after_restart(seeded_client, db_engine, 
     with get_session(db_engine) as session:
         device = session.query(Device).first()
         assert device.port_scan_requested_at is None
-        assert device.open_ports == "80/http"
+        assert device.open_ports == "22/ssh,80/http"  # nobody was asked, so nothing known is deleted
 
 
 def test_failed_pending_retry_preserves_request_and_cached_ports(seeded_client, db_engine):
@@ -532,7 +545,7 @@ def test_failed_pending_retry_preserves_request_and_cached_ports(seeded_client, 
 
 
 @pytest.mark.parametrize(
-    "attempts,replies,loss,text",
+    ("attempts", "replies", "loss", "text"),
     [
         (20, 18, 10.0, "18/20 pings"),
         (4, 0, 100.0, "0/4 pings"),
@@ -559,7 +572,7 @@ def test_ping_reply_statistics_in_ui_and_api(seeded_client, db_engine, attempts,
     assert data["ping_loss_percent"] == loss
 
 
-@pytest.mark.parametrize("attempts,replies,loss", [(10, 8, 20.0), (3, 0, 100.0), (0, 0, None)])
+@pytest.mark.parametrize(("attempts", "replies", "loss"), [(10, 8, 20.0), (3, 0, 100.0), (0, 0, None)])
 def test_visibility_window_ping_loss_in_details_fragment_and_export(seeded_client, db_engine, attempts, replies, loss):
     with get_session(db_engine) as session:
         device = session.query(Device).first()
@@ -672,7 +685,7 @@ def test_ping_loss_sort_is_global_and_unknown_values_are_last(seeded_client, db_
         first = seeded_client.get(f"{prefix}sort=ping_loss&order={order}&page=1").text
         second = seeded_client.get(f"{prefix}sort=ping_loss&order={order}&page=2").text
         assert re.findall(r"<code>([^<]+)</code>", first) == expected[:50]
-        assert re.findall(r"<code>([^<]+)</code>", second) == expected[50:] + ["AA:BB:CC:DD:EE:FF"]
+        assert re.findall(r"<code>([^<]+)</code>", second) == [*expected[50:], "AA:BB:CC:DD:EE:FF"]
         assert f"sort=ping_loss&amp;order={order}" in first
     assert seeded_client.get("/?sort=invalid").status_code == 422
 
@@ -740,7 +753,7 @@ def test_window_loss_has_its_own_sortable_column(seeded_client, db_engine):
 
 
 @pytest.mark.parametrize(
-    "column,asc,desc",
+    ("column", "asc", "desc"),
     [
         ("mac", [0, 1, 2], [2, 1, 0]),
         ("type", [1, 2, 0], [0, 2, 1]),
@@ -833,7 +846,8 @@ def test_ip_column_sorts_numerically_with_missing_addresses_last(client, db_engi
         html = client.get(f"{prefix}sort=ip&order={order}").text
         assert re.findall(r"<code>02:00:00:00:00:(\w\w)</code>", html) == [f"{i:02X}" for i in expected]
         cells = [
-            re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r'<td class="device-ip"[^>]*>(.*?)</td>', html, re.S)
+            re.sub(r"<[^>]+>", "", c).strip()
+            for c in re.findall(r'<td class="device-ip"[^>]*>(.*?)</td>', html, re.DOTALL)
         ]
         assert cells == [(ips[i] or "-").replace("<", "&lt;").replace(">", "&gt;") for i in expected]
 
@@ -855,7 +869,7 @@ def test_all_main_table_headers_offer_sort_links(client):
     import re
 
     html = client.get("/").text
-    headers = re.search(r"<thead>(.*?)</thead>", html, re.S)[1]
+    headers = re.search(r"<thead>(.*?)</thead>", html, re.DOTALL)[1]
     assert len(re.findall(r'class="sort-link"', headers)) == 14
 
 
@@ -939,3 +953,75 @@ def test_vendor_sort_includes_visible_fallbacks_across_pages(client, db_engine):
         for prefix in ("/?", "/api/v1/devices-table?"):
             html = "".join(client.get(f"{prefix}sort=vendor&order={order}&page={page}").text for page in (1, 2))
             assert re.findall(r"<code>([^<]+)</code>", html) == [f"02:00:00:00:00:{i:02X}" for i in expected]
+
+
+def _bluetooth_device(db_engine, mac="02:00:00:00:00:03"):
+    with get_session(db_engine) as session:
+        session.add(Device(mac_address=mac, device_type="bluetooth", ble_metadata={"at": "2026-01-01T10:00:00+00:00"}))
+    return mac
+
+
+def _inspection_allowed(db_engine, mac):
+    with get_session(db_engine) as session:
+        return session.query(Device).filter_by(mac_address=mac).one().inspection_allowed
+
+
+def test_ble_inspection_permission_is_remembered(client, db_engine, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src import ble_inspection
+
+    mac = _bluetooth_device(db_engine)
+    inspect = AsyncMock(return_value=[])
+    monkeypatch.setattr(ble_inspection, "inspect_device", inspect)
+    client.get("/")  # the CSRF cookie
+    headers = {"X-CSRFToken": client.cookies["csrftoken"]}
+    url = f"/api/v1/devices/{mac}/ble-inspection"
+    permission = f"/api/v1/devices/{mac}/inspection-permission"
+    assert "checked" not in client.get("/devices/" + mac).text.split('id="ble-inspection"')[1].split("</form>")[0]
+
+    assert client.post(url, headers=headers).status_code == 422  # nothing remembered yet
+    assert client.post(url, data={"confirmed": "true"}, headers=headers).status_code == 200
+    assert _inspection_allowed(db_engine, mac) is True  # confirming is remembered
+    assert client.post(url, headers=headers).status_code == 200  # so it is not asked again
+    assert " checked" in client.get("/devices/" + mac).text.split('id="ble-inspection"')[1].split("</form>")[0]
+
+    assert client.put(permission, json={"allowed": False}, headers=headers).json() == {"allowed": False}
+    assert client.post(url, headers=headers).status_code == 422
+    assert client.put(permission, json={"allowed": None}, headers=headers).json() == {"allowed": None}
+    assert _inspection_allowed(db_engine, mac) is None
+    assert client.put(permission, json={"allowed": "yes"}, headers=headers).status_code == 422
+    assert (
+        client.put(
+            "/api/v1/devices/02:00:00:00:99:99/inspection-permission", json={"allowed": True}, headers=headers
+        ).status_code
+        == 404
+    )
+
+
+def test_ble_inspection_allowed_by_default(client, db_engine, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src import api, ble_inspection
+    from src.config import AppConfig
+
+    config = AppConfig()
+    config.scan.ble_inspection_allowed_by_default = True
+    monkeypatch.setattr(api, "_runtime_config", config)
+    monkeypatch.setattr(ble_inspection, "inspect_device", AsyncMock(return_value=[]))
+    client.get("/")  # the CSRF cookie
+    headers = {"X-CSRFToken": client.cookies["csrftoken"]}
+    fresh = _bluetooth_device(db_engine)
+    declined = _bluetooth_device(db_engine, "02:00:00:00:00:04")
+
+    assert (
+        client.put(
+            f"/api/v1/devices/{declined}/inspection-permission", json={"allowed": False}, headers=headers
+        ).status_code
+        == 200
+    )
+    assert client.post(f"/api/v1/devices/{fresh}/ble-inspection", headers=headers).status_code == 200  # the default
+    assert (
+        client.post(f"/api/v1/devices/{declined}/ble-inspection", headers=headers).status_code == 422
+    )  # its own decision
+    assert " checked" in client.get("/devices/" + fresh).text.split('id="ble-inspection"')[1].split("</form>")[0]

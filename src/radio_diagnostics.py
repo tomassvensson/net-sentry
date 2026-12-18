@@ -95,13 +95,13 @@ _RADAR_EVENT = re.compile(
 _NEGATIVE_RADAR = re.compile(
     r"\bno\s+radar\b|\bradar\s+not\s+detected\b|\bgame\s+radar\b|"
     r"radar[-_\s]+detected\s*[:=]\s*(?:0|false|no|off)\b",
-    re.I,
+    re.IGNORECASE,
 )
 _REPORTED_TIME = re.compile(
     r"^(?:<\d{1,3}>)?((?:\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\d\d)?|"
     r"[A-Za-z]{3}\s+\d{1,2}\s+\d\d:\d\d:\d\d))"
 )
-_REPORTED_CHANNEL = re.compile(r"\bchannel ?(?:[:=] ?)?(\d{1,3})\b", re.I)
+_REPORTED_CHANNEL = re.compile(r"\bchannel ?(?:[:=] ?)?(\d{1,3})\b", re.IGNORECASE)
 
 
 def import_radar_events(session: Session, log_text: str, source: str) -> int:

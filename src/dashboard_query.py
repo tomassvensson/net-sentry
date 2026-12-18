@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from ipaddress import ip_address
 from typing import Any
 
-from sqlalchemy import case, func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session, aliased
 
 from src.categorizer import CATEGORY_LABELS
@@ -52,7 +52,7 @@ def _ip_sorted_page(session: Session, query: Any, page: int, order: str) -> list
 
 
 def _dashboard_context(
-    session: Session, page: int, sort: str, order: str, device_filter: DeviceFilter | None = None
+    session: Session, page: int, sort: str, order: str, device_filter: DeviceFilter | None = None, *, restore: str = ""
 ) -> dict[str, Any]:
     """Share filtering, ordering and pagination between full-page and fragment rendering."""
     device_filter = device_filter or DeviceFilter()
@@ -62,8 +62,12 @@ def _dashboard_context(
     query = device_filter.apply(base, latest, now)
     shown = query.order_by(None).count()
     hidden = base.filter(hidden_condition(latest)).order_by(None).count()
-    if sort == "ip":
-        ids = _ip_sorted_page(session, query, page, order)
+    row_ids = restore.split(",")
+    valid = len(row_ids) <= _DASHBOARD_PAGE_SIZE and all(
+        value.isascii() and value.isdecimal() and len(value) <= 18 for value in row_ids
+    )
+    if valid or sort == "ip":
+        ids = [int(value) for value in row_ids] if valid else _ip_sorted_page(session, query, page, order)
         position = {device_id: index for index, device_id in enumerate(ids)}
         devices = sorted(query.filter(Device.id.in_(ids)).all(), key=lambda row: position[row[0].id])
     else:
@@ -148,10 +152,17 @@ def _device_column_order(latest: Any, sort: str, order: str) -> tuple[Any, ...]:
         *((Device.category == key, label) for key, label in CATEGORY_LABELS.items()),
         else_=func.replace(Device.category, "_", " "),
     )
+
+    def _count(column: Any) -> Any:
+        return case(
+            (column.is_(None), 0),
+            (column == "", 0),
+            else_=func.length(column) - func.length(func.replace(column, ",", "")) + 1,
+        )
+
     ports = case(
-        (Device.open_ports.is_(None), None),
-        (Device.open_ports == "", 0),
-        else_=func.length(Device.open_ports) - func.length(func.replace(Device.open_ports, ",", "")) + 1,
+        (and_(Device.open_ports.is_(None), Device.open_udp_ports.is_(None)), None),
+        else_=_count(Device.open_ports) + _count(Device.open_udp_ports),
     )
     scans = case(
         (Device.ping_attempts > 0, Device.ping_replies),

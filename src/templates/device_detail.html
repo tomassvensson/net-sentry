@@ -444,9 +444,64 @@
                 {% endfor %}
             {% endif %}
         </p>
+        {% set tcp_rows = device.service_info|tcp_services %}
+        {% if tcp_rows %}
+        <div class="table-scroll" style="margin-bottom:0.8rem;"><table class="history-table" aria-label="What answers on the open ports">
+            <thead><tr><th scope="col">Port</th><th scope="col">Service</th><th scope="col">Product</th><th scope="col">What it said</th><th scope="col">Certificate</th></tr></thead>
+            <tbody>
+            {% for number, s in tcp_rows %}
+                <tr>
+                    <td>{{ number }}</td>
+                    <td>{% if s.service %}{{ s.service }}{% elif s.by_port %}<span title="Nothing recognised: the usual service of this port number" style="opacity:0.7;">{{ s.by_port }}?</span>{% else %}–{% endif %}</td>
+                    <td>{{ s.product or '–' }}</td>
+                    <td style="white-space:normal;overflow-wrap:anywhere;">{{ s.banner or ('no answer' if not s.service else '–') }}</td>
+                    <td style="white-space:normal;">{% if s.tls %}{{ s.tls.version }}{% if s.tls.subject %}, {{ s.tls.subject }}{% endif %}{% if s.tls.self_signed %}, self-signed{% elif s.tls.issuer %}, by {{ s.tls.issuer }}{% endif %}{% if s.tls.expires %}, expires {{ s.tls.expires[:10] }}{% endif %}{% else %}–{% endif %}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table></div>
+        <p style="font-size:0.8rem;margin-bottom:0.6rem;">Read {% if device.services_probed_at %}<time class="compact-age" datetime="{{ device.services_probed_at|iso_utc }}" data-local-title title="{{ device.services_probed_at|time_marker }}">{{ device.services_probed_at|iso_utc }}</time>{% endif %} by connecting to each open port and listening, or sending the smallest request that suits it (GET /, a TLS handshake). Nothing is logged in to.</p>
+        {% endif %}
         <p style="font-size:0.8rem;margin-bottom:0.6rem;">{% if showing_full %}Showing the result of the <strong>full scan of all 65,535 TCP ports</strong>.{% elif device.open_ports is not none %}Showing the result of the quick scan, which checks only the configured TCP port list.{% else %}Quick scans check only the configured TCP port list; full scans check all 65,535 TCP ports.{% endif %} Service names are inferred from port numbers.</p>
-        {% if device.ip_address|can_scan %}<div style="display:flex;gap:0.5rem;flex-wrap:wrap;"><button class="btn" data-port-scan="{{ device.mac_address }}" title="Check the configured shortlist of common ports">Scan ports</button><button class="btn" data-port-scan="{{ device.mac_address }}" data-full="1" title="Check all 65,535 TCP ports; takes minutes">Full port scan</button></div>{% else %}<p>No usable IP address: this device cannot be port scanned.</p>{% endif %}
+        {% if device.ip_address|can_scan %}<div style="display:flex;gap:0.5rem;flex-wrap:wrap;"><button type="button" class="btn" data-port-scan="{{ device.mac_address }}"{% if device.open_ports %} data-known="1"{% endif %} title="Check the configured shortlist of common ports">Scan ports</button>{% if device.open_ports or device.open_udp_ports %}<button type="button" class="btn" data-port-scan="{{ device.mac_address }}" data-identify="1" title="Connect to each open port and read what answers: SSH, web server, FTP, Telnet, TLS certificate, ...">Identify services</button>{% endif %}<button type="button" class="btn" data-port-scan="{{ device.mac_address }}"{% if device.open_ports %} data-known="1"{% endif %} data-full="1" title="Check all 65,535 TCP ports; takes minutes">Full port scan</button></div>{% else %}<p>No usable IP address: this device cannot be port scanned.</p>{% endif %}
         <p id="port-scan-status" role="status" aria-live="polite"></p>
+    </div>
+
+    <div class="card" id="udp-ports">
+        <h2>UDP ports</h2>
+        {% set quick_udp = device.quick_udp_scan_at %}{% set full_udp = device.full_udp_scan_at %}
+        <div class="meta-grid port-scan-times" style="margin-bottom:0.8rem;">
+            {% for label, value, hint in [('Last UDP scan', quick_udp, 'configured UDP port list'), ('Last full UDP scan', full_udp, 'all 65,535 UDP ports')] %}
+            <div class="meta-item"><span class="meta-label" title="{{ hint }}">{{ label }}</span><span>{% if value %}{{ value|local_time('minute') }} (<time class="compact-age" datetime="{{ value|iso_utc }}" data-local-title title="{{ value|time_marker }}">{{ value|iso_utc }}</time>){% else %}Never{% endif %}</span></div>
+            {% endfor %}
+        </div>
+        <p style="margin-bottom:0.6rem;">
+            {% if device.open_udp_ports is none %}Not scanned yet.
+            {% elif not device.open_udp_ports %}No UDP port answered{% if quick_udp or full_udp %} in the scanned list{% endif %}.
+            {% else %}
+                {% for port in device.open_udp_ports|udp_ports %}
+                    <span class="badge" {% if port.state != 'open' %}title="Silent: open, or blocked by a firewall; UDP cannot tell the two apart" style="opacity:0.7;"{% else %}title="Answered a request"{% endif %}>{{ port.label }}</span>
+                {% endfor %}
+            {% endif %}
+        </p>
+        {% set udp_rows = device.service_info|udp_services %}
+        {% if udp_rows %}
+        <div class="table-scroll" style="margin-bottom:0.8rem;"><table class="history-table" aria-label="What answers on the UDP ports">
+            <thead><tr><th scope="col">Port</th><th scope="col">Service</th><th scope="col">Product</th><th scope="col">What it said</th></tr></thead>
+            <tbody>
+            {% for number, s in udp_rows %}
+                <tr>
+                    <td>{{ number }}</td>
+                    <td>{% if s.service %}{{ s.service }}{% elif s.by_port %}<span title="No answer: the usual service of this port number" style="opacity:0.7;">{{ s.by_port }}?</span>{% else %}–{% endif %}</td>
+                    <td style="white-space:normal;overflow-wrap:anywhere;">{{ s.product or '–' }}</td>
+                    <td style="white-space:normal;overflow-wrap:anywhere;">{{ s.banner or ('no answer' if not s.service else '–') }}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table></div>
+        {% endif %}
+        <p style="font-size:0.8rem;margin-bottom:0.6rem;">UDP has no handshake: a port that answers a request is open, a closed one usually makes the device report “port unreachable”, and a silent one is either open or blocked. A full scan lists only ports that answered, because a firewall or a rate limit makes every port silent.</p>
+        {% if device.ip_address|can_scan %}<div style="display:flex;gap:0.5rem;flex-wrap:wrap;">{% if device.open_udp_ports %}<button type="button" class="btn" data-port-scan="{{ device.mac_address }}" data-identify="1" title="Ask each UDP port that answered what it is: SNMP description, NTP stratum, NetBIOS name, SSDP server, mDNS services, ...">Identify services</button>{% endif %}<button type="button" class="btn" data-port-scan="{{ device.mac_address }}" data-udp="1"{% if device.open_udp_ports %} data-known="1"{% endif %} title="Probe the configured UDP ports (DNS, NTP, SNMP, SSDP, mDNS, …)">Scan UDP ports</button><button type="button" class="btn" data-port-scan="{{ device.mac_address }}" data-udp="1" data-full="1"{% if device.open_udp_ports %} data-known="1"{% endif %} title="Probe all 65,535 UDP ports; takes minutes">Full UDP scan</button></div>{% endif %}
     </div>
 
     <!-- Label / Notes / Photo card -->

@@ -1,5 +1,6 @@
 """Router history prepared for the charts."""
 
+import itertools
 from collections import defaultdict
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Session
 from src.events.store import table_name
 from src.history.record import TOTAL
 from src.models import (
+    AccessPointSample,
     Device,
     LineSample,
     PingSample,
@@ -21,6 +23,7 @@ from src.models import (
     WifiSample,
 )
 from src.presence_calendar import as_naive_utc, as_utc
+from src.routers.stations import wifi_generation
 
 RANGES = (6, 24, 168, 720, 2160)  # hours
 CURRENT_FOR = timedelta(minutes=15)
@@ -41,7 +44,7 @@ _AVERAGE = (
     "cpu_percent",
     "memory_percent",
 )
-_COUNTED = ("crc_errors", "crc_exchange", "fec_errors", "errored_seconds")
+_COUNTED = ("crc_errors", "crc_exchange", "fec_errors", "fec_exchange", "errored_seconds", "severe_seconds")
 
 
 def step_seconds(span: timedelta, minimum: int = 300) -> int:
@@ -150,7 +153,7 @@ def _ethernet_history(session: Session, router: str, start: datetime, end: datet
     )
     latest = query.filter(LineSample.at < start).order_by(LineSample.at.desc(), LineSample.id.desc()).first()
     previous = latest.ethernet_ports.copy() if latest and latest.ethernet_ports else {}
-    seen = {label: latest.at for label in previous} if latest else {}
+    seen = dict.fromkeys(previous, latest.at) if latest else {}
     changed: dict[str, str] = {}
     changes = []
     for row in query.filter(LineSample.at >= start).order_by(LineSample.at, LineSample.id):
@@ -345,7 +348,7 @@ def _measured_bytes(session: Session, router: str, start: datetime, end: datetim
     )
     down = up = 0.0
     covered = False
-    for before, row in zip(rows, rows[1:], strict=False):
+    for before, row in itertools.pairwise(rows):
         seconds = (row.at - before.at).total_seconds()
         if row.used_down_bps is None or row.used_up_bps is None or seconds > _NOT_WATCHING_AFTER.total_seconds():
             continue
@@ -402,6 +405,7 @@ def device_history(session: Session, mac: str, hours: int, now: datetime) -> dic
         "step_seconds": step,
         "times": times,
         "series": series,
+        "radios": radio_history(session, mac, start, end, first, step, len(times)),
         "current": wifi_reading(samples[-1]) if samples and end - samples[-1].at <= CURRENT_FOR else None,
         "probe": current_probe_signal(session, [mac], end).get(mac),
         "ping": (ping := _ping_history(session, mac, start, end, first, step, len(times))),
@@ -512,6 +516,12 @@ def wifi_reading(sample: WifiSample) -> dict[str, Any]:
         "via": sample.via,
         "ssid": sample.ssid,
         "connected_seconds": sample.connected_seconds,
+        "standards": sample.standards,
+        "generation": wifi_generation(sample.standards),
+        "security": sample.security,
+        "width_mhz": sample.width_mhz,
+        "streams": sample.streams,
+        "features": sample.features,
     }
 
 
@@ -546,8 +556,80 @@ def current_probe_signal(session: Session, macs: list[str], now: datetime) -> di
     }
 
 
+_RADIO_AVERAGED = ("utilization_percent", "noise_dbm", "stations", "signal_dbm")
+_RADIO_LAST = ("channel", "width_mhz")
+_BAND_ORDER = {"2.4": 0, "5": 1, "6": 2}
+
+
+def radio_reading(row: AccessPointSample) -> dict[str, Any]:
+    """One stored radio reading as JSON."""
+    return {
+        "at": _iso(row.at),
+        "source": row.source,
+        "band": row.band,
+        "channel": row.channel,
+        "width_mhz": row.width_mhz,
+        "standards": row.standards,
+        "generation": wifi_generation(row.standards),
+        "security": row.security,
+        "features": row.features,
+        "streams": row.streams,
+        "signal_dbm": row.signal_dbm,
+        "noise_dbm": row.noise_dbm,
+        "utilization_percent": row.utilization_percent,
+        "stations": row.stations,
+    }
+
+
+def radio_history(
+    session: Session, mac: str, start: datetime, end: datetime, first: int, step: int, count: int
+) -> list[dict[str, Any]]:
+    """What an access point supports and how busy it is, per band: the newest reading and series on the time grid.
+
+    Utilization, noise, clients and signal are averaged per step; channel and width keep the last value of the step,
+    so a change of channel shows as a step.
+    """
+    rows = (
+        session.query(AccessPointSample)
+        .filter(AccessPointSample.mac_address == mac, AccessPointSample.at >= start, AccessPointSample.at <= end)
+        .order_by(AccessPointSample.at, AccessPointSample.id)
+        .all()
+    )
+    by_band: dict[str | None, list[AccessPointSample]] = defaultdict(list)
+    for row in rows:
+        by_band[row.band].append(row)
+    result = []
+    for band, found in sorted(by_band.items(), key=lambda item: _BAND_ORDER.get(item[0] or "", 9)):
+        averaged: dict[str, list[list[int]]] = {name: [[] for _ in range(count)] for name in _RADIO_AVERAGED}
+        last: dict[str, list[float | int | None]] = {name: [None] * count for name in _RADIO_LAST}
+        for row in found:
+            if not 0 <= (index := _position(row.at, first, step)) < count:
+                continue
+            for name in _RADIO_AVERAGED:
+                if (value := getattr(row, name)) is not None:
+                    averaged[name][index].append(value)
+            for name in _RADIO_LAST:
+                last[name][index] = getattr(row, name)
+        series: dict[str, list[float | int | None]] = {
+            name: [round(sum(v) / len(v), 1) if v else None for v in averaged[name]] for name in _RADIO_AVERAGED
+        }
+        series.update(last)
+        newest = found[-1]
+        result.append(
+            {
+                "band": band,
+                "current": radio_reading(newest) if end - newest.at <= CURRENT_FOR else None,
+                "last": radio_reading(newest),
+                "series": series,
+            }
+        )
+    return result
+
+
 def has_device_history(session: Session, mac: str) -> bool:
     """Whether the device page has anything to chart."""
+    if session.query(AccessPointSample.id).filter_by(mac_address=mac).first():
+        return True
     if session.query(WifiSample.id).filter_by(mac_address=mac).first():
         return True
     if session.query(PingSample.at).filter_by(mac_address=mac).first():

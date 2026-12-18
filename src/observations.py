@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from src.main import _ScanData
 
 
-def record_observations(session: Session, data: _ScanData, now: datetime) -> None:
+def record_observations(session: Session, data: _ScanData, now: datetime) -> None:  # noqa: PLR0912, PLR0915  # legacy: split when next touched
     seen: dict[str, dict[str, float]] = defaultdict(dict)
     routers: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
     poll = as_utc(now).timestamp()

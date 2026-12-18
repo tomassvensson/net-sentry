@@ -15,9 +15,11 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
+from src.arp_lookup import arp_lookup_mac
 from src.oui_lookup import is_randomized_mac, lookup_vendor
-from src.platform_utils import console_encoding, multicast_interface_addresses, open_multicast_socket
+from src.platform_utils import multicast_interface_addresses, open_multicast_socket
 from src.scan_health import report_failure
 
 logger = logging.getLogger(__name__)
@@ -99,9 +101,9 @@ def _query_all_service_types(
     all_service_types: list[str],
     timeout: float,
     should_stop: Callable[[], bool] | None = None,
-) -> tuple[list[dict], list[str]]:
+) -> tuple[list[dict[str, Any]], list[str]]:
     """Query every service type and collect all DNS records and PTR targets."""
-    all_records: list[dict] = []
+    all_records: list[dict[str, Any]] = []
     ptr_targets: list[str] = []
     last_progress_log = time.monotonic()
     for index, stype in enumerate(all_service_types, start=1):
@@ -115,9 +117,7 @@ def _query_all_service_types(
         for raw in _query_service_type(sock, stype, timeout):
             records = _parse_dns_records(raw)
             all_records.extend(records)
-            for r in records:
-                if r["type"] == _DNS_TYPE_PTR and "target" in r:
-                    ptr_targets.append(r["target"])
+            ptr_targets.extend(r["target"] for r in records if r["type"] == _DNS_TYPE_PTR and "target" in r)
     return all_records, ptr_targets
 
 
@@ -267,7 +267,7 @@ def _decode_dns_name(data: bytes, offset: int) -> tuple[str, int]:
     return name, end_offset
 
 
-def _parse_rdata(rtype: int, rdlength: int, data: bytes, rdata_start: int) -> dict:
+def _parse_rdata(rtype: int, rdlength: int, data: bytes, rdata_start: int) -> dict[str, Any]:
     """Parse type-specific RDATA for a single DNS resource record."""
     if rtype == _DNS_TYPE_PTR:
         target, _ = _decode_dns_name(data, rdata_start)
@@ -299,7 +299,7 @@ def _skip_dns_questions(data: bytes, offset: int, count: int) -> int | None:
     return offset
 
 
-def _parse_dns_records(data: bytes) -> list[dict]:
+def _parse_dns_records(data: bytes) -> list[dict[str, Any]]:
     """Parse DNS resource records from a raw DNS message.
 
     Args:
@@ -320,7 +320,7 @@ def _parse_dns_records(data: bytes) -> list[dict]:
     if offset is None:
         return []
 
-    records: list[dict] = []
+    records: list[dict[str, Any]] = []
     for _ in range(ancount + nscount + arcount):
         if offset >= len(data):
             break
@@ -452,7 +452,7 @@ def _send_query(sock: socket.socket, query: bytes, service_type: str) -> bool:
 
 
 def _build_devices_from_records(
-    all_records: list[dict],
+    all_records: list[dict[str, Any]],
     ptr_targets: list[str],
     seen_keys: set[str],
 ) -> list[MdnsDevice]:
@@ -466,8 +466,8 @@ def _build_devices_from_records(
     Returns:
         List of resolved MdnsDevice objects.
     """
-    srv_by_name: dict[str, dict] = {}
-    txt_by_name: dict[str, dict] = {}
+    srv_by_name: dict[str, dict[str, Any]] = {}
+    txt_by_name: dict[str, dict[str, Any]] = {}
     a_by_host: dict[str, str] = {}
 
     for r in all_records:
@@ -490,8 +490,8 @@ def _build_devices_from_records(
 
 def _resolve_instance(
     instance_name: str,
-    srv_by_name: dict[str, dict],
-    txt_by_name: dict[str, dict],
+    srv_by_name: dict[str, dict[str, Any]],
+    txt_by_name: dict[str, dict[str, Any]],
     a_by_host: dict[str, str],
     seen_keys: set[str],
 ) -> MdnsDevice | None:
@@ -524,7 +524,7 @@ def _resolve_instance(
     txt_record = txt_by_name.get(instance_name, {})
     txt_data: dict[str, str] = txt_record.get("txt", {})
 
-    mac = _arp_lookup_mac(ip)
+    mac = arp_lookup_mac(ip)
     vendor = lookup_vendor(mac) if mac else None
     is_rand = is_randomized_mac(mac) if mac else False
 
@@ -543,40 +543,3 @@ def _resolve_instance(
         is_randomized=is_rand,
         txt_records=txt_data,
     )
-
-
-def _arp_lookup_mac(ip_address: str) -> str:
-    """Look up a MAC address from the ARP cache for a given IP.
-
-    Args:
-        ip_address: IP address to look up.
-
-    Returns:
-        MAC address string (normalized), or empty string if not found.
-    """
-    import re
-    import subprocess
-
-    try:
-        result = subprocess.run(
-            ["arp", "-a", ip_address],
-            capture_output=True,
-            text=True,
-            encoding=console_encoding(),
-            errors="replace",
-            timeout=5,
-            check=False,
-        )
-        if result.returncode == 0:
-            match = re.search(
-                r"([0-9a-fA-F]{2}(?:[:-][0-9a-fA-F]{2}){5})",
-                result.stdout,
-            )
-            if match:
-                from src.oui_lookup import normalize_mac
-
-                return normalize_mac(match.group(1))
-    except Exception:
-        pass
-
-    return ""

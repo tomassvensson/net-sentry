@@ -185,7 +185,9 @@ def mdns_evidence(info: MdnsIdentity) -> Evidence:
     )
 
 
-_PLACEHOLDER_NAME = re.compile(r"^(?:localhost|unknown|\*|[0-9a-f]{12}|(?:[0-9a-f]{2}[-:]){5}[0-9a-f]{2})$", re.I)
+_PLACEHOLDER_NAME = re.compile(
+    r"^(?:localhost|unknown|\*|[0-9a-f]{12}|(?:[0-9a-f]{2}[-:]){5}[0-9a-f]{2})$", re.IGNORECASE
+)
 
 
 def dns_evidence(source: str, fqdn: str | None, ip: str) -> Evidence | None:

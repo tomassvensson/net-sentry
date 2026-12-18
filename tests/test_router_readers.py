@@ -11,7 +11,16 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.routers import status
-from src.routers.stations import Station, Usage, add_wifi_list, frequency_band, stations_from_mesh, usage_from_mesh
+from src.routers.stations import (
+    Station,
+    Usage,
+    WifiTraits,
+    add_wifi_list,
+    frequency_band,
+    stations_from_mesh,
+    usage_from_mesh,
+    wifi_generation,
+)
 from src.routers.status import RouterPoller, fetch_state
 from tests.test_events_router import BOX, FakeBox
 
@@ -60,6 +69,47 @@ def mesh(*links: dict[str, Any], repeater: bool = False) -> dict[str, Any]:
 
 
 # -- reading -----------------------------------------------------------------------------------------------------
+def client_port(uid: str, **fields: Any) -> dict[str, Any]:
+    """The client's own end of a link, as the box reports it (all values invented)."""
+    return {
+        "uid": uid,
+        "node_uid": "c",
+        "type": "WLAN",
+        "security": "WPA3PSK",
+        "phymodes": ["a", "n", "ac", "ax", "be"],
+        "supported_streams_tx": [["x", 2], ["y", 0]],
+        "supported_streams_rx": [["x", 2], ["y", 0]],
+        "current_channel_info": {"channel_width": "160 MHz", "primary_freq": 5500000},
+        "mlo_modes": ["STR"],
+        "11k_friendly": True,
+        "11v_friendly": False,
+    } | fields
+
+
+def test_the_clients_wifi_standards_security_and_features_are_read() -> None:
+    topology = mesh(wlan("1", "m", "c", node_interface_2_uid="c-p"))
+    topology["nodes"][1]["node_interfaces"].append(client_port("c-p"))
+    [found] = stations_from_mesh(topology)
+    assert found.traits == WifiTraits("a/n/ac/ax/be", "WPA3", 160, 2, "MLO,11k")
+    assert wifi_generation(found.traits.standards if found.traits else None) == 7
+
+
+def test_the_traits_of_several_links_are_merged() -> None:
+    topology = mesh(wlan("1", "m", "c", node_interface_2_uid="c-p"), wlan("2", "m", "c", node_interface_2_uid="c-q"))
+    narrow = client_port("c-q", phymodes=["b", "g", "n", "ax"], security="WPA2PSK", mlo_modes=[])
+    narrow["current_channel_info"] = {"channel_width": "40 MHz", "primary_freq": 2412000}
+    topology["nodes"][1]["node_interfaces"] += [client_port("c-p"), narrow]
+    [found] = stations_from_mesh(topology)
+    assert found.traits == WifiTraits("a/b/g/n/ac/ax/be", "WPA3", 160, 2, "MLO,11k")
+
+
+def test_a_client_that_reports_nothing_has_no_traits() -> None:
+    [found] = stations_from_mesh(mesh(wlan("1", "m", "c")))
+    assert found.traits is None
+    assert wifi_generation(None) is None
+    assert wifi_generation("g/n") == 4
+
+
 def test_rx_is_the_upload_of_the_client() -> None:
     [found] = stations_from_mesh(mesh(wlan("1", "m", "c")))
     assert (found.signal_dbm, found.speed_down_kbit, found.speed_up_kbit, found.via) == (-61, 480000, 120000, None)

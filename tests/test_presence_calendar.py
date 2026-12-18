@@ -108,7 +108,7 @@ def reset_api_rate_limits():
     limiter.reset()
 
 
-@pytest.fixture()
+@pytest.fixture
 def engine():
     eng = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(eng)
@@ -125,7 +125,7 @@ def engine():
         eng.dispose()
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(engine):
     def _override() -> Generator[Session]:
         with get_session(engine) as session:

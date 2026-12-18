@@ -1,37 +1,48 @@
 /* "Your networks" of the evil twin alert: pick from the access points seen, or type; several of each.
  * The editable rows are what gets saved; the checkboxes just add and remove MAC addresses in them. */
 (() => {
+    'use strict';
+    const {el} = window.NetSentryDom;
+    /** @param {ParentNode} root */
     function read(root) {
         return Array.from(root.querySelectorAll('[data-network]'), row => ({
-            ssid: row.querySelector('[data-ssid]').value,
-            aps: Array.from(row.querySelectorAll('[data-ap]'), input => input.value.trim()).filter(Boolean),
+            ssid: /** @type {HTMLInputElement} */ (row.querySelector('[data-ssid]')).value,
+            aps: Array.from(/** @type {NodeListOf<HTMLInputElement>} */ (row.querySelectorAll('[data-ap]')), input => input.value.trim()).filter(Boolean),
         })).filter(network => network.ssid.trim() || network.aps.length);
     }
     window.NetSentryNetworks = {read};
 
-    const root = document.querySelector('[data-networks]');
-    if (!root) return;
-    const chosen = root.querySelector('[data-chosen]');
-    const list = root.querySelector('[data-seen]');
-    const filter = root.querySelector('[data-filter]');
+    const found = /** @type {HTMLElement | null} */ (document.querySelector('[data-networks]'));
+    if (!found) return;
+    const root = found;  // not null from here on, also inside the functions below
+    // These are all in the alerts template whenever [data-networks] is.
+    const chosen = /** @type {HTMLElement} */ (root.querySelector('[data-chosen]'));
+    const list = /** @type {HTMLElement} */ (root.querySelector('[data-seen]'));
+    const filter = /** @type {HTMLInputElement} */ (root.querySelector('[data-filter]'));
+    /**
+     * @typedef {{mac_address: string, ssid: string, hidden: boolean, vendor?: string | null, security?: string | null, channel?: number | null, status?: string | null, last_seen?: string | null}} AccessPoint
+     */
+    /** @type {AccessPoint[]} */
     let points = [];
 
-    function el(tag, className, text) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text !== undefined) node.textContent = text;
-        return node;
-    }
+    /**
+     * @param {string} text
+     * @param {string} marker  attribute that identifies the button
+     */
     function button(text, marker) {
         const node = el('button', 'remove', text);
         node.type = 'button';
         node.setAttribute(marker, '');
         return node;
     }
-    const normal = mac => mac.trim().toUpperCase().replaceAll('-', ':');
-    const apInputs = () => Array.from(chosen.querySelectorAll('[data-ap]'));
-    const nameInputs = () => Array.from(chosen.querySelectorAll('[data-ssid]'));
+    const normal = /** @param {string} mac */ mac => mac.trim().toUpperCase().replaceAll('-', ':');
+    const apInputs = () => /** @type {HTMLInputElement[]} */ (Array.from(chosen.querySelectorAll('[data-ap]')));
+    const nameInputs = () => /** @type {HTMLInputElement[]} */ (Array.from(chosen.querySelectorAll('[data-ssid]')));
 
+    /**
+     * @param {Element} row
+     * @param {string} mac
+     */
     function addAp(row, mac) {
         const line = el('div', 'line');
         const input = el('input');
@@ -45,9 +56,13 @@
         remove.title = 'Remove this MAC address';
         remove.setAttribute('aria-label', mac ? 'Remove ' + mac : remove.title);
         line.append(input, remove);
-        row.querySelector('.mac-list').append(line);
+        /** @type {Element} */ (row.querySelector('.mac-list')).append(line);
         return input;
     }
+    /**
+     * @param {string} name
+     * @param {boolean} [hidden]
+     */
     function addNetwork(name, hidden) {
         const row = el('div', 'network');
         row.setAttribute('data-network', '');
@@ -70,38 +85,48 @@
         return row;
     }
 
+    /**
+     * @param {AccessPoint} point
+     * @param {boolean} wanted
+     */
     function select(point, wanted) {
         const inputs = apInputs().filter(input => normal(input.value) === point.mac_address);
         if (!wanted) {
             for (const input of inputs) {
-                const row = input.closest('[data-network]');
-                input.parentElement.remove();
+                const row = /** @type {HTMLElement} */ (input.closest('[data-network]'));
+                /** @type {HTMLElement} */ (input.parentElement).remove();
                 // Unticking the last one takes the network away; it must not silently turn into "trust any".
                 if (!row.querySelector('[data-ap]')) row.remove();
             }
             return;
         }
         if (inputs.length) return;
+        /** @type {HTMLElement | null | undefined} */
         let row = point.hidden ? null
             : nameInputs().find(input => input.value === point.ssid)?.closest('[data-network]');
-        if (!row) row = addNetwork(point.hidden ? '' : point.ssid, point.hidden);
+        if (!row) row = /** @type {HTMLElement} */ (addNetwork(point.hidden ? '' : point.ssid, point.hidden));
         addAp(row, point.mac_address);
-        if (point.hidden) row.querySelector('[data-ssid]').focus();
+        if (point.hidden) /** @type {HTMLElement} */ (row.querySelector('[data-ssid]')).focus();
     }
     function sync() {
         const macs = new Set(apInputs().map(input => normal(input.value)));
-        list.querySelectorAll('input[data-mac]').forEach(box => { box.checked = macs.has(box.dataset.mac); });
-        list.querySelectorAll('input[data-all]').forEach(all => {
-            const boxes = Array.from(all.closest('.seen-network').querySelectorAll('input[data-mac]'));
+        list.querySelectorAll('input[data-mac]').forEach(box => {
+            const input = /** @type {HTMLInputElement} */ (box);
+            input.checked = macs.has(/** @type {string} */ (input.dataset.mac));
+        });
+        list.querySelectorAll('input[data-all]').forEach(element => {
+            const all = /** @type {HTMLInputElement} */ (element);
+            const boxes = /** @type {HTMLInputElement[]} */ (Array.from(/** @type {Element} */ (all.closest('.seen-network')).querySelectorAll('input[data-mac]')));
             const count = boxes.filter(box => box.checked).length;
             all.checked = count === boxes.length;
             all.indeterminate = count > 0 && count < boxes.length;
         });
         chosen.querySelectorAll('[data-network]').forEach(row => {
-            row.querySelector('[data-learns]').hidden = Boolean(row.querySelector('[data-ap]'));
+            /** @type {HTMLElement} */ (row.querySelector('[data-learns]')).hidden = Boolean(row.querySelector('[data-ap]'));
         });
     }
 
+    /** @param {AccessPoint} point */
     function details(point) {
         const parts = [point.vendor, point.security, point.channel ? 'channel ' + point.channel : null];
         if (point.status) parts.push('status: ' + point.status);
@@ -111,6 +136,7 @@
         }
         return parts.filter(Boolean).join(', ');
     }
+    /** @param {AccessPoint} point */
     function apLine(point) {
         const label = el('label', 'ap');
         const box = el('input');
@@ -123,6 +149,11 @@
         label.append(box, ' ', el('code', '', point.mac_address), el('span', 'hint', ' ' + details(point)));
         return label;
     }
+    /**
+     * @param {string} title
+     * @param {AccessPoint[]} members
+     * @param {boolean} hidden
+     */
     function group(title, members, hidden) {
         const section = el('div', 'seen-network');
         section.dataset.search = [title, ...members.flatMap(p => [p.mac_address, p.vendor || ''])].join(' ').toLowerCase();
@@ -143,23 +174,25 @@
     }
     function applyFilter() {
         const wanted = filter.value.trim().toLowerCase();
-        list.querySelectorAll('.seen-network').forEach(section => {
-            section.hidden = Boolean(wanted) && !section.dataset.search.includes(wanted);
+        list.querySelectorAll('.seen-network').forEach(element => {
+            const section = /** @type {HTMLElement} */ (element);
+            section.hidden = Boolean(wanted) && !(/** @type {string} */ (section.dataset.search)).includes(wanted);
         });
     }
     function render() {
+        /** @type {Map<string, AccessPoint[]>} */
         const named = new Map();
         points.filter(point => !point.hidden).forEach(point => {
             if (!named.has(point.ssid)) named.set(point.ssid, []);
-            named.get(point.ssid).push(point);
+            /** @type {AccessPoint[]} */ (named.get(point.ssid)).push(point);
         });
         const sections = Array.from(named, ([name, members]) => group(name, members, false));
         const hidden = points.filter(point => point.hidden);
         if (hidden.length) sections.push(group('Hidden networks (tick, then type the name)', hidden, true));
         if (!sections.length) sections.push(el('p', 'hint', 'No access points seen yet. You can type your network instead.'));
         list.replaceChildren(...sections);
-        root.querySelector('#known-ssids').replaceChildren(...Array.from(named.keys(), name => new Option(name)));
-        root.querySelector('#known-aps').replaceChildren(
+        /** @type {HTMLElement} */ (root.querySelector('#known-ssids')).replaceChildren(...Array.from(named.keys(), name => new Option(name)));
+        /** @type {HTMLElement} */ (root.querySelector('#known-aps')).replaceChildren(
             ...points.map(point => new Option(point.hidden ? 'hidden' : point.ssid, point.mac_address)));
         applyFilter();
         sync();
@@ -171,25 +204,25 @@
             render();
         } catch (error) {
             console.error(error);
-            list.replaceChildren(el('p', 'hint', error.message));
+            list.replaceChildren(el('p', 'hint', /** @type {Error} */ (error).message));
         }
     }
 
     chosen.addEventListener('click', event => {
-        const target = event.target.closest('button');
+        const target = /** @type {Element} */ (event.target).closest('button');
         if (!target) return;
-        const row = target.closest('[data-network]');
+        const row = /** @type {HTMLElement} */ (target.closest('[data-network]'));
         if (target.hasAttribute('data-remove-network')) row.remove();
-        else if (target.hasAttribute('data-remove-ap')) target.parentElement.remove();
+        else if (target.hasAttribute('data-remove-ap')) /** @type {HTMLElement} */ (target.parentElement).remove();
         else if (target.hasAttribute('data-add-ap')) addAp(row, '').focus();
         sync();
     });
     chosen.addEventListener('input', sync);
-    root.querySelector('[data-add-network]').addEventListener('click', () => {
-        addNetwork('', false).querySelector('[data-ssid]').focus();
+    /** @type {HTMLElement} */ (root.querySelector('[data-add-network]')).addEventListener('click', () => {
+        /** @type {HTMLElement} */ (addNetwork('', false).querySelector('[data-ssid]')).focus();
         sync();
     });
-    root.querySelector('[data-reload]').addEventListener('click', load);
+    /** @type {HTMLElement} */ (root.querySelector('[data-reload]')).addEventListener('click', load);
     filter.addEventListener('input', applyFilter);
-    load();
+    void load();
 })();

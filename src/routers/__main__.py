@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -55,11 +56,17 @@ def _dump(router: RouterConfig, directory: Path, *, mask: bool, include_log: boo
         print(f"ERROR: {exc}", file=sys.stderr)
         return False
     shown = public_label(router) if mask else router.label
-    label = re.sub(r"[^A-Za-z0-9]+", "-", shown).strip("-").lower() or router.type
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"router-dump-{label}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
-    path.write_text(json.dumps(dump, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    path.chmod(0o600)
+    label = re.sub(r"[^A-Za-z0-9]+", "-", shown).strip("-").lower() or "router"
+    directory = directory.resolve()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    prefix = f"router-dump-{label}-{datetime.now().astimezone().strftime('%Y%m%d-%H%M%S')}-"
+    # Create privately and exclusively, even for simultaneous dumps or a pre-existing symlink.
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=directory, prefix=prefix, suffix=".json", delete=False
+    ) as output:
+        path = Path(output.name)
+        json.dump(dump, output, indent=2, ensure_ascii=False)
+        output.write("\n")
     summary = dump["summary"]
     print(f"{summary['answered']} queries answered, {summary['failed']} not supported or failed.")
     print(f"Saved to {path}")
@@ -112,9 +119,9 @@ def main(argv: list[str] | None = None) -> int:
 
     failed = False
     for router in routers:
-        print(f"== {router.label} ({router.type}, {router.url})")
+        print(f"== {router.label} ({router.type})")
         if router.password_env and not router.resolved_password():
-            print(f"   warning: environment variable {router.password_env} is not set or empty", file=sys.stderr)
+            print("   warning: the configured router credential is missing or empty", file=sys.stderr)
         if args.dump:
             failed |= not _dump(router, Path(args.out), mask=not args.unmasked, include_log=args.include_log)
             print()

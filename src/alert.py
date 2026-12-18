@@ -9,12 +9,12 @@ preventing log spam when a device flaps on/off.
 """
 
 import logging
-import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlparse
+from typing import Any
 
 from src.config import AlertConfig, AlertRule
+from src.http_json import is_http_url, post_json, url_scheme
 
 logger = logging.getLogger(__name__)
 
@@ -49,40 +49,29 @@ class WebhookDispatcher:
             mac_address: MAC address of the triggering device (used in PD payload).
             device_type: Device type string (used in PD payload).
         """
-        import json
-
         if not self._url:
             return
 
         # Validate URL scheme to prevent SSRF — only http/https are permitted.
-        parsed_scheme = urlparse(self._url).scheme.lower()
-        if parsed_scheme not in ("http", "https"):
-            logger.error("Webhook URL has disallowed scheme %r; skipping dispatch", parsed_scheme)
+        if not is_http_url(self._url):
+            logger.error("Webhook URL has disallowed scheme %r; skipping dispatch", url_scheme(self._url))
             return
         try:
             payload = self._build_payload(message, mac_address, device_type)
-            data = json.dumps(payload).encode("utf-8")
-            req = urllib.request.Request(
-                self._url,
-                data=data,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
             # URL scheme and hostname are validated centrally by validate_config.
-            with urllib.request.urlopen(req, timeout=10) as resp:  # nosec B310
-                status = resp.status
-                if status not in (200, 201, 202):
-                    logger.warning("Webhook returned non-success status %d", status)
-                else:
-                    logger.debug("Webhook dispatched successfully (status=%d)", status)
+            status = post_json(self._url, payload)
+            if status not in (200, 201, 202):
+                logger.warning("Webhook returned non-success status %d", status)
+            else:
+                logger.debug("Webhook dispatched successfully (status=%d)", status)
         except Exception:
             logger.warning("Failed to dispatch webhook alert", exc_info=True)
 
-    def build_payload(self, message: str, mac_address: str = "", device_type: str = "") -> dict:
+    def build_payload(self, message: str, mac_address: str = "", device_type: str = "") -> dict[str, Any]:
         """Public form of :meth:`_build_payload` for other notification senders."""
         return self._build_payload(message, mac_address, device_type)
 
-    def _build_payload(self, message: str, mac_address: str, device_type: str) -> dict:
+    def _build_payload(self, message: str, mac_address: str, device_type: str) -> dict[str, Any]:
         """Build the format-specific payload dict.
 
         Args:
@@ -105,7 +94,7 @@ class WebhookDispatcher:
                     "custom_details": {"mac_address": mac_address, "device_type": device_type},
                 },
             }
-        # Default: Slack-compatible
+        # Slack-compatible by default
         return {"text": message}
 
 

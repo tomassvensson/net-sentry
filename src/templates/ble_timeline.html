@@ -6,7 +6,7 @@
         <label>Show <select data-scope aria-label="Timeline group"></select></label>
         <button type="button" class="btn" data-zoom aria-pressed="false">Zoom to handover</button>
     </div>
-    <p class="status-hint">Each bar spans one sighting. The overview shows the whole period. Higher bars indicate stronger signals. Outlined dashes mean no signal reading. The current address is blue. Select a row to compare it with the previous sighting in that chain.{% if not look.sightings_shown_all %} Showing the latest {{ look.sightings|length }} sightings only.{% endif %}</p>
+    <p class="status-hint">Each bar spans one sighting. The overview shows the whole period. Higher bars indicate stronger signals. Outlined bars mean no signal reading. The current address is blue. Select a row to compare it with the previous sighting in that chain.{% if not look.sightings_shown_all %} Showing the latest {{ look.sightings|length }} sightings only.{% endif %}</p>
     <div class="bt-key"><span>Likely handover</span><span>Check evidence</span><span>Overlap with selection or prior link</span><span>First or unlinked</span></div>
     <div class="bt-overview" data-overview></div>
     <div class="bt-tools"><span data-summary></span><button type="button" class="btn" data-difference>Next property change</button></div>

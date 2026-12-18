@@ -74,7 +74,7 @@ class World:
             return session.query(Notification).order_by(Notification.id.desc()).first()
 
 
-@pytest.fixture()
+@pytest.fixture
 def world(in_memory_engine) -> World:
     return World(in_memory_engine)
 
@@ -549,10 +549,10 @@ class FakeBox:
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:  # noqa: N802 - name required by http.server
+            def do_GET(self) -> None:
                 self.reply(*fake.get(self.path.partition("?")[0]))
 
-            def do_POST(self) -> None:  # noqa: N802 - name required by http.server
+            def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"])).decode()
                 self.reply(*fake.post(self.headers["SOAPAction"].strip('"'), body))
 
@@ -659,6 +659,10 @@ class FakeBox:
             ("WANDSLInterfaceConfig", "GetStatisticsTotal"): {
                 "NewCRCErrors": self.crc,
                 "NewLinkRetrain": self.retrains,
+                "NewErroredSecs": "1",
+                "NewSeverelyErroredSecs": "2",
+                "NewFECErrors": "233754",
+                "NewATUCFECErrors": "162311",
             },
             ("Hosts", "X_AVM-DE_GetMeshListPath"): {"NewX_AVM-DE_MeshListPath": "/mesh.json"},
             ("Hosts", "X_AVM-DE_GetHostListPath"): {"NewX_AVM-DE_HostListPath": "/hosts.lua?sid=1"},
@@ -666,7 +670,7 @@ class FakeBox:
         return answers.get((service, action))
 
 
-@pytest.fixture()
+@pytest.fixture
 def fake_box() -> Generator[FakeBox]:
     fake = FakeBox()
     yield fake
@@ -681,6 +685,8 @@ def test_reads_everything_the_documents_describe(fake_box) -> None:
     assert state.lan_dns == ["192.168.178.1"]
     assert (state.dsl_status, state.rate_down_kbit, state.margin_down_db) == ("Up", 292032, 8.0)
     assert (state.crc_errors, state.retrains, state.remote_access) == (10, 1, False)
+    assert (state.errored_seconds, state.severe_seconds) == (1, 2)
+    assert (state.fec_errors, state.fec_exchange) == (233754, 162311)
     assert state.mappings == [PortMapping("TCP", 443, "192.168.178.20", 443)]  # the disabled one is no opening
     assert state.mesh == [MeshNode(A, "fritz-repeater", True)]
     assert state.guests == []

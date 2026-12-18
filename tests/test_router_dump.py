@@ -318,7 +318,7 @@ def test_digest_login_sends_a_wrong_password_once():
     attempts = []
 
     class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):  # noqa: N802 - name required by http.server
+        def do_POST(self):
             self.rfile.read(int(self.headers["Content-Length"]))
             if self.headers.get("Authorization"):
                 attempts.append(1)

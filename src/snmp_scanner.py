@@ -38,7 +38,7 @@ from ipaddress import IPv4Network
 from itertools import islice
 from typing import Any
 
-from src.platform_utils import console_encoding
+from src.arp_lookup import find_mac, run_neighbour_command
 from src.scan_health import report_failure
 from src.scanner_plugin import ScannerPlugin, ScanResult
 
@@ -89,23 +89,15 @@ def _resolve_mac_from_ip(ip_address: str) -> str | None:
     Returns:
         MAC address string (colon-separated lower-case) or ``None``.
     """
-    import re  # noqa: PLC0415
-    import subprocess  # noqa: PLC0415
-
     try:
         is_windows = platform.system().lower() == "windows"
-        result = subprocess.run(
+        result = run_neighbour_command(
             ["arp", "-a", ip_address] if is_windows else ["ip", "neigh", "show", ip_address],
-            capture_output=True,
-            text=True,
-            encoding=console_encoding(),
-            errors="replace",
             timeout=3,
         )
-        # Look for a MAC address pattern in the output
-        mac_match = re.search(r"([0-9a-fA-F]{2}[:\-]){5}[0-9a-fA-F]{2}", result.stdout)
-        if mac_match:
-            return mac_match.group(0).replace("-", ":").lower()
+        mac = find_mac(result.stdout)
+        if mac:
+            return mac.replace("-", ":").lower()
     except Exception:
         logger.debug("ARP lookup failed for %s", ip_address)
     return None
@@ -117,7 +109,7 @@ async def _snmp_get_async(
     port: int,
     retries: int,
     var_binds: list[Any],
-    timeout: float = 2,
+    timeout: float = 2,  # noqa: ASYNC109  # passed to pysnmp, which does the waiting
 ) -> "SnmpDeviceInfo | None":
     """Async SNMP GET coroutine (requires pysnmp to be importable)."""
     from pysnmp.hlapi.asyncio import (  # noqa: PLC0415

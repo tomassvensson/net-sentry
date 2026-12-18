@@ -3,10 +3,11 @@
     <div class="history-filters">{% include "history_range.html" %}</div>
     <div class="history-body">
         <div class="history-tiles">
-        {% for key, label in [('signal', 'AP signal'), ('probe', 'Probe signal'), ('speed', 'Speed now'), ('access-point', 'Access point'), ('ping', 'Ping time'), ('loss', 'Packet loss'), ('router-latency', 'Router latency'), ('traffic', 'Traffic')] %}
+        {% for key, label in [('signal', 'AP signal'), ('probe', 'Probe signal'), ('speed', 'Speed now'), ('access-point', 'Access point'), ('standard', 'Wi-Fi standard'), ('security', 'Encryption'), ('ping', 'Ping time'), ('loss', 'Packet loss'), ('router-latency', 'Router latency'), ('traffic', 'Traffic')] %}
             <div class="history-tile" data-tile="{{ key }}"><span>{{ label }}</span><b></b><small></small></div>
         {% endfor %}
         </div>
+        <div data-radios hidden></div>
         <div class="history-grid">
             <div class="chart" data-chart="signal"></div>
             <div class="chart" data-chart="speed"></div>

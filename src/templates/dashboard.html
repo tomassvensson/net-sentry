@@ -177,6 +177,8 @@
         .wifi-speed { color: var(--text-dim); }
         .device-signal { text-align: right; font-variant-numeric: tabular-nums; }
         tr:hover { background: rgba(255,255,255,0.03); }
+        #device-table-body tr.kbd-selected > td { background: rgba(255, 213, 79, 0.12); }
+        #device-table-body tr.kbd-selected > td:first-child { box-shadow: inset 3px 0 0 #ffd54f; }
         .badge {
             display: inline-block;
             padding: 0 0.35rem;
@@ -226,12 +228,12 @@
             </div>
         </div>
         <div class="controls">
-            <a class="btn" href="/radio" style="text-decoration:none;">Radio diagnostics</a>
-            <a class="btn" href="/nearby" style="text-decoration:none;">Nearby devices</a>
-            <a class="btn" href="/internet" style="text-decoration:none;">Internet</a>
-            <a class="btn" href="/statistics" style="text-decoration:none;">Statistics</a>
-            <a class="btn" href="/alerts" style="text-decoration:none;">Alerts</a>
-            <button class="btn" data-port-scan="">Scan ports on all devices</button>
+            <a class="btn" href="/radio" title="Press g, then r" style="text-decoration:none;"><u>R</u>adio diagnostics</a>
+            <a class="btn" href="/nearby" title="Press g, then n" style="text-decoration:none;"><u>N</u>earby devices</a>
+            <a class="btn" href="/internet" title="Press g, then i" style="text-decoration:none;"><u>I</u>nternet</a>
+            <a class="btn" href="/statistics" title="Press g, then s" style="text-decoration:none;"><u>S</u>tatistics</a>
+            <a class="btn" href="/alerts" title="Press g, then a" style="text-decoration:none;"><u>A</u>lerts</a>
+            <button type="button" class="btn" data-port-scan="">Scan ports on all devices</button>
             <span class="refresh-indicator">Refreshing...</span>
             <button class="btn" id="device-refresh" type="button">
                 Refresh
@@ -252,6 +254,7 @@
                 <span title="When this table was last loaded from the server, in your local time. This is not the time of the last scan.">Last refreshed: <time id="table-refreshed">…</time></span>
                 <span title="Estimate. The table refreshes every 30 seconds, but waits while you use it: until the pointer leaves it, or after a minute without activity.">Next refresh: <time id="table-next-refresh">…</time></span>
             </p>
+            <p class="status-hint">Keys: ↑ ↓ highlight a device, Space or x ticks it, Enter opens it, s sets its status, Esc clears the highlight and ticks, / searches, r refreshes. g then an underlined letter opens that page (g d: devices); u goes up a level.</p>
         </div>
         {% include "device_filter.html" %}
         <div class="table-scroll" role="region" aria-label="Devices">
@@ -272,7 +275,7 @@
                         ('first_seen', 'First Seen', 'Sort by actual window start time, newest or oldest', 'desc'),
                         ('scans', 'Replies / scans', 'Ping replies/attempts for network devices, otherwise number of sightings', 'asc'),
                         ('ping_loss', 'Ping loss', 'Sort by measured ping loss', 'desc'),
-                        ('ports', 'Open TCP ports', 'Sort by number of open TCP ports', 'asc'),
+                        ('ports', 'Open ports', 'Sort by number of open TCP and UDP ports', 'asc'),
                         ('port_scan', 'Port scan', 'Sort by scan availability and pending requests', 'asc')
                     ] %}
                     {% set next_order = ('desc' if order == 'asc' else 'asc') if sort == key else initial_order %}
@@ -286,23 +289,6 @@
             </tbody>
         </table>
         </div>
-        <script nonce="{{ request.state.csp_nonce }}">
-            // Back from a device page: show the rows exactly as they were left (see dashboard.js), not re-sorted.
-            (() => {
-                try {
-                    if (performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return;
-                    const saved = JSON.parse(sessionStorage.getItem('ns-device-table') || 'null');
-                    if (!saved || saved.url !== location.pathname + location.search || Date.now() - saved.at > 3600000) return;
-                    if (saved.columns !== document.getElementById('device-table-body').closest('table').tHead.rows[0].cells.length) return;  // saved by a version with other columns
-                    const body = document.getElementById('device-table-body');
-                    body.innerHTML = saved.html;
-                    body.dataset.refreshUrl = saved.refreshUrl;
-                    body.dataset.restored = '1';
-                    body.dataset.refreshedAt = saved.refreshedAt || saved.at;
-                    window.scrollTo(0, saved.scrollY);
-                } catch (_) { /* storage unavailable: show the fresh table */ }
-            })();
-        </script>
         {% include "bulk_actions.html" %}
     </div>
     </main>
@@ -347,5 +333,6 @@
 <script src="/static/js/filters.js" defer></script>
 <script src="/static/js/bulk.js" defer></script>
 <script src="/static/js/status-picker.js" defer></script>
+<script src="/static/js/table-keys.js" defer></script>
 </body>
 </html>

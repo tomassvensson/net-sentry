@@ -8,6 +8,7 @@ The calendar view distinguishes four states for any moment in time:
 * ``no_data`` — before the first recorded collector run, so absent and off cannot be told apart.
 """
 
+import itertools
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -171,7 +172,7 @@ def classify_presence(
     points = sorted(cuts)
 
     segments: list[Segment] = []
-    for piece_start, piece_end in zip(points, points[1:], strict=False):
+    for piece_start, piece_end in itertools.pairwise(points):
         if _covered(present, piece_start, piece_end):
             state = PRESENT
         elif tracking_since is None or piece_start < tracking_since:

@@ -74,7 +74,8 @@
     <p>Connect once to <strong>{{ device.device_name or 'this device' }}</strong> at <code>{{ device.mac_address }}</code> to check its services, device information and battery. This may briefly interrupt a phone connection.</p>
     <p class="identity-detail">No pairing requests or writes from Net Sentry. Cancel any system pairing prompt. Serial numbers are not saved. Only enrolled battery levels are retained.</p>
     <form>
-        <label><input type="checkbox" required autocomplete="off"> I own this device or have permission to inspect it.</label>
+        <label><input type="checkbox" required autocomplete="off"{% if inspection_allowed %} checked{% endif %}> I own this device or have permission to inspect it.</label>
+        <small class="identity-detail">Remembered for this device. Untick it to be asked again.</small>
         <button class="btn active" type="submit">Inspect BLE device</button>
     </form>
     <p role="status" aria-live="polite"></p>

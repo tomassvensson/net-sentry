@@ -124,6 +124,7 @@ class TestProductionComposeStack:
                 errors="replace",
                 cwd=PROJECT_ROOT,
                 env=compose_env,
+                check=False,
                 timeout=timeout,
             )
 
@@ -137,6 +138,7 @@ class TestProductionComposeStack:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                check=False,
                 timeout=30,
             )
         except FileNotFoundError:

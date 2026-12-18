@@ -203,6 +203,13 @@ def encode_open_ports(ports: list[OpenPort]) -> str:
     return ",".join(str(p) for p in ports)
 
 
+def merge_open_ports(before: str | None, found: list[OpenPort]) -> list[OpenPort]:
+    """Ports known before plus the ones this scan found; a port seen again takes the new service name."""
+    merged = {port.port: port for port in decode_open_ports(before)}
+    merged.update({port.port: port for port in found})
+    return [merged[number] for number in sorted(merged)]
+
+
 def decode_open_ports(encoded: str | None) -> list[OpenPort]:
     """Decode a compact comma-separated port string back into OpenPort objects.
 

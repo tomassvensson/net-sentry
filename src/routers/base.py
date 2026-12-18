@@ -73,8 +73,7 @@ def _ssl_context(router: RouterConfig) -> ssl.SSLContext:
     if router.verify_tls:
         return ssl.create_default_context()
     # Home routers serve self-signed certificates; the user opted out of verification for this router only.
-    context = ssl._create_unverified_context()  # nosec B323 - verify_tls: false is an explicit per-router setting
-    return context
+    return ssl._create_unverified_context()  # nosec B323 - verify_tls: false is an explicit per-router setting
 
 
 def http_request(

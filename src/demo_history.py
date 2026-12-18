@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from src.history import pings
 from src.history.record import TOTAL, spread_over_hours
 from src.models import (
+    AccessPointSample,
     Device,
     LineSample,
     PingSample,
@@ -27,7 +28,13 @@ DEMO_ROUTER = "Demo router (simulated)"
 _HISTORY = timedelta(days=30)
 _LINE_STEP = timedelta(minutes=5)
 _WIFI_STEP = timedelta(minutes=15)
+_EPOCH = datetime(2025, 1, 1)  # noqa: DTZ001  # stored times are naive UTC
 _NODES = ("Demo hub", "Demo studio", "Demo loft")
+_DEMO_WIFI: tuple[dict[str, object], ...] = (
+    {"standards": "a/n/ac/ax/be", "security": "WPA3", "width_mhz": 160, "streams": 2, "features": "MLO,11k,11v"},
+    {"standards": "a/n/ac/ax", "security": "WPA2/WPA3", "width_mhz": 80, "streams": 2, "features": "11k,11v"},
+    {"standards": "g/n", "security": "WPA2", "width_mhz": 20, "streams": 1, "features": None},
+)
 _WIFI_HISTORY = timedelta(days=7)
 
 
@@ -48,6 +55,9 @@ def extend_history(session: Session, dataset: dict[str, Any], now: datetime) -> 
     """Fill the history up to ``now``: a month on the first call, then what is missing."""
     at = as_naive_utc(as_utc(now)).replace(microsecond=0)
     macs = [row["mac_address"] for row in dataset.get("devices", []) if row.get("ip_address")][:10]
+    access_points = [row["mac_address"] for row in dataset.get("devices", []) if row.get("device_type") == "wifi_ap"][
+        :3
+    ]
     last = session.query(func.max(LineSample.at)).filter(LineSample.router == DEMO_ROUTER).scalar()
     if not macs or (last is not None and at - last < timedelta(seconds=60)):
         return
@@ -59,7 +69,7 @@ def extend_history(session: Session, dataset: dict[str, Any], now: datetime) -> 
         moments.append(moment)
         moment += _LINE_STEP
     moments.append(at)
-    epoch = datetime(2025, 1, 1)
+    epoch = _EPOCH
     for moment in moments:
         line = _line(moment, int((moment - epoch).total_seconds()))
         if at - moment <= timedelta(days=1):
@@ -68,6 +78,7 @@ def extend_history(session: Session, dataset: dict[str, Any], now: datetime) -> 
             line.wifi_sample_count = min(len(macs), 6)
         session.add(line)
     _wifi(session, macs[:6], start, at)
+    _radios(session, access_points, at)
     for device in session.query(Device).filter(Device.mac_address.in_(macs[:4])):
         device.probe_signal_dbm = _random("probe", device.mac_address, at).randint(-88, -39)
         device.probe_signal_at = at
@@ -139,7 +150,9 @@ def _line(at: datetime, seconds: int) -> LineSample:
     line.crc_errors = seconds // 1700
     line.crc_exchange = seconds // 4100
     line.fec_errors = seconds // 13
+    line.fec_exchange = seconds // 21
     line.errored_seconds = seconds // 5200
+    line.severe_seconds = seconds // 61000
     line.retrains = resyncs
     line.connection_uptime = seconds % (6 * 86400)
     line.used_down_bps = down
@@ -173,9 +186,49 @@ def _wifi(session: Session, macs: list[str], start: datetime, at: datetime) -> N
                 speed_up_kbit=int(speed * 0.6),
                 via=_NODES[(index + roam) % len(_NODES)],
                 ssid="DemoNet",
-                connected_seconds=900 + index * 913 + int((seen - datetime(2025, 1, 1)).total_seconds()) % 86400,
+                connected_seconds=900 + index * 913 + int((seen - _EPOCH).total_seconds()) % 86400,
+                **_DEMO_WIFI[index % len(_DEMO_WIFI)],
             )
             session.add(sample)
+
+
+_RADIOS = (
+    # band, channel, width, standards, security, features, streams
+    ("2.4", 6, 20, "b/g/n/ax", "WPA2/WPA3", "11k,11v", 2),
+    ("5", 100, 80, "a/n/ac/ax/be", "WPA3", "MLO,11k,11v", 2),
+)
+
+
+def _radios(session: Session, macs: list[str], at: datetime) -> None:
+    """A day of what the demo access points' radios report: the first is the router's own, the others are scanned."""
+    newest = session.query(func.max(AccessPointSample.at)).filter(AccessPointSample.mac_address.in_(macs)).scalar()
+    seen = max(newest or at - _WIFI_HISTORY, at - _WIFI_HISTORY)
+    while seen < at:
+        seen = min(seen + _WIFI_STEP, at)
+        for index, mac in enumerate(macs):
+            for band, channel, width, standards, security, features, streams in _RADIOS:
+                chance = _random("radio", mac, band, seen)
+                moved = band == "2.4" and seen.hour >= 12  # the box found a quieter channel at noon
+                session.add(
+                    AccessPointSample(
+                        mac_address=mac,
+                        source="router" if index == 0 else "scan",
+                        at=seen,
+                        band=band,
+                        channel=(11 if moved else channel) + index,
+                        width_mhz=width,
+                        standards=standards,
+                        security=security,
+                        features=features,
+                        streams=streams,
+                        signal_dbm=int(-50 - 9 * index - (12 if band == "2.4" else 0) + chance.uniform(-3, 3)),
+                        noise_dbm=int(-96 + chance.uniform(-2, 6)),
+                        utilization_percent=round(
+                            min(95, 6 + 45 * _activity(seen) * (1.2 - 0.2 * index) + chance.uniform(0, 8))
+                        ),
+                        stations=max(0, round(2 + 5 * _activity(seen) + chance.uniform(-1, 1))),
+                    )
+                )
 
 
 def _ping(chance: random.Random, index: int, at: datetime) -> float | None:

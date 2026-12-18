@@ -92,6 +92,7 @@ class TestDockerComposeStack:
                 encoding="utf-8",
                 errors="replace",
                 env=compose_env,
+                check=False,
                 timeout=timeout,
             )
 
@@ -105,6 +106,7 @@ class TestDockerComposeStack:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                check=False,
                 timeout=30,
             )
         except FileNotFoundError:

@@ -49,7 +49,7 @@ def test_missing_password_env_gives_empty_password(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "router,message",
+    ("router", "message"),
     [
         (RouterConfig(type="openwrt", url="http://192.168.1.1"), "type must be one of"),
         (RouterConfig(type="fritzbox", url="ftp://fritz.box"), "http:// or https://"),
@@ -64,7 +64,7 @@ def test_invalid_routers_are_rejected(router, message):
 
 
 @pytest.mark.parametrize(
-    "changes,message",
+    ("changes", "message"),
     [
         ({"timeout_seconds": 0}, "timeout_seconds"),
         ({"max_workers": 0}, "max_workers"),
@@ -79,8 +79,6 @@ def test_invalid_identification_settings_are_rejected(changes, message):
         validate_config(config)
 
 
-def test_router_typos_are_reported(tmp_path, caplog):
-    config = _load(tmp_path, "routers:\n  - type: fritzbox\n    url: http://fritz.box\n    pasword: x\n")
-    # A broken config file falls back to defaults (existing behaviour) and logs why.
-    assert config.routers == []
-    assert "unknown keys: pasword" in caplog.text
+def test_router_typos_are_reported(tmp_path):
+    with pytest.raises(ValueError, match="unknown keys: pasword"):
+        _load(tmp_path, "routers:\n  - type: fritzbox\n    url: http://fritz.box\n    pasword: x\n")

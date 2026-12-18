@@ -200,14 +200,16 @@ class TestDiscoverSubnetsFromRoutingTable:
 
 
 @pytest.mark.parametrize(
-    "output,windows,expected",
+    ("output", "windows", "expected"),
     [
         ("default via 192.168.178.1 dev eth0 proto dhcp metric 100\n", False, ["192.168.178.1"]),
         ("default via 10.0.0.1 dev wlan0\ndefault via 10.0.0.1 dev eth0\n", False, ["10.0.0.1"]),
         ("default dev ppp0 scope link\n", False, []),
         (
-            "Active Routes:\nNetwork Destination  Netmask  Gateway  Interface  Metric\n"
-            "          0.0.0.0          0.0.0.0     192.168.50.1   192.168.50.20     25\n",
+            (
+                "Active Routes:\nNetwork Destination  Netmask  Gateway  Interface  Metric\n"
+                "          0.0.0.0          0.0.0.0     192.168.50.1   192.168.50.20     25\n"
+            ),
             True,
             ["192.168.50.1"],
         ),

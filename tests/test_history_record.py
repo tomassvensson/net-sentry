@@ -15,7 +15,7 @@ from src import main
 from src.config import AppConfig, RouterHistoryConfig, load_config
 from src.history.record import TOTAL, HistoryRecorder, counter_step, purge, spread_over_hours, store_state
 from src.models import Base, Device, LineSample, TrafficHour, WifiSample
-from src.routers.stations import Station, Usage
+from src.routers.stations import Station, Usage, WifiTraits
 from src.routers.status import RouterPoller, RouterState
 from tests.test_events_router import BOX
 from tests.test_router_readers import HistoryBox
@@ -85,6 +85,19 @@ def test_aliases_and_merged_records_use_the_tables_mac(session) -> None:
     session.flush()
     store(session, NOW, stations=[Station((CLIENT, LINK_MAC), -60)])
     assert session.query(WifiSample).one().mac_address == REPEATER
+
+
+def test_the_clients_wifi_traits_are_stored_with_the_reading(session) -> None:
+    traits = WifiTraits("a/n/ac/ax", "WPA2/WPA3", 80, 2, "11k,11v")
+    store(session, NOW, stations=[Station((CLIENT,), -60, traits=traits)])
+    row = session.query(WifiSample).one()
+    assert (row.standards, row.security, row.width_mhz, row.streams, row.features) == (
+        "a/n/ac/ax",
+        "WPA2/WPA3",
+        80,
+        2,
+        "11k,11v",
+    )
 
 
 def test_refused_login_stores_nothing_and_silence_is_an_outage(session) -> None:
@@ -160,7 +173,7 @@ def test_ping_history_config(tmp_path) -> None:
     path.write_text("ping_history:\n  days: 7\n")
     assert load_config(str(path)).ping_history.days == 7
     path.write_text("ping_history:\n  days: -1\n")
-    with pytest.raises(ValueError, match="ping_history.days"):
+    with pytest.raises(ValueError, match=r"ping_history.days"):
         load_config(str(path))
 
 

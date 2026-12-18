@@ -206,6 +206,8 @@ SSID:MyHomeNetwork
 BSSID:AA:BB:CC:DD:EE:FF
 MODE:Infra
 CHAN:36
+FREQ:5180 MHz
+BANDWIDTH:80 MHz
 SIGNAL:85
 SECURITY:WPA2
 
@@ -235,6 +237,8 @@ SECURITY:
         assert len(networks) == 2
         assert networks[0].ssid == "MyHomeNetwork"
         assert networks[0].channel == 36
+        assert (networks[0].frequency_mhz, networks[0].width_mhz) == (5180, 80)
+        assert (networks[1].frequency_mhz, networks[1].width_mhz) == (None, None)
         assert networks[1].ssid == "<Hidden>"
         assert networks[1].authentication == "Open"
         assert networks[1].encryption == "None"

@@ -11,6 +11,7 @@ long gap between rounds counts as one interval, so a stopped collector or a swit
 make every device look new when it resumes.
 """
 
+import itertools
 from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
@@ -54,7 +55,7 @@ def _time_missed(
     if not missed:
         return None
     points = [previous, *reversed(missed), now]
-    return sum((min(b - a, longest_step) for a, b in zip(points, points[1:], strict=False)), timedelta())
+    return sum((min(b - a, longest_step) for a, b in itertools.pairwise(points)), timedelta())
 
 
 def is_muted(watch: NearbyWatch) -> bool:

@@ -273,8 +273,11 @@ class TestFritzBox:
             ("AA:BB:CC:00:00:02", "PC-192-168-178-31", False, "Wi-Fi"),
         ]
         actions = [c.headers.get("soapaction", "").split("#")[-1].strip('"') for c in net.calls]
-        assert actions == ["X_AVM-DE_GetHostListPath", "GetHostNumberOfEntries", "GetGenericHostEntry"] + [
-            "GetGenericHostEntry"
+        assert actions == [
+            "X_AVM-DE_GetHostListPath",
+            "GetHostNumberOfEntries",
+            "GetGenericHostEntry",
+            "GetGenericHostEntry",
         ]
 
     def test_http_401_explains_app_access(self, fake_net):
@@ -289,7 +292,7 @@ class TestFritzBox:
 
     def test_action_not_authorized(self, fake_net):
         fake_net(lambda call: (500, _soap_fault("606", "Action not authorized")))
-        with pytest.raises(RouterError, match="606.*Allow access for applications"):
+        with pytest.raises(RouterError, match=r"606.*Allow access for applications"):
             fetch_router_clients(FRITZ)
 
     def test_unreachable(self, fake_net):
@@ -372,7 +375,7 @@ class TestAsuswrt:
 
     def test_wrong_password(self, fake_net):
         net = fake_net(_asus_responder(login={"error_status": "3"}))
-        with pytest.raises(RouterError, match="login failed.*wrong username or password") as excinfo:
+        with pytest.raises(RouterError, match=r"login failed.*wrong username or password") as excinfo:
             fetch_router_clients(ASUS)
         assert "secret" not in str(excinfo.value)
         assert [_path(c) for c in net.calls] == ["/login.cgi"]
@@ -513,7 +516,8 @@ class TestCli:
         fake_net(_asus_responder())
         assert cli.main(["--config", "x.yaml"]) == 0
         out = capsys.readouterr().out
-        assert "== ASUS router (asuswrt, https://192.168.50.1:8443)" in out
+        assert "== ASUS router (asuswrt)" in out
+        assert ASUS.url not in out
         assert "4 clients, 3 online" in out
         assert "Anna's phone" in out
         assert "3A:00:00:00:00:03 (ignored)" in out
@@ -539,4 +543,6 @@ class TestCli:
         self._config(monkeypatch, [router])
         fake_net(_asus_responder(login={"error_status": "3"}))
         assert cli.main([]) == 1
-        assert "NO_SUCH_PW is not set" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "credential is missing" in err
+        assert "NO_SUCH_PW" not in err

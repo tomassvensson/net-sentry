@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 # Skip entire module when playwright is not installed
 pytest.importorskip("playwright", reason="playwright is not installed — skipping E2E tests")
 
-from playwright.sync_api import Page, expect, sync_playwright  # noqa: E402  # type: ignore[import]
+from playwright.sync_api import Page, expect, sync_playwright  # type: ignore[import]
 
 
 @pytest.mark.e2e
@@ -304,11 +304,12 @@ def test_manual_port_scan_controls(page: Page, base_url: str, deferred: int) -> 
                 }
             )
 
-    page.route("**/api/v1/port-scan", handle)
+    page.route(re.compile(r".*/api/v1/port-scan(\?.*)?$"), handle)
     page.goto(base_url)
-    expect(page.get_by_role("columnheader", name="Open TCP ports")).to_be_visible()
+    expect(page.get_by_role("columnheader", name="Open ports")).to_be_visible()
     button = page.get_by_role("button", name="Scan ports on all devices", exact=True)
     button.click()
+    page.get_by_role("dialog").get_by_role("button", name="Merge", exact=True).click()
     expect(button).to_be_disabled()
     expect(page.locator("#port-scan-status")).to_contain_text("Scanning TCP ports")
     status = page.locator("#port-scan-status")
@@ -322,6 +323,116 @@ def test_manual_port_scan_controls(page: Page, base_url: str, deferred: int) -> 
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+def test_port_scan_asks_whether_to_merge_or_replace_and_can_be_cancelled(page: Page, base_url: str) -> None:
+    """The choice is sent with the scan; cancelling starts nothing."""
+    sent: list[str] = []
+
+    def handle(route):
+        if route.request.method == "POST":
+            sent.append(route.request.url)
+            route.fulfill(status=202, json={"state": "running", "total": 1, "completed": 0, "failed": 0})
+        else:
+            route.fulfill(json={"state": "running" if sent else "idle", "total": 1, "completed": 0, "failed": 0})
+
+    page.route(re.compile(r".*/api/v1/port-scan(\?.*)?$"), handle)
+    page.goto(base_url)
+    button = page.get_by_role("button", name="Scan ports on all devices", exact=True)
+    button.click()
+    page.get_by_role("dialog").get_by_role("button", name="Cancel", exact=True).click()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    assert sent == []
+    button.click()
+    page.get_by_role("dialog").get_by_role("button", name="Merge", exact=True).click()
+    expect(button).to_be_disabled()
+    assert sent and "mode=merge" in sent[0]
+
+
+@pytest.fixture
+def scan_target(base_url: str) -> Generator[str]:
+    """The port dialog needs one known address, scoped to this test in the shared browser database."""
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    mac = "02:E2:E0:00:00:5A"
+    with get_session(_engine) as session:
+        session.add(
+            Device(mac_address=mac, device_type="network", device_name="Scan dialog test", ip_address="192.0.2.77")
+        )
+    try:
+        yield mac
+    finally:
+        with get_session(_engine) as session:
+            session.query(Device).filter_by(mac_address=mac).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("full", [False, True])
+def test_udp_scan_buttons_of_a_device_start_a_udp_scan(page: Page, base_url: str, full: bool, scan_target: str) -> None:
+    mac = scan_target
+    sent: list[str] = []
+
+    def handle(route):
+        if route.request.method == "POST":
+            sent.append(route.request.url)
+            route.fulfill(status=202, json={"state": "running", "total": 1, "completed": 0, "failed": 0, "udp": True})
+        else:
+            state = "running" if sent else "idle"
+            route.fulfill(json={"state": state, "total": 1, "completed": 0, "failed": 0, "udp": True})
+
+    page.route(re.compile(r".*/api/v1/port-scan(\?.*)?$"), handle)
+    page.goto(f"{base_url}/devices/{mac}")
+    expect(page.get_by_role("heading", name="UDP ports")).to_be_visible()
+    page.get_by_role("button", name="Full UDP scan" if full else "Scan UDP ports").click()
+    if full:
+        dialog = page.get_by_role("dialog")
+        expect(dialog).to_contain_text("65,535 UDP ports")
+        dialog.get_by_role("button", name="Scan", exact=True).click()
+    expect(page.locator("#port-scan-status")).to_contain_text("UDP")
+    assert "udp=true" in sent[0]
+    assert ("full=true" in sent[0]) is full
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_identify_services_button_reads_the_open_ports_and_shows_the_result(
+    page: Page, base_url: str, scan_target: str
+) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    mac = scan_target
+    with get_session(_engine) as session:
+        device = session.query(Device).filter_by(mac_address=mac).one()
+        device.open_ports = "22/ssh,8080/http-alt"
+        device.service_info = {
+            "22": {"port": 22, "service": "ssh", "product": "OpenSSH_9.2", "banner": "SSH-2.0-OpenSSH_9.2"},
+            "8080": {"port": 8080, "by_port": "http-alt"},
+        }
+    sent: list[str] = []
+
+    def handle(route):
+        if route.request.method == "POST":
+            sent.append(route.request.url)
+            route.fulfill(status=202, json={"state": "running", "total": 1, "completed": 0, "kind": "identify"})
+        else:
+            state = "running" if sent else "idle"
+            route.fulfill(json={"state": state, "total": 1, "completed": 0, "failed": 0, "kind": "identify"})
+
+    page.route(re.compile(r".*/api/v1/port-scan(\?.*)?$"), handle)
+    page.goto(f"{base_url}/devices/{mac}")
+    table = page.get_by_role("table", name="What answers on the open ports")
+    expect(table).to_contain_text("OpenSSH_9.2")
+    expect(table).to_contain_text("http-alt?")
+    page.get_by_role("button", name="Identify services").click()
+    expect(page.locator("#port-scan-status")).to_contain_text("Identifying services")
+    assert "identify=true" in sent[0] and "mode=" not in sent[0]  # nothing to merge, so no question
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_manual_scan_error_visible(page: Page, base_url: str) -> None:
     """A refused scan leaves the control available and explains the error."""
 
@@ -331,10 +442,11 @@ def test_manual_scan_error_visible(page: Page, base_url: str) -> None:
         else:
             route.fulfill(json={"state": "idle", "total": 0, "completed": 0, "failed": 0})
 
-    page.route("**/api/v1/port-scan", handle)
+    page.route(re.compile(r".*/api/v1/port-scan(\?.*)?$"), handle)
     page.goto(base_url)
     button = page.get_by_role("button", name="Scan ports on all devices", exact=True)
     button.click()
+    page.get_by_role("dialog").get_by_role("button", name="Replace", exact=True).click()
     expect(page.locator("#port-scan-status")).to_contain_text("No devices with a usable IP address")
     expect(button).to_be_enabled()
 
@@ -479,7 +591,7 @@ def test_table_refresh_error_has_context_and_recovers(page: Page, base_url: str,
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
 @pytest.mark.parametrize(
-    "operation,button,status,method,path",
+    ("operation", "button", "status", "method", "path"),
     [
         ("Save device notes", "Save", "notes-status", "PATCH", "notes"),
         ("Upload device photo", "Upload", "photo-status", "POST", "photo"),
@@ -771,11 +883,13 @@ def test_full_port_scan_shows_progress_and_result(page: Page, base_url: str) -> 
 
     page.route("**/api/v1/port-scan*", handle)
     page.goto(f"{base_url}/devices/{mac}")
-    page.once("dialog", lambda dialog: dialog.dismiss())
     page.get_by_role("button", name="Full port scan").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("65,535 TCP ports")  # one dialog: the warning comes with the question
+    dialog.get_by_role("button", name="Cancel", exact=True).click()
     expect(page.locator("#port-scan-status")).to_have_text("")  # cancelled at the confirmation
-    page.once("dialog", lambda dialog: dialog.accept())
     page.get_by_role("button", name="Full port scan").click()
+    dialog.get_by_role("button", name=re.compile(r"^(Scan|Replace)$")).click()
     expect(page.locator("#port-scan-status")).to_contain_text("TCP ports checked, 2 open so far")
     expect(page.locator("#port-scan-status")).to_contain_text(
         "Full port scan finished: all 65,535 TCP ports checked, 2 open.", timeout=15000
@@ -877,7 +991,15 @@ def test_back_from_a_device_page_restores_the_rows_as_left(page: Page, base_url:
     page.locator("label[for='status-business']").click()
     expect(page.locator("#status-message")).to_have_text("Saved: Business.")
     _seen_now("02:E2:E0:00:00:0B", "Arrived while away")  # would be first in a fresh table
-    page.go_back()
+    page.evaluate("""() => {
+        const saved = JSON.parse(sessionStorage.getItem('ns-device-table'));
+        if ('html' in saved) throw new Error('Stored dashboard markup');
+        saved.html = '<tr id="untrusted"><td>Forged row</td></tr>';
+        sessionStorage.setItem('ns-device-table', JSON.stringify(saved));
+    }""")
+    with page.expect_response(lambda response: "restore=" in response.url):
+        page.go_back()
+    expect(page.locator("#untrusted")).to_have_count(0)
     expect(page.locator(f"button.trust-icon[data-status-mac='{mac}']")).to_have_attribute("data-status", "business")
     assert _names(page) == before
     assert "Arrived while away" not in _names(page)
@@ -1296,7 +1418,12 @@ def test_page_messages_do_not_move_the_table(page: Page, base_url: str, width: i
                 else route.fulfill(content_type="application/json", body='{"state": "idle"}')
             ),
         )
-        page.evaluate("document.querySelector('[data-port-scan]').click()")
+        asks = page.evaluate(
+            "(button => { button.click(); return !button.dataset.portScan || button.dataset.known === '1'; })"
+            "(document.querySelector('[data-port-scan]'))"
+        )
+        if asks:  # all devices, or one with ports on record: the scan asks first
+            page.get_by_role("dialog").get_by_role("button", name="Replace", exact=True).click()
         message = page.locator("#port-scan-status")
         expect(message).to_contain_text("Try later")
     else:
@@ -1408,6 +1535,108 @@ def test_back_to_dashboard_button_keeps_the_sort(page: Page, base_url: str) -> N
     page.get_by_role("link", name="Back to dashboard").click()
     page.wait_for_url("**/?sort=category&order=asc")
     expect(page.locator("th[aria-sort='ascending']")).to_contain_text("Category")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_u_goes_up_a_level_but_not_while_typing(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:00:1F"
+    _seed_presence(mac, "Up a level device")
+    page.goto(f"{base_url}/devices/{mac}/timeline")
+    page.keyboard.press("u")
+    page.wait_for_url(f"**/devices/{mac}")
+    page.keyboard.press("u")
+    page.wait_for_url("**/")
+    page.goto(f"{base_url}/alerts")
+    field = page.locator("input[type=text], input:not([type]), textarea").first
+    if field.count():
+        field.focus()
+        page.keyboard.press("u")
+        expect(page).to_have_url(f"{base_url}/alerts")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_the_table_is_used_with_the_arrow_keys_enter_and_s(page: Page, base_url: str) -> None:
+    macs = ["02:E2:E0:00:00:2A", "02:E2:E0:00:00:2B", "02:E2:E0:00:00:2C"]
+    for index, mac in enumerate(macs):
+        _seed_presence(mac, f"Keyboard device {index}")
+    page.goto(f"{base_url}/?q=Keyboard+device&sort=name&order=asc")
+    selected = page.locator("#device-table-body tr.kbd-selected")
+    expect(selected).to_have_count(0)
+    page.keyboard.press("ArrowDown")
+    expect(selected).to_have_count(1)
+    first = selected.inner_text()
+    page.keyboard.press("ArrowDown")
+    assert selected.inner_text() != first
+    page.keyboard.press("ArrowUp")
+    assert selected.inner_text() == first
+    box = selected.locator("input[data-select]")
+    expect(box).not_to_be_checked()
+    page.keyboard.press("Space")
+    expect(box).to_be_checked()
+    page.keyboard.press("Space")
+    expect(box).not_to_be_checked()
+    page.keyboard.press("s")
+    expect(page.locator("#status-menu")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#status-menu")).to_be_hidden()
+    page.evaluate("document.activeElement.blur()")  # closing the picker leaves focus on the status button
+    page.keyboard.press("Enter")
+    page.wait_for_url("**/devices/**")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_x_ticks_escape_clears_slash_searches_and_r_refreshes(page: Page, base_url: str) -> None:
+    for index, mac in enumerate(["02:E2:E0:00:00:4A", "02:E2:E0:00:00:4B"]):
+        _seed_presence(mac, f"Shortcut device {index}")
+    page.goto(f"{base_url}/?q=Shortcut+device")
+    page.keyboard.press("ArrowDown")
+    box = page.locator("#device-table-body tr.kbd-selected input[data-select]")
+    page.keyboard.press("x")
+    expect(box).to_be_checked()
+    expect(page.locator("#bulk-bar")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#device-table-body tr.kbd-selected")).to_have_count(0)
+    expect(page.locator("#device-table-body input[data-select]:checked")).to_have_count(0)
+    expect(page.locator("#bulk-bar")).to_be_hidden()
+    with page.expect_response("**/api/v1/devices-table*"):
+        page.keyboard.press("r")
+    page.keyboard.press("/")
+    expect(page.locator("input.filter-search")).to_be_focused()
+    page.keyboard.type("r")  # typing in the box is not a shortcut; / selected the old text, so it is replaced
+    expect(page.locator("input.filter-search")).to_have_value("r")
+    page.keyboard.press("Escape")
+    expect(page.locator("input.filter-search")).not_to_be_focused()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_g_then_a_letter_opens_a_page(page: Page, base_url: str) -> None:
+    page.goto(base_url)
+    for letter, path in (("n", "/nearby"), ("i", "/internet"), ("s", "/statistics"), ("a", "/alerts"), ("r", "/radio")):
+        page.keyboard.press("g")
+        page.keyboard.press(letter)
+        page.wait_for_url(f"**{path}")
+        page.keyboard.press("g")
+        page.keyboard.press("d")
+        page.wait_for_url(f"{base_url}/")
+    expect(page.locator("a[href='/nearby'] u")).to_have_text("N")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_the_arrow_keys_hold_back_a_refresh_until_the_pointer_moves(page: Page, base_url: str) -> None:
+    _seed_presence("02:E2:E0:00:00:3A", "Held back device")
+    page.clock.install()
+    page.goto(base_url)
+    page.mouse.move(2, 2)  # outside the table
+    page.keyboard.press("ArrowDown")
+    page.clock.fast_forward(35_000)
+    expect(page.locator("#refresh-paused")).to_be_visible()
+    page.mouse.move(6, 6)  # the pointer takes over, and it is not over the table
+    expect(page.locator("#refresh-paused")).to_be_hidden()
 
 
 @pytest.mark.e2e
@@ -1663,6 +1892,53 @@ def test_select_hide_show_again_and_delete(page: Page, base_url: str) -> None:
         page.get_by_role("button", name="Delete…").click()
         expect(page.locator("#port-scan-status")).to_contain_text("Deleted 3 devices")
         expect(page.locator("#device-table-body")).to_contain_text("No devices match this filter.")
+    finally:
+        with get_session(_engine) as session:
+            session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()
+            session.query(Device).filter(Device.mac_address.in_(macs)).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_allow_bluetooth_inspection_in_bulk(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, VisibilityWindow
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    macs = [f"02:B0:1D:00:00:{index:02X}" for index in range(2)]
+    with get_session(_engine) as session:
+        for index, mac in enumerate(macs):
+            session.add(
+                Device(
+                    mac_address=mac, device_type="bluetooth", device_name=f"Inspect test {index}", ble_metadata={"x": 1}
+                )
+            )
+            session.add(VisibilityWindow(mac_address=mac, first_seen=now, last_seen=now))
+    page.on("dialog", lambda dialog: dialog.accept())
+    try:
+        page.goto(base_url + "/?q=inspect+test")
+        boxes = page.locator("input[data-select]")
+        expect(page.locator("input[data-select][data-allowed]")).to_have_count(0)
+        page.locator("#select-page").check()
+        page.get_by_role("button", name="Allow inspection").click()
+        expect(page.locator("#port-scan-status")).to_contain_text("Bluetooth inspection is allowed for 2 devices")
+        expect(page.locator("input[data-select][data-allowed]")).to_have_count(2)
+
+        page.goto(base_url + "/devices/" + macs[0])
+        expect(page.locator("#ble-inspection input[type=checkbox]")).to_be_checked()
+        with page.expect_response(lambda response: response.url.endswith("/inspection-permission")):
+            page.locator("#ble-inspection input[type=checkbox]").uncheck()  # the tick is the saved decision
+        page.goto(base_url + "/?q=inspect+test")
+        expect(boxes.first).to_be_visible()
+        expect(page.locator("input[data-select][data-allowed]")).to_have_count(1)
+
+        page.locator("#select-page").check()
+        page.get_by_role("button", name="Ask before inspecting").click()
+        expect(page.locator("#port-scan-status")).to_contain_text("2 devices will ask before Bluetooth inspection")
+        expect(page.locator("input[data-select][data-allowed]")).to_have_count(0)
     finally:
         with get_session(_engine) as session:
             session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()

@@ -28,6 +28,9 @@ scan:
   linux_nearby_interface: ""  # The wifi-p2p device in nmcli device status
   windows_nearby_enabled: false # Windows WCN and Wi-Fi Direct watching
   ble_enabled: true         # BLE scanning on Linux (BlueZ) and Windows via bleak
+  # Treat every device as one you own or may inspect, so "Read device information" needs no confirmation
+  # (a device can still be set to "ask first"). Only turn this on where nobody else's devices are in range.
+  ble_inspection_allowed_by_default: false
   arp_enabled: true
   network_ping_enabled: true # One ICMP echo per discovered IPv4 host per scan cycle
   mdns_enabled: true
@@ -192,6 +195,18 @@ port_scan:
   # "Full port scan" button on the device page: all 65,535 TCP ports of one device.
   full_scan_timeout_seconds: 0.4
   full_scan_workers: 256
+  # UDP scan buttons (kept apart from the TCP ports): a shortlist of services that answer a request. A port that
+  # answers is open; one that stays silent is shown as open or filtered (UDP cannot tell the two apart).
+  udp_ports: [53, 67, 69, 123, 137, 161, 500, 1900, 3478, 3702, 4500, 5353, 5683, 51820]
+  udp_timeout_seconds: 1.0       # wait per attempt for a silent port
+  udp_retries: 1                 # extra attempts for a silent port of the shortlist
+  # "Full UDP scan": all 65,535 UDP ports of one device; only ports that answer are listed.
+  full_udp_timeout_seconds: 0.5
+  full_udp_workers: 256
+  # "Identify services" button: connects to each open TCP port, reads what the service says (or sends the smallest
+  # request that suits it, e.g. GET /) and shows the product, banner and TLS certificate. Read-only.
+  probe_timeout_seconds: 2.0
+  probe_workers: 8
 
 # ---------------------------------------------------------------------------
 # Device identification (see docs/device-identification.md)
@@ -201,6 +216,8 @@ port_scan:
 identification:
   # Listen for DHCP requests (UDP 67): hostname and OS of devices joining the
   # network. Needs root or CAP_NET_BIND_SERVICE; turn off on a DHCP server.
+  # Linux limits reception to the default IPv4 interface selected at startup.
+  # Restart after changing the default route (for example, Wi-Fi to Ethernet).
   dhcp_listen: true
   # Reverse DNS asked at the router, which knows its DHCP clients' hostnames.
   router_dns: true

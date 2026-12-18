@@ -32,6 +32,11 @@ class InspectionBusyError(InspectionError):
     """Another inspection is using the adapter."""
 
 
+def inspection_allowed(device: Any, default: bool) -> bool:
+    """Whether the operator has said they own this device or may inspect it (else the configured default)."""
+    return default if device.inspection_allowed is None else bool(device.inspection_allowed)
+
+
 def _short(uuid: str) -> str:
     value = uuid.lower()
     if len(value) == 36 and value.startswith("0000") and value.endswith(_BASE):

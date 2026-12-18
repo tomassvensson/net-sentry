@@ -25,7 +25,7 @@ _GLOBAL_MAC = "B8:27:EB:01:02:03"
 _GLOBAL_MAC2 = "B8:27:EB:01:02:04"
 
 
-@pytest.fixture()
+@pytest.fixture
 def engine():
     """In-memory SQLite engine."""
     eng = create_engine(

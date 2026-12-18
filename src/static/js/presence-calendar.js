@@ -1,13 +1,17 @@
 /* Presence calendar: one row per week (local time, Monday first), coloured by presence state. */
 (() => {
-    const root = document.getElementById('presence-calendar');
-    if (!root) return;
+    'use strict';
+    const {el} = window.NetSentryDom;
+    const foundRoot = document.getElementById('presence-calendar');
+    if (!foundRoot) return;
+    const root = foundRoot;  // not null inside the functions below, too
 
-    const mac = root.dataset.mac;
-    const grid = root.querySelector('.pc-grid');
-    const status = root.querySelector('.pc-status');
-    const rangeLabel = root.querySelector('.pc-range');
-    const weeksSelect = root.querySelector('.pc-weeks');
+    const mac = /** @type {string} */ (root.dataset.mac);
+    const grid = /** @type {HTMLElement} */ (root.querySelector('.pc-grid'));
+    const status = /** @type {HTMLElement} */ (root.querySelector('.pc-status'));
+    const rangeLabel = /** @type {HTMLElement} */ (root.querySelector('.pc-range'));
+    const weeksSelect = /** @type {HTMLSelectElement} */ (root.querySelector('.pc-weeks'));
+    /** @type {Record<string, string>} */
     const STATE_LABELS = {
         present: 'Present',
         absent: 'Absent (collector running)',
@@ -18,23 +22,33 @@
     const WEEKS_KEY = 'net-sentry-calendar-weeks';
     let offset = 0; // in pages of `weeks` weeks, 0 = ending with the current week
     // Start an async task without awaiting it; unexpected failures are logged, never unhandled.
-    const run = promise => promise.catch(error => console.error(error));
+    const run = /** @param {Promise<unknown>} promise */ promise => { promise.catch(/** @param {unknown} error */ error => console.error(error)); };
 
     try {
         const saved = localStorage.getItem(WEEKS_KEY);
         if (saved && [...weeksSelect.options].some(o => o.value === saved)) weeksSelect.value = saved;
     } catch (_) { /* storage unavailable */ }
 
+    /**
+     * @param {Date} date
+     * @param {number} days
+     */
     function addDays(date, days) {
         const copy = new Date(date);
         copy.setDate(copy.getDate() + days); // local calendar days, DST-safe
         return copy;
     }
+    /** @param {Date} date */
     function mondayOf(date) {
         const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
         return addDays(d, -((d.getDay() + 6) % 7));
     }
+    /** @type {Partial<Record<'day' | 'year', Intl.DateTimeFormat>>} */
     const dateFormats = {};  // created once: Intl formatters are expensive
+    /**
+     * @param {Date} date
+     * @param {boolean} [withYear]
+     */
     function fmtDate(date, withYear) {
         const key = withYear ? 'year' : 'day';
         if (!dateFormats[key]) {
@@ -42,22 +56,18 @@
                 ? {day: 'numeric', month: 'short', year: 'numeric'}
                 : {day: 'numeric', month: 'short'});
         }
-        return dateFormats[key].format(date);
+        return /** @type {Intl.DateTimeFormat} */ (dateFormats[key]).format(date);
     }
+    /** @param {Date} date */
     function fmtTime(date) {
         return window.NetSentryTime ? window.NetSentryTime.format(date, 'weekday') : date.toISOString();
     }
+    /** @param {number} ms */
     function fmtDuration(ms) {
         const minutes = Math.round(ms / 60000);
         if (minutes < 1) return '< 1 min';
         const d = Math.floor(minutes / 1440), h = Math.floor((minutes % 1440) / 60), m = minutes % 60;
         return [d && d + 'd', h && h + 'h', m && !d && m + 'm'].filter(Boolean).join(' ');
-    }
-    function el(tag, className, text) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text !== undefined) node.textContent = text;
-        return node;
     }
 
     function headerRow() {
@@ -76,6 +86,12 @@
         return row;
     }
 
+    /**
+     * @typedef {{state: string, startDate: number, endDate: number}} Segment
+     * @param {Date[]} weekStarts
+     * @param {Segment[]} segments
+     * @param {number} now
+     */
     function render(weekStarts, segments, now) {
         grid.replaceChildren(headerRow());
         weekStarts.forEach(weekStartDate => {
@@ -87,6 +103,7 @@
             const track = el('div', 'pc-track');
             track.setAttribute('role', 'img');
             let presentMs = 0;
+            /** @type {string[]} */
             const described = [];
 
             segments.forEach(seg => {
@@ -133,13 +150,14 @@
         const end = addDays(lastWeek, 7);
         const weekStarts = Array.from({length: weeks}, (_, i) => addDays(first, i * 7));
         rangeLabel.textContent = fmtDate(first, true) + ' – ' + fmtDate(addDays(end, -1), true);
-        root.querySelector('.pc-next').disabled = offset === 0;
+        /** @type {HTMLButtonElement} */ (root.querySelector('.pc-next')).disabled = offset === 0;
         status.textContent = 'Loading…';
         const url = '/api/v1/devices/' + encodeURIComponent(mac) + '/presence?start='
             + encodeURIComponent(first.toISOString()) + '&end=' + encodeURIComponent(end.toISOString());
         try {
             const body = await window.NetSentryRequests.fetchJson('Load presence calendar', url, {credentials: 'same-origin'});
-            const segments = body.segments.map(seg => ({
+            /** @type {Segment[]} */
+            const segments = body.segments.map(/** @param {{state: string, start: string, end: string}} seg */ seg => ({
                 state: seg.state,
                 startDate: new Date(seg.start).getTime(),
                 endDate: new Date(seg.end).getTime(),
@@ -148,7 +166,7 @@
             status.textContent = segments.some(s => s.state === 'present') ? '' : 'The device was not seen in this period.';
         } catch (error) {
             console.error(error);
-            status.textContent = error.message;
+            status.textContent = /** @type {Error} */ (error).message;
         }
     }
 
@@ -157,8 +175,8 @@
         offset = 0;
         run(load());
     });
-    root.querySelector('.pc-prev').addEventListener('click', () => { offset += 1; run(load()); });
-    root.querySelector('.pc-next').addEventListener('click', () => { if (offset > 0) { offset -= 1; run(load()); } });
-    root.querySelector('.pc-today').addEventListener('click', () => { offset = 0; run(load()); });
+    /** @type {HTMLElement} */ (root.querySelector('.pc-prev')).addEventListener('click', () => { offset += 1; run(load()); });
+    /** @type {HTMLElement} */ (root.querySelector('.pc-next')).addEventListener('click', () => { if (offset > 0) { offset -= 1; run(load()); } });
+    /** @type {HTMLElement} */ (root.querySelector('.pc-today')).addEventListener('click', () => { offset = 0; run(load()); });
     run(load());
 })();

@@ -1,0 +1,20 @@
+{
+  "name": "net-sentry-frontend-tooling",
+  "private": true,
+  "type": "module",
+  "description": "Type checking and linting for the browser JavaScript in src/static/js. Nothing here is shipped or built.",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint src/static/js",
+    "check": "npm run typecheck && npm run lint"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.0.0",
+    "typescript": "^7.1.2"
+  },
+  "overrides": {
+    "uri-js": "npm:uri-js-replace@^1.0.3"
+  }
+}

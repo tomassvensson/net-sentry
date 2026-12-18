@@ -1,0 +1,5 @@
+{
+  "profile": "jinja",
+  "extension": "html",
+  "ignore": "H015,H020,H021,H023,J004,J018"
+}

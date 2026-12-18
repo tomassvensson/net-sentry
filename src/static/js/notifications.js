@@ -2,6 +2,8 @@
  * A device's toast shows its newest change; earlier unread changes for it are in an expandable list.
  * Collector stop/start messages share one toast, and so do nearby-device messages. Each alert has its own. Nothing is hidden: the stack scrolls when long. */
 (() => {
+    'use strict';
+    const {el} = window.NetSentryDom;
     const POLL_MS = 15000;
     const FETCH_LIMIT = 200;
     const container = document.createElement('div');
@@ -9,16 +11,22 @@
     container.setAttribute('role', 'region');
     container.setAttribute('aria-label', 'Notifications');
     container.setAttribute('aria-live', 'polite');
+    /**
+     * @typedef {{id: number, kind: string, title: string, message: string, priority?: number | null, mac_address?: string | null, event_at?: string | null, created_at: string}} Notice
+     */
+    /** @type {Map<string, {element: HTMLElement, ids: number[]}>} */
     const rendered = new Map(); // device MAC or 'collector' -> {element, ids}
+    /** @type {HTMLButtonElement | null} */
     let dismissAll = null;
     let overflow = 0; // unread notifications beyond FETCH_LIMIT
     // Start an async task without awaiting it; unexpected failures are logged, never unhandled.
-    const run = promise => promise.catch(error => console.error(error));
+    const run = /** @param {Promise<unknown>} promise */ promise => { promise.catch(/** @param {unknown} error */ error => console.error(error)); };
 
     function csrf() {
         const part = document.cookie.split('; ').find(item => item.startsWith('csrftoken='));
         return part ? decodeURIComponent(part.substring(10)) : '';
     }
+    /** @param {string} ids  comma-separated notification ids, or 'all' */
     async function markRead(ids) {
         const body = new FormData();
         body.append('ids', ids);
@@ -26,17 +34,16 @@
             await fetch('/api/v1/notifications/read', {method: 'POST', body, credentials: 'same-origin', headers: {'X-CSRFToken': csrf()}});
         } catch (error) { console.error(error); }
     }
-    function el(tag, className, text) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text !== undefined) node.textContent = text;
-        return node;
-    }
-    const fmt = date => window.NetSentryTime ? window.NetSentryTime.format(date, 'weekday') : date.toISOString();
-    const localiseText = text => window.NetSentryTime ? window.NetSentryTime.localiseText(text) : String(text);
+    const fmt = /** @param {Date} date */ date => window.NetSentryTime ? window.NetSentryTime.format(date, 'weekday') : date.toISOString();
+    const localiseText = /** @param {string} text */ text => window.NetSentryTime ? window.NetSentryTime.localiseText(text) : String(text);
+    /** @param {Notice} item */
     function when(item) {
         return fmt(new Date(item.event_at || item.created_at));
     }
+    /**
+     * @param {Notice} item
+     * @param {string} text
+     */
     function deviceLink(item, text) {
         const nearby = item.kind.startsWith('nearby_') || item.kind.startsWith('alert_nearby_');
         const alert = item.kind.startsWith('alert_');
@@ -47,11 +54,16 @@
         else link.href = '/alerts';
         return link;
     }
+    /**
+     * @param {string} key
+     * @param {Notice[]} items
+     * @param {boolean} keepOpen
+     */
     function buildToast(key, items, keepOpen) {
         // items are oldest first; the newest is shown in full, earlier ones in an expandable list.
         const latest = items[items.length - 1];
         let classes = 'ns-toast ns-' + latest.kind;
-        if (latest.kind.startsWith('alert_')) classes += latest.priority >= 4 ? ' ns-alert-high' : ' ns-alert';
+        if (latest.kind.startsWith('alert_')) classes += /** @type {number} */ (latest.priority) >= 4 ? ' ns-alert-high' : ' ns-alert';
         const toast = el('div', classes);
         const head = el('div', 'ns-head');
         const close = el('button', 'ns-close', '\u00d7');
@@ -79,6 +91,7 @@
         }
         return toast;
     }
+    /** @param {string} batchId */
     function dismiss(batchId) {
         const entry = rendered.get(batchId);
         if (!entry) return;
@@ -90,7 +103,7 @@
     function updateDismissAll() {
         if (dismissAll) dismissAll.textContent = 'Dismiss all' + (overflow ? ' (' + overflow + ' older not shown)' : '');
         if ((rendered.size > 1 || overflow) && !dismissAll) {
-            dismissAll = el('button', 'ns-all', 'Dismiss all' + (overflow ? ' (' + overflow + ' older not shown)' : ''));
+            dismissAll = (el('button', 'ns-all', 'Dismiss all' + (overflow ? ' (' + overflow + ' older not shown)' : '')));
             dismissAll.type = 'button';
             dismissAll.addEventListener('click', () => {
                 rendered.forEach(entry => entry.element.remove());
@@ -105,19 +118,21 @@
         }
     }
     async function poll() {
+        /** @type {{notifications: Notice[], unread: number}} */
         let body;
         try {
             const response = await fetch('/api/v1/notifications?unread=true&limit=' + FETCH_LIMIT, {credentials: 'same-origin'});
             if (!response.ok) return;
             body = await response.json();
         } catch (_) { return; }
+        /** @type {Map<string, Notice[]>} */
         const groups = new Map();
         body.notifications.slice().reverse().forEach(item => {
             // Alerts get their own toast, so a later "has left" cannot hide one under "earlier changes".
             const key = item.kind.startsWith('alert_') ? item.kind + '|' + (item.mac_address || '')
                 : item.mac_address || (item.kind.startsWith('nearby_') ? 'nearby' : 'collector');
             if (!groups.has(key)) groups.set(key, []);
-            groups.get(key).push(item);
+            /** @type {Notice[]} */ (groups.get(key)).push(item);
         });
         rendered.forEach((entry, key) => {
             if (!groups.has(key)) { entry.element.remove(); rendered.delete(key); } // dismissed elsewhere

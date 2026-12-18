@@ -353,14 +353,22 @@ class TestLoadConfig:
         assert config.scan.interval_seconds == 15
 
     @pytest.mark.timeout(30)
-    def test_load_with_bad_yaml(self) -> None:
+    def test_unreadable_config_does_not_fall_back_to_defaults(self) -> None:
         with (
             patch("src.config.Path") as mock_path,
             patch("builtins.open", side_effect=OSError("Cannot read")),
         ):
             mock_path.return_value.exists.return_value = True
-            config = load_config("/bad/config.yaml")
-        assert isinstance(config, AppConfig)  # Should use defaults
+            with pytest.raises(ValueError, match="Invalid configuration file"):
+                load_config("/bad/config.yaml")
+
+    def test_bad_yaml_does_not_expose_credentials(self, tmp_path, caplog) -> None:
+        path = tmp_path / "config.yaml"
+        path.write_text("password: [sensitive-example", encoding="utf-8")
+        with pytest.raises(ValueError, match="Invalid configuration file") as caught:
+            load_config(str(path))
+        assert "sensitive-example" not in str(caught.value)
+        assert "sensitive-example" not in caplog.text
 
 
 class TestValidateConfig:
@@ -434,7 +442,33 @@ class TestJwtSecretPrivacy:
         path = tmp_path / "config.yaml"
         original = f'api:\n  auth_enabled: true\n  jwt_secret: "{configured_key}"\n'
         path.write_text(original, encoding="utf-8")
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="bcrypt-hashed api_users"):
             load_config(str(path))
         assert path.read_text(encoding="utf-8") == original
         assert list(tmp_path.iterdir()) == [path]
+
+
+def test_ble_inspection_allowed_by_default_setting(tmp_path) -> None:
+    path = tmp_path / "config.yaml"
+    assert load_config(str(path)).scan.ble_inspection_allowed_by_default is False
+    path.write_text("scan:\n  ble_inspection_allowed_by_default: true\n", encoding="utf-8")
+    assert load_config(str(path)).scan.ble_inspection_allowed_by_default is True
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"udp_ports": [0]},
+        {"udp_ports": ["53"]},
+        {"udp_timeout_seconds": 0},
+        {"udp_retries": 9},
+        {"full_udp_workers": 0},
+    ],
+)
+def test_udp_scan_settings_are_checked(bad) -> None:
+    from src.config import AppConfig, PortScanConfig, validate_config
+
+    config = AppConfig()
+    config.port_scan = PortScanConfig(**bad)
+    with pytest.raises(ValueError, match="udp"):
+        validate_config(config)

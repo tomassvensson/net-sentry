@@ -63,7 +63,7 @@ class TestScanBluetoothDevices:
         devices = scan_bluetooth_devices()
         assert len(devices) == 1
 
-    @patch("src.bluetooth_scanner._is_wsl", return_value=False)
+    @patch("src.bluetooth_scanner.is_wsl", return_value=False)
     @patch("src.bluetooth_scanner.platform.system", return_value="Linux")
     @pytest.mark.timeout(30)
     def test_linux_classic_bluetooth_returns_empty(self, _mock_platform, _mock_wsl) -> None:
@@ -78,7 +78,7 @@ class TestScanBleDevices:
             self.address = address
             self.name = name
 
-    @patch("src.bluetooth_scanner._is_wsl", return_value=False)
+    @patch("src.bluetooth_scanner.is_wsl", return_value=False)
     @patch("src.bluetooth_scanner.platform.system", return_value="Linux")
     @pytest.mark.timeout(30)
     def test_successful_linux_ble_scan(self, _mock_platform, _mock_wsl) -> None:
@@ -88,7 +88,7 @@ class TestScanBleDevices:
             def __init__(self, **_kwargs: object) -> None:
                 pass
 
-            async def discover(self, timeout: float, **_kwargs: object):  # type: ignore[override]
+            async def discover(self, timeout: float, **_kwargs: object):  # type: ignore[override]  # noqa: ASYNC109
                 assert timeout == pytest.approx(3.0)
                 return {"AA:BB:CC:DD:EE:FF": (outer_self.FakeBleDevice("AA:BB:CC:DD:EE:FF", "Sensor"), None)}
 
@@ -99,14 +99,14 @@ class TestScanBleDevices:
         assert devices[0].device_name == "Sensor"
         assert devices[0].device_class == "BLE"
 
-    @patch("src.bluetooth_scanner._is_wsl", return_value=False)
+    @patch("src.bluetooth_scanner.is_wsl", return_value=False)
     @patch("src.bluetooth_scanner.platform.system", return_value="Linux")
     @patch("src.bluetooth_scanner._discover_ble_devices", side_effect=ImportError())
     @pytest.mark.timeout(30)
     def test_missing_bleak_returns_empty(self, _mock_discover, _mock_platform, _mock_wsl) -> None:
         assert scan_ble_devices() == []
 
-    @patch("src.bluetooth_scanner._is_wsl", return_value=True)
+    @patch("src.bluetooth_scanner.is_wsl", return_value=True)
     @patch("src.bluetooth_scanner.platform.system", return_value="Linux")
     @pytest.mark.timeout(30)
     def test_wsl_returns_empty(self, _mock_platform, _mock_wsl) -> None:
@@ -124,11 +124,11 @@ class TestBleScanningMode:
             def __init__(self, **kwargs: object) -> None:
                 seen.update(kwargs)
 
-            async def discover(self, timeout: float, **_kwargs: object) -> dict[str, object]:
+            async def discover(self, timeout: float, **_kwargs: object) -> dict[str, object]:  # noqa: ASYNC109
                 return {}
 
         with (
-            patch("src.bluetooth_scanner._is_wsl", return_value=False),
+            patch("src.bluetooth_scanner.is_wsl", return_value=False),
             patch("src.bluetooth_scanner.platform.system", return_value=system),
             patch.dict("sys.modules", {"bleak": types.SimpleNamespace(BleakScanner=FakeBleakScanner)}),
         ):
@@ -160,12 +160,12 @@ class TestBleScanningMode:
             def __init__(self, **_kwargs: object) -> None:
                 pass
 
-            async def discover(self, timeout: float, return_adv: bool = False) -> dict[str, object]:
+            async def discover(self, timeout: float, return_adv: bool = False) -> dict[str, object]:  # noqa: ASYNC109
                 assert return_adv is True
                 return {device.address: (device, advertisement)}
 
         with (
-            patch("src.bluetooth_scanner._is_wsl", return_value=False),
+            patch("src.bluetooth_scanner.is_wsl", return_value=False),
             patch("src.bluetooth_scanner.platform.system", return_value="Windows"),
             patch.dict("sys.modules", {"bleak": types.SimpleNamespace(BleakScanner=FakeBleakScanner)}),
         ):

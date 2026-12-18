@@ -15,17 +15,16 @@ is stored in ``Notification.delivery``.
 import json
 import logging
 import re
-import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import Engine, or_
 
 from src.config import AppConfig
 from src.database import get_session
+from src.http_json import post_json as _post_json  # tests patch src.notification_channels._post_json
 from src.models import Notification
 
 logger = logging.getLogger(__name__)
@@ -139,19 +138,6 @@ def render_times(text: str, timezone: str | None) -> str:
         return local.strftime("%a %Y-%m-%d %H:%M ") + label
 
     return _TIME_MARKER.sub(replace, text)
-
-
-def _post_json(url: str, payload: dict[str, Any], headers: dict[str, str] | None = None) -> int:
-    if urlparse(url).scheme.lower() not in ("http", "https"):
-        raise ValueError("only http and https URLs are allowed")
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", **(headers or {})},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=10) as response:  # nosec B310 - scheme checked above
-        return int(response.status)
 
 
 @dataclass(frozen=True)

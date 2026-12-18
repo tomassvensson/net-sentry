@@ -36,7 +36,7 @@ FETCHERS: dict[str, Callable[[RouterConfig], list[RouterClient]]] = {
 
 # FRITZ!Box names hosts without a hostname after their address: "PC-192-168-178-20", "PC-fd00-0-0-0-...".
 _AUTO_NAME = re.compile(
-    r"^(?:pc|device|host|client)-(?:\d{1,3}(?:-\d{1,3}){3}|[0-9a-f]{1,4}(?:-[0-9a-f]{0,4}){2,7})$", re.I
+    r"^(?:pc|device|host|client)-(?:\d{1,3}(?:-\d{1,3}){3}|[0-9a-f]{1,4}(?:-[0-9a-f]{0,4}){2,7})$", re.IGNORECASE
 )
 _PLACEHOLDERS = {"", "*", "-", "?", "unknown", "localhost", "none", "null", "(null)", "n/a", "client", "device"}
 

@@ -11,8 +11,10 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlparse
+
+from src.udp_scanner import DEFAULT_UDP_PORTS
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,7 @@ class ScanConfig:
     linux_nearby_enabled: bool = False
     linux_nearby_interface: str = ""
     ble_enabled: bool = True
+    ble_inspection_allowed_by_default: bool = False
     ble_scanning_mode: Literal["active", "passive"] = "passive"
     arp_enabled: bool = True
     network_ping_enabled: bool = True
@@ -77,8 +80,32 @@ class PortScanConfig:
     # see src/device_signatures.py.
     ports: list[int] = field(
         default_factory=lambda: (
-            [21, 22, 23, 25, 53, 80, 443, 445, 3389, 8080, 8443]
-            + [62078, 6466, 7000, 8008, 8009, 5555, 9100, 631, 548, 554, 5000, 1400, 3689]
+            [
+                21,
+                22,
+                23,
+                25,
+                53,
+                80,
+                443,
+                445,
+                3389,
+                8080,
+                8443,
+                62078,
+                6466,
+                7000,
+                8008,
+                8009,
+                5555,
+                9100,
+                631,
+                548,
+                554,
+                5000,
+                1400,
+                3689,
+            ]
         )
     )
     timeout_seconds: float = 0.5
@@ -86,6 +113,15 @@ class PortScanConfig:
     host_workers: int = 4  # Concurrent hosts scanned during the port phase.
     full_scan_timeout_seconds: float = 0.4  # Per-port timeout for "full port scan" (all 65,535 ports).
     full_scan_workers: int = 256  # Concurrent probes for a full port scan; keep below the open-file limit.
+    # UDP: a shortlist of services that answer a request, probed with that request (see src/udp_scanner.py).
+    udp_ports: list[int] = field(default_factory=lambda: list(DEFAULT_UDP_PORTS))
+    udp_timeout_seconds: float = 1.0  # How long a silent port is waited for, per attempt.
+    udp_retries: int = 1  # Extra attempts for a silent port of the shortlist.
+    full_udp_timeout_seconds: float = 0.5  # Per-port timeout of the full UDP scan (all 65,535 ports).
+    full_udp_workers: int = 256
+    # "Identify services": what answers on each open TCP port (src/service_probe.py).
+    probe_timeout_seconds: float = 2.0
+    probe_workers: int = 8  # Concurrent ports of one device.
 
 
 @dataclass
@@ -408,7 +444,7 @@ def load_config(config_path: str | None = None) -> AppConfig:
 
     if Path(path).exists():
         try:
-            import yaml  # noqa: F811
+            import yaml
         except ImportError:
             logger.warning("PyYAML not installed. Using default configuration. Install with: pip install pyyaml")
             config = _apply_env_overrides(config)
@@ -420,8 +456,17 @@ def load_config(config_path: str | None = None) -> AppConfig:
                 raw = yaml.safe_load(f) or {}
             config = _parse_raw_config(raw)
             logger.info("Configuration loaded from %s", path)
-        except Exception:
-            logger.exception("Failed to load config from %s, using defaults.", path)
+        except Exception as exc:
+            # Falling back to defaults would drop auth, the whitelist and the alert rules without anyone noticing.
+            # Parser exceptions can contain the entire source line, including credentials.
+            logger.error("Failed to load config from %s (%s).", path, type(exc).__name__)
+            if isinstance(exc, yaml.MarkedYAMLError) and exc.problem_mark:
+                reason = f"invalid YAML at line {exc.problem_mark.line + 1}"
+            elif isinstance(exc, ValueError) and str(exc).startswith("routers[") and "unknown keys:" in str(exc):
+                reason = str(exc)
+            else:
+                reason = type(exc).__name__
+            raise ValueError(f"Invalid configuration file {path}: {reason}") from None
     else:
         logger.debug("No config file at %s, using defaults.", path)
 
@@ -432,7 +477,7 @@ def load_config(config_path: str | None = None) -> AppConfig:
     return config
 
 
-def _parse_routers(raw_routers: list) -> list[RouterConfig]:
+def _parse_routers(raw_routers: list[Any]) -> list[RouterConfig]:
     """Router entries; unknown keys are rejected so typos do not silently disable a router."""
     if not isinstance(raw_routers, list):
         raise ValueError("routers must be a list")
@@ -448,12 +493,12 @@ def _parse_routers(raw_routers: list) -> list[RouterConfig]:
     return routers
 
 
-def _parse_alert_rules(raw_rules: list) -> list[AlertRule]:
+def _parse_alert_rules(raw_rules: list[Any]) -> list[AlertRule]:
     """Parse raw alert rule dicts into AlertRule objects."""
     parsed: list[AlertRule] = []
     for r in raw_rules:
         if isinstance(r, dict) and r.get("rule_type"):
-            parsed.append(
+            parsed.append(  # noqa: PERF401  # the dict check and the field parsing read better as a loop
                 AlertRule(
                     rule_type=r["rule_type"],
                     mac_address=r.get("mac_address"),
@@ -467,7 +512,7 @@ def _parse_alert_rules(raw_rules: list) -> list[AlertRule]:
     return parsed
 
 
-def _parse_alert_section(al: dict, default: AlertConfig) -> AlertConfig:
+def _parse_alert_section(al: dict[str, Any], default: AlertConfig) -> AlertConfig:
     """Parse the 'alert' section of the raw config dict."""
     return AlertConfig(
         enabled=al.get("enabled", default.enabled),
@@ -481,7 +526,7 @@ def _parse_alert_section(al: dict, default: AlertConfig) -> AlertConfig:
     )
 
 
-def _parse_whitelist_entries(raw_entries: list) -> list[WhitelistEntry]:
+def _parse_whitelist_entries(raw_entries: list[Any]) -> list[WhitelistEntry]:
     """Parse raw whitelist entries into WhitelistEntry objects."""
     return [
         WhitelistEntry(
@@ -495,7 +540,7 @@ def _parse_whitelist_entries(raw_entries: list) -> list[WhitelistEntry]:
     ]
 
 
-def _parse_raw_config(raw: dict) -> AppConfig:
+def _parse_raw_config(raw: dict[str, Any]) -> AppConfig:
     """Parse a raw dictionary into an AppConfig.
 
     Args:
@@ -518,6 +563,10 @@ def _parse_raw_config(raw: dict) -> AppConfig:
             linux_nearby_enabled=s.get("linux_nearby_enabled") is True,
             linux_nearby_interface=str(s.get("linux_nearby_interface") or "").strip(),
             ble_enabled=s.get("ble_enabled", config.scan.ble_enabled),
+            ble_inspection_allowed_by_default=s.get(
+                "ble_inspection_allowed_by_default", config.scan.ble_inspection_allowed_by_default
+            )
+            is True,
             arp_enabled=s.get("arp_enabled", config.scan.arp_enabled),
             network_ping_enabled=s.get("network_ping_enabled", config.scan.network_ping_enabled),
             mdns_enabled=s.get("mdns_enabled", config.scan.mdns_enabled),
@@ -551,6 +600,13 @@ def _parse_raw_config(raw: dict) -> AppConfig:
             host_workers=po.get("host_workers", config.port_scan.host_workers),
             full_scan_timeout_seconds=po.get("full_scan_timeout_seconds", config.port_scan.full_scan_timeout_seconds),
             full_scan_workers=po.get("full_scan_workers", config.port_scan.full_scan_workers),
+            udp_ports=po.get("udp_ports", config.port_scan.udp_ports),
+            udp_timeout_seconds=po.get("udp_timeout_seconds", config.port_scan.udp_timeout_seconds),
+            udp_retries=po.get("udp_retries", config.port_scan.udp_retries),
+            full_udp_timeout_seconds=po.get("full_udp_timeout_seconds", config.port_scan.full_udp_timeout_seconds),
+            full_udp_workers=po.get("full_udp_workers", config.port_scan.full_udp_workers),
+            probe_timeout_seconds=po.get("probe_timeout_seconds", config.port_scan.probe_timeout_seconds),
+            probe_workers=po.get("probe_workers", config.port_scan.probe_workers),
         )
 
     if "home_assistant" in raw:
@@ -676,7 +732,7 @@ def _parse_raw_config(raw: dict) -> AppConfig:
     return config
 
 
-def _apply_output_settings(raw: dict, config: AppConfig) -> None:
+def _apply_output_settings(raw: dict[str, Any], config: AppConfig) -> None:
     """Apply metrics, logging, tracing, and monitor-mode settings from raw config dict."""
     if "metrics" in raw:
         me = raw["metrics"]
@@ -766,10 +822,15 @@ def _env_bool(name: str, legacy_name: str | None = None) -> bool | None:
         value = os.environ.get(legacy_name)
     if value is None:
         return None
-    return value.lower() in ("1", "true", "yes", "on")
+    text = value.strip().lower()
+    if text in ("1", "true", "yes", "on"):
+        return True
+    if text in ("0", "false", "no", "off", ""):
+        return False
+    raise ValueError(f"{name} must be true or false, not {value!r}")
 
 
-def _apply_env_overrides(config: AppConfig) -> AppConfig:
+def _apply_env_overrides(config: AppConfig) -> AppConfig:  # noqa: PLR0912  # legacy: split when next touched
     """Apply environment variable overrides to configuration.
 
     Environment variables follow the pattern NET_SENTRY_<SECTION>_<KEY>.
@@ -862,7 +923,7 @@ def _apply_env_overrides(config: AppConfig) -> AppConfig:
     return config
 
 
-def validate_config(config: AppConfig) -> None:
+def validate_config(config: AppConfig) -> None:  # noqa: PLR0912, PLR0915  # legacy: split when next touched
     """Reject unsafe or unbounded runtime configuration."""
     if not 1 <= config.api.port <= 65535:
         raise ValueError("api.port must be between 1 and 65535")
@@ -947,6 +1008,18 @@ def validate_config(config: AppConfig) -> None:
         raise ValueError("port_scan.host_workers must be between 1 and 128")
     if not 1 <= config.port_scan.full_scan_workers <= 1024:
         raise ValueError("port_scan.full_scan_workers must be between 1 and 1024")
+    if not 0 < config.port_scan.udp_timeout_seconds <= 10 or not 0 < config.port_scan.full_udp_timeout_seconds <= 10:
+        raise ValueError("port_scan.udp_timeout_seconds and full_udp_timeout_seconds must be above 0 and at most 10")
+    if not 0 < config.port_scan.probe_timeout_seconds <= 10:
+        raise ValueError("port_scan.probe_timeout_seconds must be above 0 and at most 10")
+    if not 1 <= config.port_scan.probe_workers <= 64:
+        raise ValueError("port_scan.probe_workers must be between 1 and 64")
+    if not 0 <= config.port_scan.udp_retries <= 5:
+        raise ValueError("port_scan.udp_retries must be between 0 and 5")
+    if not 1 <= config.port_scan.full_udp_workers <= 1024:
+        raise ValueError("port_scan.full_udp_workers must be between 1 and 1024")
+    if any(type(port) is not int or not 1 <= port <= 65535 for port in config.port_scan.udp_ports):
+        raise ValueError("port_scan.udp_ports must be port numbers between 1 and 65535")
     if not 0 < config.port_scan.full_scan_timeout_seconds <= 10:
         raise ValueError("port_scan.full_scan_timeout_seconds must be above 0 and at most 10")
     if any(not isinstance(port, int) or port < 1 or port > 65535 for port in config.port_scan.ports):

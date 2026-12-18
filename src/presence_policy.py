@@ -65,13 +65,13 @@ def decision(device: Device, now: datetime | None = None) -> dict[str, Any]:
         elif expires <= current:
             reason = "Expired"
         rows.append(
-            dict(
-                name=name,
-                at=datetime.fromtimestamp(stamp, UTC),
-                until=datetime.fromtimestamp(expires, UTC),
-                score=score,
-                reason=reason,
-            )
+            {
+                "name": name,
+                "at": datetime.fromtimestamp(stamp, UTC),
+                "until": datetime.fromtimestamp(expires, UTC),
+                "score": score,
+                "reason": reason,
+            }
         )
     rows.sort(key=lambda r: r["at"], reverse=True)
     valid = [r for r in rows if r["reason"] == "Current"]
@@ -86,4 +86,4 @@ def decision(device: Device, now: datetime | None = None) -> dict[str, Any]:
     ):
         label = "Offline"
         reason = "Router reported offline within six minutes."
-    return dict(label=label, reason=reason, rows=rows, last=valid[0]["at"] if valid else None, prefs=prefs)
+    return {"label": label, "reason": reason, "rows": rows, "last": valid[0]["at"] if valid else None, "prefs": prefs}

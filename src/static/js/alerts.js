@@ -1,18 +1,31 @@
 /* The Alerts page: switches save immediately, options and channels with their Save button.
  * Save also finishes switching on an alert that could not be switched on, or that lacked required settings. */
 (() => {
+    'use strict';
     const BASE = '/api/v1/alerts';
     let timezone = '';
     try {
         timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
     } catch (error) { console.error(error); }
 
+    /**
+     * @param {Element} card
+     * @param {string} text
+     * @param {boolean} ok
+     */
     function say(card, text, ok) {
-        const message = card.querySelector('.message');
+        const message = /** @type {HTMLElement} */ (card.querySelector('.message'));
         message.textContent = text;
         message.classList.toggle('ok', ok);
         message.classList.toggle('bad', !ok);
     }
+    /**
+     * @param {Element} card
+     * @param {string} action
+     * @param {string} url
+     * @param {string} method
+     * @param {unknown} [body]
+     */
     async function send(card, action, url, method, body) {
         try {
             return await window.NetSentryRequests.fetchJson(action, BASE + url, {
@@ -22,26 +35,29 @@
             });
         } catch (error) {
             console.error(error);
-            say(card, error.message, false);
+            say(card, /** @type {Error} */ (error).message, false);
             return null;
         }
     }
+    /** @param {Element} card */
     function channels(card) {
-        const area = card.querySelector('[data-channels]');
+        const area = /** @type {HTMLElement} */ (card.querySelector('[data-channels]'));
         return {
-            channels: Array.from(area.querySelectorAll('[data-channel]:checked'), box => box.dataset.channel),
-            ntfy_topic: area.querySelector('[data-topic]').value.trim(),
+            channels: Array.from(/** @type {NodeListOf<HTMLInputElement>} */ (area.querySelectorAll('[data-channel]:checked')), box => box.dataset.channel),
+            ntfy_topic: /** @type {HTMLInputElement} */ (area.querySelector('[data-topic]')).value.trim(),
             timezone,
         };
     }
-    document.querySelectorAll('[data-topic]').forEach(topic => topic.addEventListener('input', () => {
-        if (topic.value.trim()) topic.closest('[data-channels]').querySelector('[data-channel="ntfy"]').checked = true;
+    /** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('[data-topic]')).forEach(topic => topic.addEventListener('input', () => {
+        if (topic.value.trim()) /** @type {HTMLInputElement} */ (/** @type {HTMLElement} */ (topic.closest('[data-channels]')).querySelector('[data-channel="ntfy"]')).checked = true;
     }));
 
+    /** @param {Element} card */
     function options(card) {
+        /** @type {Record<string, any>} */
         const values = {};
-        for (const row of card.querySelectorAll('[data-option]')) {
-            const input = row.querySelector('input, select, textarea');
+        for (const row of /** @type {NodeListOf<HTMLElement>} */ (card.querySelectorAll('[data-option]'))) {
+            const input = /** @type {HTMLInputElement} */ (row.querySelector('input, select, textarea'));
             const kind = row.dataset.kind;
             let value;
             if (kind === 'networks') {
@@ -53,21 +69,21 @@
             } else if (kind === 'choice') {
                 value = JSON.parse(input.value);
             } else if (kind === 'statuses') {
-                value = Array.from(row.querySelectorAll('input:checked'), box => box.value);
+                value = Array.from(/** @type {NodeListOf<HTMLInputElement>} */ (row.querySelectorAll('input:checked')), box => box.value);
             } else {
                 // Names can contain spaces and commas; ports and MACs cannot.
                 const separator = kind === 'words' ? /\n/ : /[\s,;]+/;
                 value = input.value.split(separator).map(item => item.trim()).filter(Boolean);
             }
-            values[row.dataset.option] = value;
+            values[/** @type {string} */ (row.dataset.option)] = value;
         }
         return values;
     }
 
-    const general = document.getElementById('alerts-general');
-    const master = document.getElementById('alerts-enabled');
-    const active = document.getElementById('alerts-active');
-    const switches = Array.from(document.querySelectorAll('[data-alert] [data-enabled]'));
+    const general = /** @type {HTMLElement} */ (document.getElementById('alerts-general'));
+    const master = /** @type {HTMLInputElement} */ (document.getElementById('alerts-enabled'));
+    const active = /** @type {HTMLElement} */ (document.getElementById('alerts-active'));
+    const switches = Array.from(/** @type {NodeListOf<HTMLInputElement>} */ (document.querySelectorAll('[data-alert] [data-enabled]')));
     function showActive() {
         active.textContent = master.checked
             ? switches.filter(box => box.checked).length + ' of ' + switches.length + ' switched on' : 'Paused';
@@ -80,7 +96,7 @@
         else master.checked = !master.checked;
         showActive();
     });
-    document.getElementById('alerts-save').addEventListener('click', async () => {
+    /** @type {HTMLElement} */ (document.getElementById('alerts-save')).addEventListener('click', async () => {
         const body = channels(general);
         if (!body.channels.length) {
             say(general, 'Choose at least one way to notify.', false);
@@ -89,11 +105,11 @@
         if (await send(general, 'Save alert channels', '/settings', 'PUT', body)) say(general, 'Saved.', true);
     });
 
-    document.querySelectorAll('[data-alert]').forEach(card => {
+    /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-alert]')).forEach(card => {
         const path = '/events/' + card.dataset.alert;
-        const toggle = card.querySelector('[data-enabled]');
-        const own = card.querySelector('[data-own]');
-        const area = card.querySelector('[data-channels]');
+        const toggle = /** @type {HTMLInputElement} */ (card.querySelector('[data-enabled]'));
+        const own = /** @type {HTMLInputElement} */ (card.querySelector('[data-own]'));
+        const area = /** @type {HTMLElement} */ (card.querySelector('[data-channels]'));
         const required = card.querySelector('[data-kind="networks"]');
         const complete = () => !required || window.NetSentryNetworks.read(required).length > 0;
         let savedComplete = complete();
@@ -101,6 +117,7 @@
         own.addEventListener('change', () => { area.hidden = !own.checked; });
 
         function settings() {
+            /** @type {{options: Record<string, any>, channels: string[], timezone: string, enabled?: boolean}} */
             const body = {options: options(card), channels: [], timezone};
             if (own.checked) {
                 Object.assign(body, channels(card));
@@ -120,7 +137,7 @@
             if (body && wanted && !complete()) {
                 toggle.disabled = false;
                 toggle.checked = false;
-                card.querySelector('details').open = true;
+                /** @type {HTMLDetailsElement} */ (card.querySelector('details')).open = true;
                 say(card, 'Choose or type at least one network below, then press Save options: that switches this alert on.', false);
                 showActive();
                 return;
@@ -133,13 +150,13 @@
                 say(card, wanted ? 'Switched on.' : 'Switched off.', true);
             } else {
                 toggle.checked = !wanted;
-                if (wanted) card.querySelector('details').open = true;
+                if (wanted) /** @type {HTMLDetailsElement} */ (card.querySelector('details')).open = true;
             }
             showActive();
         });
-        const preview = card.querySelector('[data-preview]');
+        const preview = /** @type {HTMLButtonElement} */ (card.querySelector('[data-preview]'));
         preview.addEventListener('click', async () => {
-            const days = Number(card.querySelector('[data-days]').value);
+            const days = Number(/** @type {HTMLInputElement} */ (card.querySelector('[data-days]')).value);
             preview.disabled = true;
             const result = await send(card, 'Preview alert', path + '/preview', 'POST', {options: options(card), days});
             preview.disabled = false;
@@ -150,7 +167,7 @@
                 : 'No records in this period';
             say(card, [mode, frequency, result.note, ...result.latest, 'Nothing sent or saved.'].join(' · '), true);
         });
-        card.querySelector('[data-save]').addEventListener('click', async () => {
+        /** @type {HTMLElement} */ (card.querySelector('[data-save]')).addEventListener('click', async () => {
             const body = settings();
             if (!body) return;
             const switchOn = !toggle.checked && complete() && (waitingToSwitchOn || !savedComplete);
@@ -169,7 +186,7 @@
                 say(card, saved.enabled ? 'Saved.' : 'Saved. This alert is switched off.', true);
             }
         });
-        card.querySelector('[data-test]').addEventListener('click', async () => {
+        /** @type {HTMLElement} */ (card.querySelector('[data-test]')).addEventListener('click', async () => {
             const body = channels(own.checked ? card : general);
             if (!body.channels.length) {
                 say(card, 'Choose at least one way to notify.', false);
@@ -184,7 +201,7 @@
             say(card, 'Test sent. ' + parts.join(' · '), outcomes.every(([, outcome]) => outcome.startsWith('sent')));
             window.dispatchEvent(new Event('net-sentry:notifications-refresh'));
         });
-        card.querySelector('[data-forget]').addEventListener('click', async () => {
+        /** @type {HTMLElement} */ (card.querySelector('[data-forget]')).addEventListener('click', async () => {
             if (!window.confirm('Forget what this alert learned? It then accepts the state of the next scan as normal.')) return;
             if (await send(card, 'Reset alert', path + '/memory', 'DELETE')) {
                 say(card, 'Forgotten. It learns again in the next scan.', true);

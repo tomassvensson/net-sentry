@@ -28,6 +28,7 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from src.categorizer import CATEGORY_COMPUTER, CATEGORY_MOBILE, CATEGORY_NETWORK, CATEGORY_PRINTER
@@ -419,6 +420,25 @@ def _default_socket() -> socket.socket:
     return socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
 
 
+_DHCP_BROADCAST = "255.255.255.255"
+
+
+def _linux_interface(routes: str) -> str:
+    """Choose the lowest-metric active IPv4 default route, or refuse to listen."""
+    candidates = []
+    for line in routes.splitlines():
+        fields = line.split()
+        if len(fields) >= 8 and fields[1] == fields[7] == "00000000":
+            try:
+                if int(fields[3], 16) & 1:
+                    candidates.append((int(fields[6]), fields[0]))
+            except ValueError:
+                continue
+    if not candidates:
+        raise OSError("No active default interface for DHCP")
+    return min(candidates)[1]
+
+
 class DhcpListener:
     """Background thread receiving DHCP client requests on UDP port 67 and remembering the latest per MAC.
 
@@ -430,8 +450,7 @@ class DhcpListener:
         self,
         *,
         port: int = DHCP_SERVER_PORT,
-        # DHCP requests are broadcasts from hosts without an address yet; only a wildcard bind receives them.
-        bind_address: str = "0.0.0.0",  # nosec B104
+        bind_address: str = _DHCP_BROADCAST,
         max_entries: int = 4096,
         max_age: timedelta = timedelta(hours=24),
         socket_factory: Callable[[], socket.socket] | None = None,
@@ -439,6 +458,8 @@ class DhcpListener:
         poll_interval: float = 0.5,
     ) -> None:
         self._port = port
+        if ipaddress.IPv4Address(bind_address).is_unspecified:
+            raise ValueError("DHCP requires a specific address")
         self._bind_address = bind_address
         self._max_entries = max_entries
         self._max_age = max_age
@@ -492,7 +513,10 @@ class DhcpListener:
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
                 except OSError:
                     logger.debug("SO_REUSEPORT not supported", exc_info=True)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            if sys.platform.startswith("linux") and self._bind_address == _DHCP_BROADCAST:
+                # A broadcast bind alone does not constrain the receiving interface.
+                interface = _linux_interface(Path("/proc/net/route").read_text(encoding="ascii"))
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, interface.encode() + b"\0")
             sock.settimeout(self._poll_interval)
             sock.bind((self._bind_address, self._port))
         except OSError as exc:

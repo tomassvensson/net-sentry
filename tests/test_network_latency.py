@@ -11,7 +11,7 @@ from src.network_latency import PingResult, measure_network_latency, ping_latenc
 
 
 @pytest.mark.parametrize(
-    "output,expected",
+    ("output", "expected"),
     [
         ("Reply from 192.168.1.1: bytes=32 time<1ms TTL=128", (1.0, True, True, 128)),
         ("Antwort von 192.168.1.1: Bytes=32 Zeit=12ms TTL=64", (12.0, False, True, 64)),
@@ -26,7 +26,7 @@ def test_reply_time_not_process_duration(output, expected):
 
 
 @pytest.mark.parametrize(
-    "system,flags", [("Windows", ["-n", "1", "-w", "1000"]), ("Linux", ["-n", "-c", "1", "-W", "1"])]
+    ("system", "flags"), [("Windows", ["-n", "1", "-w", "1000"]), ("Linux", ["-n", "-c", "1", "-W", "1"])]
 )
 def test_single_ping_command(system, flags):
     with (

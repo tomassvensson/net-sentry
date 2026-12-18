@@ -7,6 +7,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from alembic import command
 from alembic.config import Config
@@ -56,8 +57,7 @@ def create_db_engine(database_url: str | None = None) -> Engine:
     """
     url = database_url or get_database_url()
     logger.info("Connecting to database: %s", url.split("@")[-1] if "@" in url else url)
-    engine = create_engine(url, echo=False)
-    return engine
+    return create_engine(url, echo=False)
 
 
 def init_database(database_url: str | None = None) -> Engine:
@@ -136,7 +136,7 @@ def _bootstrap_legacy_schema(engine: Engine) -> None:
         connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_devices_mac_address ON devices (mac_address)"))
 
 
-def _build_default_clause(column: Column, col_type: str) -> str:
+def _build_default_clause(column: Column[Any], col_type: str) -> str:
     """Build the DEFAULT clause for a column being added via ALTER TABLE.
 
     Args:
@@ -191,7 +191,7 @@ def _migrate_missing_columns(engine: Engine) -> None:
                 conn.execute(text(ddl))
 
 
-def get_session_factory(engine: Engine) -> sessionmaker:
+def get_session_factory(engine: Engine) -> sessionmaker[Session]:
     """Create a session factory bound to the given engine.
 
     Args:
@@ -243,7 +243,9 @@ def purge_old_windows(engine: Engine, retention_days: int) -> int:
     if retention_days <= 0:
         return 0
 
-    cutoff = datetime.now(UTC) - timedelta(days=retention_days)
+    # Stored values read "YYYY-MM-DD HH:MM:SS.ffffff" (naive UTC) and are compared as text, so the cutoff must use the
+    # same format: the sqlite adapter would write a "T" that sorts after the space and delete a day too much.
+    cutoff = (datetime.now(UTC) - timedelta(days=retention_days)).strftime("%Y-%m-%d %H:%M:%S.%f")
     deleted = 0
 
     with engine.begin() as conn:

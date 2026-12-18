@@ -154,7 +154,7 @@ class TestPostgresCRUD:
         from src.database import get_session
         from src.models import Device
 
-        with pytest.raises(IntegrityError), get_session(pg_engine) as session:
+        with pytest.raises(IntegrityError), get_session(pg_engine) as session:  # noqa: PT012  # the error comes from the flush inside the session
             session.add(Device(mac_address="AA:BB:CC:DD:EE:02", device_type="wifi_ap"))
             session.add(Device(mac_address="AA:BB:CC:DD:EE:02", device_type="bluetooth"))
             session.flush()

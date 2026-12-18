@@ -15,7 +15,7 @@ def item(code, *props):
     return SimpleNamespace(uuid="0000" + code + ble._BASE, properties=props, description="Test")
 
 
-@pytest.fixture()
+@pytest.fixture
 def adapter(monkeypatch):
     target = SimpleNamespace(address=MAC, details={})
     scanner = AsyncMock(return_value=target)

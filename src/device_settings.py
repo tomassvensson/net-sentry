@@ -43,7 +43,7 @@ def save_preferences(
 def vpn_status(session: Session) -> list[dict[str, Any]]:
     cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=6)
     return [
-        dict(router=row.router, at=row.at, peers=row.peers if row.at >= cutoff else None)
+        {"router": row.router, "at": row.at, "peers": row.peers if row.at >= cutoff else None}
         for row in session.query(VpnSnapshot)
     ]
 

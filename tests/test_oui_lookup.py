@@ -272,7 +272,7 @@ class TestLoadOuiCsv:
 class TestMacVendorLookupEventLoop:
     """The library's sync wrapper must survive threads and foreign event loops."""
 
-    @pytest.fixture()
+    @pytest.fixture
     def fake_library(self, monkeypatch):
         """Use the real ``MacLookup`` wrapper over a fake async backend (no vendor database)."""
         mac_vendor_lookup = pytest.importorskip("mac_vendor_lookup")

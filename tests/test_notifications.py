@@ -79,7 +79,7 @@ class Clock:
         return [(n.kind, n.mac_address) for n in evaluate_notifications(self.session, _m(minute))]
 
 
-@pytest.fixture()
+@pytest.fixture
 def clock(db_session: Session) -> Clock:
     db_session.add_all(
         [
@@ -188,7 +188,7 @@ def test_disabled_kinds_are_not_sent(db_session, clock):
 # ---------------------------------------------------------------------------
 # API
 # ---------------------------------------------------------------------------
-@pytest.fixture()
+@pytest.fixture
 def engine():
     eng = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(eng)
@@ -200,7 +200,7 @@ def engine():
         eng.dispose()
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(engine):
     def _override() -> Generator[Session]:
         with get_session(engine) as session:

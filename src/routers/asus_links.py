@@ -44,7 +44,7 @@ def _label(value: Any, limit: int) -> str | None:
 
 
 def _rate(value: object) -> int | None:
-    if match := re.fullmatch(r"(\d{1,5}(?:\.\d{1,3})?)(?:\s*Mbps)?", str(value).strip(), flags=re.I):
+    if match := re.fullmatch(r"(\d{1,5}(?:\.\d{1,3})?)(?:\s*Mbps)?", str(value).strip(), flags=re.IGNORECASE):
         return round(float(match[1]) * 1000) or None
     return None
 

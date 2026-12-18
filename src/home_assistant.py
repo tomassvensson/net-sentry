@@ -16,6 +16,7 @@ import logging
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
@@ -81,7 +82,7 @@ def fetch_ha_devices(
         return []
 
     try:
-        states: list[dict] = json.loads(raw_data)
+        states: list[dict[str, Any]] = json.loads(raw_data)
     except json.JSONDecodeError:
         logger.exception("Home Assistant returned non-JSON response.")
         return []
@@ -92,7 +93,7 @@ def fetch_ha_devices(
         if not entity_id.startswith("device_tracker."):
             continue
 
-        attrs: dict = state.get("attributes", {})
+        attrs: dict[str, Any] = state.get("attributes", {})
         friendly_name: str = attrs.get("friendly_name", entity_id)
         ip_address: str | None = attrs.get("ip") or attrs.get("ip_address")
         mac_address: str | None = _normalize_ha_mac(attrs.get("mac") or attrs.get("mac_address"))

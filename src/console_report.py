@@ -45,8 +45,10 @@ def _friendly_vendor(vendor: str | None, mac: str) -> str:
 _VENDOR_SHORTEN_RULES: list[tuple[str, str]] = [
     # Remove common suffixes
     (
-        r"\s*,?\s*(?:Inc\.?|Incorporated|Corp(?:oration)?\.?|Co\.\s*,?\s*Ltd\.?"
-        r"|Ltd\.?|LLC|GmbH|SA|AB|AG|SE|BV|NV|PLC|SRL|SpA|Pty|OY|AS|Aps)\s*$",
+        (
+            r"\s*,?\s*(?:Inc\.?|Incorporated|Corp(?:oration)?\.?|Co\.\s*,?\s*Ltd\.?"
+            r"|Ltd\.?|LLC|GmbH|SA|AB|AG|SE|BV|NV|PLC|SRL|SpA|Pty|OY|AS|Aps)\s*$"
+        ),
         "",
     ),
     # Remove "Technologies" / "Technology" at end

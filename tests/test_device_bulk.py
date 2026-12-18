@@ -39,7 +39,7 @@ def reset_api_rate_limits():
     limiter.reset()
 
 
-@pytest.fixture()
+@pytest.fixture
 def engine(tmp_path):
     # A file, not one shared in-memory connection: port scans write from several threads at once.
     made = create_engine(f"sqlite:///{tmp_path / 'bulk.db'}", connect_args={"check_same_thread": False})
@@ -56,7 +56,7 @@ def engine(tmp_path):
     made.dispose()
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(engine) -> Generator[TestClient]:
     def _override_get_db() -> Generator[Session]:
         with get_session(engine) as session:
@@ -187,6 +187,47 @@ def test_port_scans_of_the_selection(client, monkeypatch) -> None:
     assert full_one.json()["total"] == 2  # the plain endpoint takes several devices too
 
 
+def test_bulk_identify_services_skips_devices_without_open_ports(client, monkeypatch, engine) -> None:
+    from src.service_probe import ServiceInfo
+    from src.web_port_scan import WebPortScan
+
+    monkeypatch.setattr("src.api._web_port_scan", WebPortScan())
+    with get_session(engine) as session:
+        session.query(Device).filter_by(mac_address=TV).one().open_ports = "22/ssh"
+    with patch("src.web_port_scan.probe_port", return_value=ServiceInfo(22, "ssh")):
+        result = bulk(client, action="identify_services", macs=[TV, PHONE]).json()
+    assert (result["count"], result["skipped"]) == (1, 1)
+    assert client.get(f"/api/v1/devices/{TV}").json()["services"]["22"]["service"] == "ssh"
+
+
+def test_bulk_udp_scans(client, monkeypatch) -> None:
+    from src.udp_scanner import UdpPort
+    from src.web_port_scan import WebPortScan
+
+    monkeypatch.setattr("src.api._web_port_scan", WebPortScan())
+    with patch("src.web_port_scan.scan_host_udp_ports", return_value=[UdpPort(161, "snmp")]) as scanner:
+        quick = bulk(client, action="udp_scan", macs=[TV, PHONE, BUDS]).json()
+        assert (quick["count"], quick["skipped"]) == (2, 1)
+        assert scanner.call_args.args[1] != list(range(1, 65536))
+        scanner.reset_mock()
+        full = bulk(client, action="full_udp_scan", macs=[TV]).json()
+    assert full["job"]["full"] and full["job"]["udp"]
+    assert scanner.call_args.args[1] == list(range(1, 65536))
+    assert [p["port"] for p in client.get(f"/api/v1/devices/{TV}").json()["open_udp_ports"]] == [161]
+
+
+def test_bulk_port_scan_can_merge_into_the_known_ports(client, monkeypatch, engine) -> None:
+    from src.port_scanner import OpenPort
+    from src.web_port_scan import WebPortScan
+
+    monkeypatch.setattr("src.api._web_port_scan", WebPortScan())
+    with get_session(engine) as session:
+        session.query(Device).filter_by(mac_address=TV).one().open_ports = "80/http"
+    with patch("src.web_port_scan.scan_host_ports", return_value=[OpenPort(22, "ssh")]):
+        bulk(client, action="port_scan", macs=[TV], ports="merge")
+    assert [port["port"] for port in client.get(f"/api/v1/devices/{TV}").json()["open_ports"]] == [22, 80]
+
+
 def test_bluetooth_inspection_of_the_selection(client, monkeypatch) -> None:
     from src import ble_inspection
 
@@ -237,7 +278,7 @@ def test_inspection_job_keeps_going_after_a_failure(monkeypatch) -> None:
         job.start([("A", "a"), ("B", "b"), ("C", "c")])
         with pytest.raises(ble_inspection.InspectionBusyError):
             job.start([("D", "d")])
-        while job.status()["state"] == "running":
+        while job.status()["state"] == "running":  # noqa: ASYNC110  # yield so the job tasks run; there is no event to wait on
             await asyncio.sleep(0)
 
     asyncio.run(run())
@@ -265,3 +306,64 @@ def test_merge_review_limits_comparison_to_selected_bluetooth(client, engine):
     )
     assert refused.status_code == 409 and "Bluetooth" in refused.text
     assert listed(client) == {TV, PHONE, BUDS}
+
+
+def _allowed(engine, mac: str):
+    with get_session(engine) as session:
+        return session.query(Device).filter_by(mac_address=mac).one().inspection_allowed
+
+
+def test_inspection_permission_in_bulk(client, engine) -> None:
+    assert bulk(client, action="inspection_allow", macs=[BUDS]).status_code == 422  # needs the confirmation
+    assert _allowed(engine, BUDS) is None
+    refused = bulk(client, action="inspection_allow", macs=[TV], confirmed=True)
+    assert refused.status_code == 422 and "Bluetooth" in refused.json()["detail"]
+
+    allowed = bulk(client, action="inspection_allow", macs=[BUDS, TV], confirmed=True).json()
+    assert (allowed["count"], allowed["skipped"]) == (1, 1)  # the network device is left as it is
+    assert _allowed(engine, BUDS) is True and _allowed(engine, TV) is None
+    assert 'data-allowed="1"' in client.get("/api/v1/devices-table?show=all").text
+
+    asked = bulk(client, action="inspection_ask", macs=[BUDS]).json()  # no confirmation needed to ask again
+    assert asked["count"] == 1 and _allowed(engine, BUDS) is False
+    assert 'data-allowed="1"' not in client.get("/api/v1/devices-table?show=all").text
+
+
+def test_bulk_inspection_uses_remembered_permission(client, engine, monkeypatch) -> None:
+    from src import ble_inspection
+
+    async def inspect(mac: str) -> list[dict]:
+        return []
+
+    monkeypatch.setattr(ble_inspection, "inspect_device", inspect)
+    monkeypatch.setattr(ble_inspection, "inspection_job", ble_inspection.InspectionJob())
+    assert bulk(client, action="ble_inspection", macs=[BUDS]).status_code == 422  # not allowed yet
+    assert _allowed(engine, BUDS) is None
+
+    assert bulk(client, action="inspection_allow", macs=[BUDS], confirmed=True).status_code == 200
+    started = bulk(client, action="ble_inspection", macs=[BUDS]).json()  # no confirmation: remembered
+    assert (started["count"], started["skipped"]) == (1, 0)
+
+
+def test_confirmed_bulk_inspection_is_remembered(client, engine, monkeypatch) -> None:
+    from src import ble_inspection
+
+    async def inspect(mac: str) -> list[dict]:
+        return []
+
+    monkeypatch.setattr(ble_inspection, "inspect_device", inspect)
+    monkeypatch.setattr(ble_inspection, "inspection_job", ble_inspection.InspectionJob())
+    assert bulk(client, action="ble_inspection", macs=[BUDS], confirmed=True).status_code == 200
+    assert _allowed(engine, BUDS) is True
+
+
+def test_busy_inspection_does_not_expose_exception(client, monkeypatch) -> None:
+    from src import ble_inspection
+
+    def busy(*args):
+        raise ble_inspection.InspectionBusyError("private diagnostic")
+
+    monkeypatch.setattr(ble_inspection.inspection_job, "start", busy)
+    result = bulk(client, action="ble_inspection", macs=[BUDS], confirmed=True)
+    assert result.status_code == 409
+    assert "private diagnostic" not in result.text

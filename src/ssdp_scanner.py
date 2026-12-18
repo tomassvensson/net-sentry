@@ -5,14 +5,13 @@ which is used by UPnP devices like smart TVs, media servers, routers, etc.
 """
 
 import logging
-import re
 import socket
-import subprocess
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from src.oui_lookup import is_randomized_mac, lookup_vendor, normalize_mac
-from src.platform_utils import console_encoding, multicast_interface_addresses, open_multicast_socket
+from src.arp_lookup import arp_lookup_mac
+from src.oui_lookup import is_randomized_mac, lookup_vendor
+from src.platform_utils import multicast_interface_addresses, open_multicast_socket
 from src.scan_health import report_failure
 
 logger = logging.getLogger(__name__)
@@ -125,7 +124,7 @@ def _parse_ssdp_response(ip: str, response: str) -> SsdpDevice | None:
     st = headers.get("ST", "")
 
     # Try to resolve MAC from ARP cache
-    mac = _arp_lookup_mac(ip)
+    mac = arp_lookup_mac(ip)
 
     vendor = lookup_vendor(mac) if mac else None
     is_rand = is_randomized_mac(mac) if mac else False
@@ -140,35 +139,3 @@ def _parse_ssdp_response(ip: str, response: str) -> SsdpDevice | None:
         vendor=vendor,
         is_randomized=is_rand,
     )
-
-
-def _arp_lookup_mac(ip_address: str) -> str:
-    """Look up a MAC from the ARP cache for a given IP.
-
-    Args:
-        ip_address: IP address to look up.
-
-    Returns:
-        Normalized MAC address, or empty string if not found.
-    """
-    try:
-        result = subprocess.run(
-            ["arp", "-a", ip_address],
-            capture_output=True,
-            text=True,
-            encoding=console_encoding(),
-            errors="replace",
-            timeout=5,
-            check=False,
-        )
-        if result.returncode == 0:
-            match = re.search(
-                r"([0-9a-fA-F]{2}(?:[:-][0-9a-fA-F]{2}){5})",
-                result.stdout,
-            )
-            if match:
-                return normalize_mac(match.group(1))
-    except Exception:
-        pass
-
-    return ""

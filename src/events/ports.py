@@ -31,10 +31,8 @@ def _check_scan(alerting: Alerting, scan: PortScanObservation) -> None:
         if first_scan:
             if options["first_scan_risky"] and port in risky:
                 found.append(port)
-        elif (
-            key not in known
-            or (closed := known[key])
-            and alerting.since(closed) >= timedelta(days=options["reopened_days"])
+        elif key not in known or (
+            (closed := known[key]) and alerting.since(closed) >= timedelta(days=options["reopened_days"])
         ):
             found.append(port)
         known[key] = None

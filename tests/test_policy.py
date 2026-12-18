@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta
-from xml.etree import ElementTree
+from xml.etree import ElementTree as ET
 
 import pytest
 
@@ -40,13 +40,13 @@ def test_policy_ranks_and_expires():
         "routers": {"home": {"online": False, "checked": stamp}},
     }
     assert decision(device, now)["label"] == "Offline"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="greater than or equal to 10"):
         Preferences(scale=-1)
 
 
 def test_separate_vpn_snapshot(db_session):
     hosts = list(
-        ElementTree.fromstring(
+        ET.fromstring(
             f"<hosts><item><HostName>Remote</HostName><MACAddress>{MAC}</MACAddress><Active>1</Active><X_AVM-DE_VPN>1</X_AVM-DE_VPN></item></hosts>"
         )
     )

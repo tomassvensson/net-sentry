@@ -13,6 +13,7 @@ def test_net_sentry_help_via_module() -> None:
         [sys.executable, "-m", "src.main", "--help"],
         capture_output=True,
         text=True,
+        check=False,
         timeout=20,
     )
     # argparse exits with 0 for --help; some custom parsers may exit 0 too

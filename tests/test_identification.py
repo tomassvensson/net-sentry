@@ -34,7 +34,7 @@ def _config(**ident) -> AppConfig:
     return config
 
 
-@pytest.fixture()
+@pytest.fixture
 def probes():
     with (
         patch("src.identification.router_dns_name", return_value="pixel-7.fritz.box") as dns,

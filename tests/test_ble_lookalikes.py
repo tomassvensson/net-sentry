@@ -82,7 +82,7 @@ def test_lookalikes_chains_and_what_tells_them_apart(session) -> None:
     assert [link["mac_address"] for link in second.links] == [mac(1, s) for s in range(4)]  # 30 dB apart: not mixed
     assert first.links[1]["gap_before"] == timedelta(minutes=1)
     assert [item.chain for item in found["lookalikes"][:3]] == [1, 1, 1]  # grouped by chain, this device's first
-    own = [s for s in found["sightings"] if s.mac_address == mac(0, 3)][0]
+    own = next(s for s in found["sightings"] if s.mac_address == mac(0, 3))
     assert (own.chain, own.gap_before, own.signal_dbm) == (1, timedelta(minutes=1), -55.0)
 
 

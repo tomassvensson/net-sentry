@@ -233,7 +233,7 @@ def test_collector_messages_skip_never_settings(db_session) -> None:
     assert _collector_channels(db_session)[0] == "ntfy:wanted"
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(in_memory_engine) -> Generator[TestClient]:
     def database():
         with get_session(in_memory_engine) as session:

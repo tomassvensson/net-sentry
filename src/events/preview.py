@@ -172,12 +172,12 @@ def preview(session: Session, current: Resolved, options: dict[str, Any], days: 
         if count == LIMIT:
             note += " Showing the latest 2500."
     daily = Counter(hit.created_at.date().isoformat() for hit in hits)
-    return dict(
-        replay=replay,
-        note=note,
-        samples=count,
-        total=len(hits),
-        per_day=round(len(hits) / days, 2),
-        daily=daily,
-        latest=[f"{hit.created_at:%Y-%m-%d %H:%M} UTC · {hit.title}" for hit in reversed(hits[-3:])],
-    )
+    return {
+        "replay": replay,
+        "note": note,
+        "samples": count,
+        "total": len(hits),
+        "per_day": round(len(hits) / days, 2),
+        "daily": daily,
+        "latest": [f"{hit.created_at:%Y-%m-%d %H:%M} UTC · {hit.title}" for hit in reversed(hits[-3:])],
+    }

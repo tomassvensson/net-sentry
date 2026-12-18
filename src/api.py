@@ -54,6 +54,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from starlette.datastructures import URL
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request as StarletteRequest
@@ -147,7 +148,9 @@ from src.oui_lookup import is_randomized_mac
 from src.port_scanner import decode_open_ports
 from src.presence_calendar import as_naive_utc, device_presence
 from src.radio_diagnostics import import_radar_events
+from src.service_probe import split_services
 from src.tracing import instrument_fastapi
+from src.udp_scanner import decode_udp_ports
 from src.web_dependencies import _DEVICE_NOT_FOUND, AuthUser, DbSession, NearbyIdentity, UiAuthUser, limiter
 from src.web_dependencies import get_db as get_db
 from src.web_port_scan import can_scan
@@ -161,6 +164,9 @@ _TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
 templates.env.filters["presence_decision"] = device_settings.decision
 templates.env.filters["open_ports"] = decode_open_ports
+templates.env.filters["udp_ports"] = decode_udp_ports
+templates.env.filters["tcp_services"] = lambda found: split_services(found)[0]
+templates.env.filters["udp_services"] = lambda found: split_services(found)[1]
 templates.env.filters["can_scan"] = can_scan
 templates.env.filters["category_label"] = get_category_label
 templates.env.filters["category_icon"] = get_category_icon
@@ -229,6 +235,14 @@ def _span(value: timedelta | None) -> str:
 
 
 templates.env.filters["span"] = _span
+
+
+def _inspection_default() -> bool:
+    """scan.ble_inspection_allowed_by_default: devices without their own decision count as allowed."""
+    return bool(_runtime_config and _runtime_config.scan.ble_inspection_allowed_by_default)
+
+
+templates.env.globals["inspection_default"] = _inspection_default
 templates.env.globals["TRUST_STATUSES"] = TRUST_STATUSES
 
 # Module-level engine reference (set during lifespan)
@@ -622,6 +636,16 @@ def start_port_scan(
     session: DbSession,
     mac_address: Annotated[list[str] | None, Query(description="Devices to scan; all devices when left out.")] = None,
     full: Annotated[bool, Query(description="Scan all 65,535 TCP ports of the given devices.")] = False,
+    identify: Annotated[
+        bool, Query(description="Read what answers on the open TCP ports of the given devices instead of scanning.")
+    ] = False,
+    udp: Annotated[
+        bool, Query(description="Probe UDP ports (the shortlist, or all with full=true) instead of TCP.")
+    ] = False,
+    mode: Annotated[
+        Literal["replace", "merge"],
+        Query(description="replace: the scan result replaces the stored ports; merge: keep the ports found earlier."),
+    ] = "replace",
     _user: AuthUser = None,
 ) -> dict[str, Any]:
     """Queue a scan of the given known devices, or of all devices with usable IPs.
@@ -631,16 +655,48 @@ def start_port_scan(
     """
     if full and not mac_address:
         raise HTTPException(status_code=422, detail="A full port scan needs the devices to scan (mac_address)")
+    if identify:
+        query = session.query(Device).filter(_NOT_MERGED)
+        if mac_address:
+            query = query.filter(Device.mac_address.in_(mac_address))
+        return _queue_identify(query.all(), background_tasks)
     query = session.query(Device)
     query = query.filter(Device.mac_address.in_(mac_address)) if mac_address else query.filter(_NOT_MERGED)
     devices = query.all()
     if mac_address and not devices:
         raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
-    return _queue_port_scan(session, devices, full, background_tasks)
+    return _queue_port_scan(session, devices, full, background_tasks, merge=mode == "merge", udp=udp)
+
+
+def _queue_identify(devices: list[Device], background_tasks: BackgroundTasks) -> dict[str, Any]:
+    """Reserve the one job for reading what answers on the open TCP ports of the devices that have some."""
+    from src.config import load_config
+
+    targets = [
+        (d.mac_address, d.ip_address)
+        for d in devices
+        if d.ip_address and (d.open_ports or d.open_udp_ports) and can_scan(d.ip_address)
+    ]
+    if not targets:
+        raise HTTPException(status_code=422, detail="No devices with open ports to look at. Scan their ports first.")
+    config = load_config()
+    if _engine is None:
+        raise HTTPException(status_code=503, detail="Database not initialized")
+    try:
+        status = _web_port_scan.reserve(len(targets), kind="identify")
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    background_tasks.add_task(_web_port_scan.run_identify, _engine, targets, config.port_scan, config.scan.gap_seconds)
+    return status
 
 
 def _queue_port_scan(
-    session: Session, devices: list[Device], full: bool, background_tasks: BackgroundTasks
+    session: Session,
+    devices: list[Device],
+    full: bool,
+    background_tasks: BackgroundTasks,
+    merge: bool = False,
+    udp: bool = False,
 ) -> dict[str, Any]:
     """Reserve the one port-scan job for the devices with a usable IP address and start it after the response."""
     from src.config import load_config
@@ -654,11 +710,16 @@ def _queue_port_scan(
     if _engine is None:
         raise HTTPException(status_code=503, detail="Database not initialized")
     try:
-        status = _web_port_scan.reserve(len(targets), full=full)
+        status = _web_port_scan.reserve(len(targets), full=full, udp=udp)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if full:
-        background_tasks.add_task(_web_port_scan.run_full, _engine, targets, settings, config.scan.gap_seconds)
+        background_tasks.add_task(
+            _web_port_scan.run_full, _engine, targets, settings, config.scan.gap_seconds, merge, udp
+        )
+        return status
+    if udp:  # UDP scans are not retried after a restart
+        background_tasks.add_task(_web_port_scan.run, _engine, targets, settings, config.scan.gap_seconds, merge, True)
         return status
     requested_at = datetime.now(UTC)
     for device in scannable:
@@ -669,7 +730,7 @@ def _queue_port_scan(
     except Exception:
         _web_port_scan.cancel_reservation()
         raise
-    background_tasks.add_task(_web_port_scan.run, _engine, targets, settings, config.scan.gap_seconds)
+    background_tasks.add_task(_web_port_scan.run, _engine, targets, settings, config.scan.gap_seconds, merge)
     return status
 
 
@@ -871,30 +932,59 @@ async def inspect_ble_device(
     request: Request,
     mac_address: str,
     session: DbSession,
-    confirmed: Annotated[bool, Form()],
+    confirmed: Annotated[bool, Form()] = False,
     _user: AuthUser = None,
 ) -> JSONResponse:
-    """Inspect one known BLE device on demand. Only enrolled battery levels are retained."""
-    from src.ble_inspection import InspectionBusyError, InspectionError, inspect_device
+    """Inspect one known BLE device on demand. Only enrolled battery levels are retained.
+
+    The operator confirms that they own the device or may inspect it, unless that is already remembered for it
+    (or allowed by default). Confirming is remembered.
+    """
+    from src.ble_inspection import InspectionBusyError, InspectionError, inspect_device, inspection_allowed
 
     if request.scope.get("synthetic_demo") or (_runtime_config and not _runtime_config.scan.ble_enabled):
         raise HTTPException(403, "BLE inspection is disabled.")
-    if not confirmed:
-        raise HTTPException(422, "Confirm that you own this device or have permission to inspect it.")
     device = session.query(Device).filter(_NOT_MERGED, Device.mac_address == mac_address).first()
     if device is None:
         raise HTTPException(404, _DEVICE_NOT_FOUND)
+    if not confirmed and not inspection_allowed(device, _inspection_default()):
+        raise HTTPException(422, "Confirm that you own this device or have permission to inspect it.")
     if device.device_type != "bluetooth" or not device.ble_metadata:
         raise HTTPException(422, "A BLE advertisement for this address is required.")
     try:
         services = await inspect_device(mac_address)
-    except InspectionBusyError as exc:
-        raise HTTPException(409, str(exc)) from exc
+    except InspectionBusyError:
+        raise HTTPException(409, "A BLE inspection is already running. Try again when it finishes.") from None
     except InspectionError as exc:
         raise HTTPException(503, str(exc)) from exc
     session.refresh(device)
+    if confirmed:
+        device.inspection_allowed = True
     device_settings.store_battery(session, device, services)
     return JSONResponse({"services": services}, headers={"Cache-Control": "no-store"})
+
+
+class InspectionPermission(BaseModel):
+    """Whether the operator owns the device or may inspect it; null goes back to the configured default."""
+
+    allowed: StrictBool | None
+
+
+@v1.put("/devices/{mac_address}/inspection-permission", responses={404: {"description": "Device not found"}})
+@limiter.limit("60/minute")
+def set_inspection_permission(
+    request: Request,
+    mac_address: str,
+    body: InspectionPermission,
+    session: DbSession,
+    _user: AuthUser = None,
+) -> dict[str, bool | None]:
+    """Remember (or forget) that this device may be inspected over Bluetooth."""
+    device = session.query(Device).filter(_NOT_MERGED, Device.mac_address == mac_address).first()
+    if device is None:
+        raise HTTPException(404, _DEVICE_NOT_FOUND)
+    device.inspection_allowed = body.allowed
+    return {"allowed": body.allowed}
 
 
 @v1.get("/devices/{mac_address}/windows", responses={404: {"description": "Device not found"}})
@@ -1325,7 +1415,7 @@ def send_nearby_device_test_notification(
 
 
 # ---------------------------------------------------------------------------
-# Alerts (src/events)
+# Alerts (see src/events)
 # ---------------------------------------------------------------------------
 class AlertsGeneralUpdate(BaseModel):
     """Settings for all alerts; what is left out stays as it is."""
@@ -1672,7 +1762,7 @@ async def upload_device_photo(
     if supplied_suffix and supplied_suffix != suffix:
         raise HTTPException(status_code=415, detail="Filename extension does not match the uploaded image content")
 
-    _PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
+    _PHOTOS_DIR.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240  # one cheap call; the upload itself streams
     safe_filename = f"{uuid.uuid4()}{suffix}"
     dest = _PHOTOS_DIR / safe_filename
 
@@ -1738,12 +1828,10 @@ def get_summary(
     total_devices = session.query(func.count(Device.id)).filter(_NOT_MERGED).scalar() or 0
 
     # Count by type
-    type_counts: dict[str, int] = {}
     rows = (
         session.query(Device.device_type, func.count(Device.id)).filter(_NOT_MERGED).group_by(Device.device_type).all()
     )
-    for device_type, count in rows:
-        type_counts[device_type] = count
+    type_counts: dict[str, int] = dict(rows)
 
     # Active windows (seen in last 10 minutes)
     cutoff = datetime.now(UTC)
@@ -1788,7 +1876,7 @@ def dashboard(
         default = session.query(SavedFilter).filter_by(is_default=True).first()
         if default is not None and (query := DeviceFilter.from_query_string(default.query).query_string()):
             ordering = "" if sort == "recent" and order == "desc" else f"&sort={sort}&order={order}"
-            return RedirectResponse(url=f"/?{query}{ordering}", status_code=303)
+            return RedirectResponse(url=URL("/").replace(query=query + ordering), status_code=303)
     device_filter = DeviceFilter.from_params(request.query_params)
     saved = session.query(SavedFilter).order_by(func.lower(SavedFilter.name)).all()
     return templates.TemplateResponse(
@@ -1826,14 +1914,34 @@ def devices_table_fragment(
     return templates.TemplateResponse(
         request=request,
         name="devices_table.html",
-        context=_dashboard_context(session, page, sort, order, DeviceFilter.from_params(request.query_params)),
+        context=_dashboard_context(
+            session,
+            page,
+            sort,
+            order,
+            DeviceFilter.from_params(request.query_params),
+            restore=request.query_params.get("restore", ""),
+        ),
     )
 
 
 # ---------------------------------------------------------------------------
 # Bulk actions on devices selected in the device table
 # ---------------------------------------------------------------------------
-BulkAction = Literal["hide", "unhide", "delete", "port_scan", "full_port_scan", "ble_inspection", "merge_review"]
+BulkAction = Literal[
+    "hide",
+    "unhide",
+    "delete",
+    "port_scan",
+    "full_port_scan",
+    "udp_scan",
+    "full_udp_scan",
+    "identify_services",
+    "ble_inspection",
+    "inspection_allow",
+    "inspection_ask",
+    "merge_review",
+]
 
 
 class BulkRequest(BaseModel):
@@ -1842,8 +1950,10 @@ class BulkRequest(BaseModel):
     action: BulkAction
     macs: list[Annotated[str, Field(max_length=17)]] = Field(default_factory=list, max_length=5000)
     filter: str | None = Field(default=None, max_length=2000)
-    # Bluetooth inspection only: the operator owns the devices or may inspect them.
+    # Bluetooth inspection and allowing it: the operator owns the devices or may inspect them.
     confirmed: StrictBool = False
+    # Port scans: whether the result replaces the stored open ports or is added to them.
+    ports: Literal["replace", "merge"] = "replace"
 
 
 def _bulk_devices(session: Session, body: BulkRequest) -> list[Device]:
@@ -1871,7 +1981,7 @@ async def bulk_devices(
     ``hide`` keeps a device out of the table until it appears again; ``delete`` removes it with all its history.
     The scans return the status of the one shared job: ``GET /port-scan`` or ``GET /ble-inspection`` follow it.
     """
-    from src.ble_inspection import InspectionBusyError, inspection_job
+    from src.ble_inspection import InspectionBusyError, inspection_allowed, inspection_job
     from src.device_removal import delete_devices, hide_devices, unhide_devices
 
     devices = _bulk_devices(session, body)
@@ -1896,18 +2006,37 @@ async def bulk_devices(
             count = delete_devices(session, macs)
         session.commit()
         return {"action": body.action, "count": count}
+    if body.action in ("inspection_allow", "inspection_ask"):
+        allow = body.action == "inspection_allow"
+        if allow and not body.confirmed:
+            raise HTTPException(422, "Confirm that you own these devices or have permission to inspect them.")
+        bluetooth_devices = [d for d in devices if d.device_type == "bluetooth"]
+        if not bluetooth_devices:
+            raise HTTPException(422, "None of the selected devices is a Bluetooth device.")
+        for device in bluetooth_devices:
+            device.inspection_allowed = allow
+        session.commit()
+        return {
+            "action": body.action,
+            "count": len(bluetooth_devices),
+            "skipped": len(devices) - len(bluetooth_devices),
+        }
     if body.action == "ble_inspection":
         if demo or (_runtime_config and not _runtime_config.scan.ble_enabled):
             raise HTTPException(403, "BLE inspection is disabled.")
-        if not body.confirmed:
+        default = _inspection_default()
+        candidates = [d for d in devices if d.device_type == "bluetooth" and d.ble_metadata]
+        # Without a confirmation only the devices already allowed (remembered or by default) are read.
+        permitted = candidates if body.confirmed else [d for d in candidates if inspection_allowed(d, default)]
+        if not body.confirmed and not permitted:
             raise HTTPException(422, "Confirm that you own these devices or have permission to inspect them.")
-        targets = [
-            (d.mac_address, d.device_name or d.hostname or d.mac_address)
-            for d in devices
-            if d.device_type == "bluetooth" and d.ble_metadata
-        ]
-        if not targets:
+        if not candidates:
             raise HTTPException(422, "None of the selected devices has a BLE advertisement to inspect.")
+        if body.confirmed:
+            for device in permitted:
+                device.inspection_allowed = True
+            session.commit()
+        targets = [(d.mac_address, d.device_name or d.hostname or d.mac_address) for d in permitted]
         try:
             owner = secrets.token_urlsafe(32)
             status = inspection_job.start(targets, owner)
@@ -1919,12 +2048,27 @@ async def bulk_devices(
                 secure=request.url.scheme == "https",
                 path="/api/v1/ble-inspection",
             )
-        except InspectionBusyError as exc:
-            raise HTTPException(409, str(exc)) from exc
+        except InspectionBusyError:
+            raise HTTPException(409, "A BLE inspection is already running. Try again when it finishes.") from None
         return {"action": body.action, "count": len(targets), "skipped": len(devices) - len(targets), "job": status}
     if demo:
         raise HTTPException(403, "Port scans are disabled in the demo.")
-    status = _queue_port_scan(session, devices, body.action == "full_port_scan", background_tasks)
+    if body.action == "identify_services":
+        status = _queue_identify(devices, background_tasks)
+        return {
+            "action": body.action,
+            "count": status["total"],
+            "skipped": len(devices) - status["total"],
+            "job": status,
+        }
+    status = _queue_port_scan(
+        session,
+        devices,
+        body.action in ("full_port_scan", "full_udp_scan"),
+        background_tasks,
+        merge=body.ports == "merge",
+        udp=body.action in ("udp_scan", "full_udp_scan"),
+    )
     return {"action": body.action, "count": status["total"], "skipped": len(devices) - status["total"], "job": status}
 
 
@@ -2052,6 +2196,8 @@ def device_detail_page(
                 raise HTTPException(422, "Choose Bluetooth records from the device table again.")
         lookalikes = ble_lookalikes.find(session, device, selection)
 
+    from src.ble_inspection import inspection_allowed
+
     return templates.TemplateResponse(
         request=request,
         name="device_detail.html",
@@ -2060,6 +2206,7 @@ def device_detail_page(
             "presence": evidence_context(device),
             **device_settings.policy_context(session, device),
             "ble_enabled": _runtime_config is None or _runtime_config.scan.ble_enabled,
+            "inspection_allowed": inspection_allowed(device, _inspection_default()),
             "similar_devices": similar,
             "lookalikes": lookalikes,
             "addresses": addresses_by_mac(session, [device.mac_address]).get(device.mac_address, []),

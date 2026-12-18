@@ -39,7 +39,7 @@
     <td colspan="{{ 9 if show_ping_stats else 7 }}">
         <div class="pagination">
             {% for p in range(1, pages + 1) %}
-            <button class="btn {% if p == page %}active{% endif %}"
+            <button type="button" class="btn {% if p == page %}active{% endif %}"
                     hx-get="/api/v1/devices/{{ mac_address }}/windows-table?page={{ p }}&amp;sort={{ sort }}&amp;order={{ order }}"
                     hx-replace-url="/devices/{{ mac_address }}?page={{ p }}&amp;sort={{ sort }}&amp;order={{ order }}"
                     hx-target="#windows-table-body"

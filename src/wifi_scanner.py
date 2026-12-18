@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from src.oui_lookup import is_randomized_mac, lookup_vendor, normalize_mac
-from src.platform_utils import console_encoding
+from src.platform_utils import console_encoding, is_wsl
 from src.scan_health import report_failure
 
 logger = logging.getLogger(__name__)
@@ -41,6 +41,13 @@ class WifiNetwork:
     is_randomized: bool = False
     device_name: str | None = None
     scan_time: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # What the scan could tell about the radio beyond the basics; None when the backend does not report it.
+    frequency_mhz: int | None = None
+    width_mhz: int | None = None
+    standards: str | None = None  # "n/ac/ax"
+    features: str | None = None  # "PMF"
+    stations: int | None = None
+    utilization_percent: int | None = None
 
     def __post_init__(self) -> None:
         """Post-initialization: look up vendor and check for randomization."""
@@ -68,7 +75,7 @@ def signal_percent_to_dbm(percent: int) -> float:
 
 def signal_dbm_to_percent(signal_dbm: float) -> int:
     """Convert signal strength in dBm to an approximate percentage."""
-    return max(0, min(100, int(round((signal_dbm + 100) * 2))))
+    return max(0, min(100, round((signal_dbm + 100) * 2)))
 
 
 def scan_wifi_networks() -> list[WifiNetwork]:
@@ -89,7 +96,7 @@ def scan_wifi_networks() -> list[WifiNetwork]:
         return networks
 
     if system_name == "linux":
-        if _is_wsl():
+        if is_wsl():
             logger.info("Skipping WiFi scan: direct WiFi access is not typically available under WSL")
             return []
         networks = _scan_linux_wifi_networks()
@@ -157,7 +164,7 @@ def _scan_linux_nmcli() -> list[WifiNetwork]:
             "--mode",
             "multiline",
             "--fields",
-            "SSID,BSSID,MODE,CHAN,SIGNAL,SECURITY",
+            "SSID,BSSID,MODE,CHAN,FREQ,BANDWIDTH,SIGNAL,SECURITY",
             "device",
             "wifi",
             "list",
@@ -280,7 +287,15 @@ def _build_nmcli_network(values: dict[str, str]) -> WifiNetwork | None:
         signal_dbm=signal_percent_to_dbm(signal_percent),
         radio_type="",
         channel=_safe_int(values.get("CHAN", "0")),
+        frequency_mhz=_leading_int(values.get("FREQ", "")),
+        width_mhz=_leading_int(values.get("BANDWIDTH", "")),
     )
+
+
+def _leading_int(text: str) -> int | None:
+    """Return the number at the start of "5180 MHz", or None when there is none."""
+    match = re.match(r"\s*(\d+)", text)
+    return int(match.group(1)) if match else None
 
 
 def _parse_iw_interfaces(output: str) -> list[str]:
@@ -298,6 +313,50 @@ def _add_security_marker(current: dict[str, object], marker: str) -> None:
     markers = current.get("security_markers")
     if isinstance(markers, set):
         markers.add(marker)
+
+
+_IW_STANDARDS = (
+    ("HT capabilities", "n"),
+    ("VHT capabilities", "ac"),
+    ("HE capabilities", "ax"),
+    ("EHT capabilities", "be"),
+)
+
+
+def _widen(current: dict[str, object], width: int) -> None:
+    known = current.get("width_mhz")
+    if not isinstance(known, int) or width > known:
+        current["width_mhz"] = width
+
+
+def _parse_iw_radio_line(stripped: str, current: dict[str, object]) -> bool:
+    """What an `iw scan` line says about the radio: standards, width, load and protected management frames."""
+    for prefix, standard in _IW_STANDARDS:
+        if stripped.startswith(prefix):
+            standards = current.setdefault("standards", set())
+            if isinstance(standards, set):
+                standards.add(standard)
+            return True
+    if width := re.search(r"channel width:.*\((\d+) MHz\)", stripped):
+        _widen(current, int(width.group(1)))
+        return True
+    if re.search(r"secondary channel offset:\s*(above|below)", stripped):
+        _widen(current, 40)
+        return True
+    if stations := re.match(r"\*\s*station count:\s*(\d+)", stripped):
+        current["stations"] = int(stations.group(1))
+        return True
+    if load := re.match(r"\*\s*channel utili[sz]ation:\s*(\d+)/(\d+)", stripped):
+        busy, total = int(load.group(1)), int(load.group(2))
+        current["utilization_percent"] = min(100, round(100 * busy / total)) if total else None
+        return True
+    if stripped.startswith("* Authentication suites:") and "SAE" in stripped:
+        current["sae"] = True
+        return True
+    if stripped.startswith("* Capabilities:") and "MFP-capable" in stripped:
+        current["pmf"] = True
+        return True
+    return False
 
 
 def _parse_iw_line(stripped: str, current: dict[str, object]) -> None:
@@ -320,6 +379,8 @@ def _parse_iw_line(stripped: str, current: dict[str, object]) -> None:
         return
     if stripped.startswith("freq:"):
         current["frequency"] = _safe_int(stripped.split(":", 1)[1].strip())
+        return
+    if _parse_iw_radio_line(stripped, current):
         return
     if stripped.startswith("RSN:"):
         _add_security_marker(current, "WPA2")
@@ -391,8 +452,14 @@ def _build_iw_network(values: dict[str, object]) -> WifiNetwork | None:
         channel = _frequency_to_channel(raw_freq)
 
     security_markers = values.get("security_markers")
+    if values.get("sae") and isinstance(security_markers, set):
+        security_markers.add("WPA3")
     privacy = values.get("privacy", False)
     security = _format_iw_security(security_markers, privacy)
+    standards = values.get("standards")
+    width = values.get("width_mhz")
+    stations = values.get("stations")
+    utilization = values.get("utilization_percent")
     authentication, encryption = _split_linux_security(security)
 
     return WifiNetwork(
@@ -405,7 +472,20 @@ def _build_iw_network(values: dict[str, object]) -> WifiNetwork | None:
         signal_dbm=float(signal_dbm) if isinstance(signal_dbm, (int, float)) else None,
         radio_type="",
         channel=channel if isinstance(channel, int) else 0,
+        frequency_mhz=raw_freq if isinstance(raw_freq, int) and raw_freq else None,
+        width_mhz=width if isinstance(width, int) else None,
+        standards=_join_standards(standards) if isinstance(standards, set) else None,
+        features="PMF" if values.get("pmf") else None,
+        stations=stations if isinstance(stations, int) else None,
+        utilization_percent=utilization if isinstance(utilization, int) else None,
     )
+
+
+_STANDARD_ORDER = ("a", "b", "g", "n", "ac", "ax", "be")
+
+
+def _join_standards(names: set[str]) -> str | None:
+    return "/".join(name for name in _STANDARD_ORDER if name in names) or None
 
 
 def _format_iw_security(security_markers: object, privacy: object) -> str:
@@ -453,12 +533,6 @@ def _safe_int(value: str, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
-
-
-def _is_wsl() -> bool:
-    """Return True when running under Windows Subsystem for Linux."""
-    if platform.system().lower() != "linux":
-        return False
     if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
         return True
     for version_path in ("/proc/sys/kernel/osrelease", "/proc/version"):
@@ -577,6 +651,8 @@ def _parse_bssid_entry(
         WifiNetwork if valid, None if BSSID is invalid.
     """
     signal_percent, radio_type, channel = _lookahead_bssid_details(lines, line_index)
+    stations, utilization = _lookahead_bss_load(lines, line_index)
+    standard = re.sub(r"^802\.11\s*", "", radio_type.strip().lower())
 
     try:
         normalized_bssid = normalize_mac(bssid)
@@ -594,7 +670,26 @@ def _parse_bssid_entry(
         signal_dbm=signal_percent_to_dbm(signal_percent),
         radio_type=radio_type,
         channel=channel,
+        standards=standard if standard in _STANDARD_ORDER else None,
+        stations=stations,
+        utilization_percent=utilization,
     )
+
+
+def _lookahead_bss_load(lines: list[str], bssid_index: int) -> tuple[int | None, int | None]:
+    """Connected stations and channel utilisation (in percent) of a BSSID entry, if netsh printed its BSS load."""
+    stations = utilization = None
+    for j in range(bssid_index + 1, min(bssid_index + 16, len(lines))):
+        ahead = lines[j].strip()
+        if re.match(r"^(?:SSID|BSSID)\s", ahead, re.IGNORECASE):
+            break
+        if match := re.match(r"^(?:Connected Stations|Verbundene Stationen)\s*:\s*(\d+)", ahead, re.IGNORECASE):
+            stations = int(match.group(1))
+        elif match := re.match(
+            r"^(?:Channel Utilization|Kanalauslastung)\s*:\s*\d+\s*\((\d+)\s*%\)", ahead, re.IGNORECASE
+        ):
+            utilization = int(match.group(1))
+    return stations, utilization
 
 
 def _lookahead_bssid_details(lines: list[str], bssid_index: int) -> tuple[int, str, int]:

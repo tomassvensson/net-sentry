@@ -165,9 +165,10 @@ def fold_made_up_records(session: Session, owners: dict[str, str], now: datetime
         record.merged_into = target.mac_address
         record.port_scan_requested_at = None
         record.keep_activity_time()
-        logger.info("Folded made-up MAC %s into %s.", record.mac_address, target.mac_address)
         folded += 1
         session.flush()
+    if folded:
+        logger.info("Folded %d temporary device records.", folded)
     return folded
 
 
