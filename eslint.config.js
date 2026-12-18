@@ -17,6 +17,8 @@ export default [
             },
         },
         rules: {
+            // Every script is wrapped in a function that starts with 'use strict'.
+            strict: ['error', 'function'],
             'no-shadow': 'error',
             'no-implicit-globals': 'error',
             'no-eval': 'error',

@@ -1,5 +1,6 @@
 /* Device table filter: tidy URLs, apply on change, and saved filters (save, open, delete, make default). */
 (() => {
+    'use strict';
     const formElement = /** @type {HTMLFormElement | null} */ (document.getElementById('device-filter'));
     if (!formElement) return;
     const form = formElement;

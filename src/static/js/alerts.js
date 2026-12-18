@@ -1,6 +1,7 @@
 /* The Alerts page: switches save immediately, options and channels with their Save button.
  * Save also finishes switching on an alert that could not be switched on, or that lacked required settings. */
 (() => {
+    'use strict';
     const BASE = '/api/v1/alerts';
     let timezone = '';
     try {

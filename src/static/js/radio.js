@@ -1,4 +1,5 @@
 (() => {
+    'use strict';
     const form = /** @type {HTMLFormElement} */ (document.getElementById('radio-import'));
     const status = /** @type {HTMLElement} */ (document.getElementById('import-status'));
     const previous = sessionStorage.getItem('radio-import-result');

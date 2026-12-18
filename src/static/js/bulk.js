@@ -1,5 +1,6 @@
 /* Select devices in the table (across pages and refreshes) and hide, show, delete or scan them together. */
 (() => {
+    'use strict';
     const body = document.getElementById('device-table-body');
     const barElement = document.getElementById('bulk-bar');
     if (!body || !barElement) return;

@@ -35,6 +35,7 @@
  * @property {RouterLatencyData} router_latency
  */
 (() => {
+    'use strict';
     /**
      * @template {keyof HTMLElementTagNameMap} K
      * @param {K} tag

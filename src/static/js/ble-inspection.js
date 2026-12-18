@@ -1,4 +1,5 @@
 (() => {
+    'use strict';
     const panel = document.getElementById('ble-inspection');
     if (!panel) return;
     const form = /** @type {HTMLFormElement} */ (panel.querySelector('form'));

@@ -2,6 +2,7 @@
  * The dashboard stores its URL and rows when it is left (see dashboard.js). Coming straight from it, the
  * button goes back in history, which restores the rows exactly; otherwise it opens the stored URL. */
 (() => {
+    'use strict';
     const SELECTOR = 'a.back-btn[href="/"], a.back-btn[data-dashboard-link]';
     function savedUrl() {
         try {

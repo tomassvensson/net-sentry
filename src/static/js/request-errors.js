@@ -1,5 +1,6 @@
 /* Small, actionable request errors: local time, operation, method, and API path. */
 (() => {
+    'use strict';
     function timestamp() {
         const now = new Date();
         const pad = /** @param {unknown} value */ value => String(value).padStart(2, '0');

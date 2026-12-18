@@ -1,5 +1,6 @@
 /* Merge Bluetooth look-alike records into the device whose page this is. */
 (() => {
+    'use strict';
     const foundSection = document.getElementById('lookalikes');
     if (!foundSection) return;
     const section = foundSection;  // not null inside the functions below, too

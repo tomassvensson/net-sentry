@@ -2,6 +2,7 @@
  * A device's toast shows its newest change; earlier unread changes for it are in an expandable list.
  * Collector stop/start messages share one toast, and so do nearby-device messages. Each alert has its own. Nothing is hidden: the stack scrolls when long. */
 (() => {
+    'use strict';
     const POLL_MS = 15000;
     const FETCH_LIMIT = 200;
     const container = document.createElement('div');

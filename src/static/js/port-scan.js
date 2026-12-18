@@ -1,5 +1,6 @@
 /* Shared manual port-scan controls, including dynamically refreshed table rows. */
 (() => {
+    'use strict';
     let active = false;
     let initiated = false;
     /** @type {Error | null} */

@@ -1,6 +1,7 @@
 /* Device table refreshes: keep the selected page and sorting, never reorder rows under an active pointer,
  * and come back from a device page to the rows exactly as they were left. */
 (() => {
+    'use strict';
     const body = /** @type {HTMLElement} */ (document.getElementById('device-table-body'));
     const region = /** @type {HTMLElement} */ (body.closest('.table-scroll') || body);
     const paused = document.getElementById('refresh-paused');

@@ -4,6 +4,7 @@
  *  - <time class="compact-age" datetime="ISO">  -> text replaced by the age, e.g. "2m", "5h", "3d" (kept current)
  * New content (table refreshes, pagination) is handled automatically. */
 (() => {
+    'use strict';
     const pad = /** @param {number} n */ n => String(n).padStart(2, '0');
     // Intl formatters are expensive to create, so they are made once, and only when first needed
     // (pages without timestamps never pay for them).

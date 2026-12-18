@@ -16,6 +16,7 @@
 /** @typedef {{name: string, value: string, color?: string, dashed?: boolean}} ChartTipLine */
 
 (() => {
+    'use strict';
     const NS = 'http://www.w3.org/2000/svg';
     const HEIGHT = 190;
     const PAD = {top: 10, right: 12, bottom: 24, left: 62};

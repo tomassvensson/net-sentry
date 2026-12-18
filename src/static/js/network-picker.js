@@ -1,6 +1,7 @@
 /* "Your networks" of the evil twin alert: pick from the access points seen, or type; several of each.
  * The editable rows are what gets saved; the checkboxes just add and remove MAC addresses in them. */
 (() => {
+    'use strict';
     /** @param {ParentNode} root */
     function read(root) {
         return Array.from(root.querySelectorAll('[data-network]'), row => ({

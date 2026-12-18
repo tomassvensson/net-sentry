@@ -1,4 +1,5 @@
 (() => {
+    'use strict';
     const form = /** @type {HTMLFormElement} */ (document.getElementById('policy-settings'));
     form.addEventListener('submit', async event => {
         event.preventDefault();

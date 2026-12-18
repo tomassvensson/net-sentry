@@ -2,6 +2,7 @@
  * The [data-theme-toggle] button cycles System -> Light -> Dark -> System and shows the current mode.
  * Loaded in <head> (not deferred) so the page is painted in the right theme. */
 (() => {
+    'use strict';
     const KEY = 'net-sentry-theme';
     /** @typedef {'system' | 'light' | 'dark'} Mode */
     /** @type {Mode[]} */

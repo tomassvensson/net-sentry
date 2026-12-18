@@ -1,5 +1,6 @@
 /* Notification settings on the Nearby devices page and on the page of one nearby device. */
 (() => {
+    'use strict';
     const form = /** @type {HTMLFormElement | null} */ (document.getElementById('nearby-notify'));
     if (!form) return;
     const URL_BASE = /** @type {string} */ (form.dataset.url);

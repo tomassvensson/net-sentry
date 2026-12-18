@@ -1,6 +1,7 @@
 /* Device table: click a status icon to pick a new status from a list; the choice saves at once.
  * The menu lives outside the table body, so the 30-second table refresh does not destroy it. */
 (() => {
+    'use strict';
     const menuElement = document.getElementById('status-menu');
     const bodyElement = document.getElementById('device-table-body');
     if (!menuElement || !bodyElement) return;

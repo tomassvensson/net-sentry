@@ -1,5 +1,6 @@
 /* Presence calendar: one row per week (local time, Monday first), coloured by presence state. */
 (() => {
+    'use strict';
     const foundRoot = document.getElementById('presence-calendar');
     if (!foundRoot) return;
     const root = foundRoot;  // not null inside the functions below, too

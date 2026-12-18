@@ -1,5 +1,6 @@
 /* The statistics page: presence, connection quality, Wi-Fi roaming, traffic and the scanner, across all devices. */
 (() => {
+    'use strict';
     const page = /** @type {HTMLElement | null} */ (document.querySelector('[data-statistics]'));
     if (!page) return;
     const root = page;  // not null from here on, also inside the functions below

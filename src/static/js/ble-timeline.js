@@ -17,6 +17,7 @@
  */
 /** What one address advertised, by field name (`name`, `vendor`, `type`, `power`, `companies`, ...). @typedef {Record<string, string | number | string[] | null>} BleRecord */
 (() => {
+    'use strict';
     const foundRoot = document.getElementById('ble-timeline');
     if (!foundRoot) return;
     const root = foundRoot;  // not null inside the functions below, too
