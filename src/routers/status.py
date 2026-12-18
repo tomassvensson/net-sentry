@@ -115,6 +115,8 @@ class RouterState:
     crc_exchange: int | None = None
     fec_errors: int | None = None
     errored_seconds: int | None = None
+    severe_seconds: int | None = None  # severely errored seconds, at your router
+    fec_exchange: int | None = None  # corrected errors counted at the exchange
     bytes_received: int | None = None
     bytes_sent: int | None = None
     used_down_bps: int | None = None
@@ -282,6 +284,8 @@ def _read_dsl(box: _Box, state: RouterState) -> None:
     state.crc_exchange = number(statistics.get("NewATUCCRCErrors"))
     state.fec_errors = number(statistics.get("NewFECErrors"))
     state.errored_seconds = number(statistics.get("NewErroredSecs"))
+    state.severe_seconds = number(statistics.get("NewSeverelyErroredSecs"))
+    state.fec_exchange = number(statistics.get("NewATUCFECErrors"))
 
 
 def _read_mappings(box: _Box, wan: str) -> list[PortMapping] | None:

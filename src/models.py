@@ -351,6 +351,8 @@ class LineSample(Base):
     crc_exchange: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     fec_errors: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     errored_seconds: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    severe_seconds: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    fec_exchange: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     used_down_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     used_up_bps: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # Upload by priority class; together they are used_up_bps. There is no such split for the download.

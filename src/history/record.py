@@ -186,6 +186,8 @@ def _line_sample(state: RouterState, router: str, at: datetime) -> LineSample:
         crc_exchange=state.crc_exchange,
         fec_errors=state.fec_errors,
         errored_seconds=state.errored_seconds,
+        severe_seconds=state.severe_seconds,
+        fec_exchange=state.fec_exchange,
         retrains=state.retrains,
         uptime=state.uptime,
         connection_uptime=state.connection_uptime,
