@@ -89,6 +89,7 @@ def store_state(session: Session, state: RouterState, now: datetime) -> None:
         if mac in stored:
             continue
         stored.add(mac)
+        traits = station.traits
         session.add(
             WifiSample(
                 mac_address=mac,
@@ -102,6 +103,11 @@ def store_state(session: Session, state: RouterState, now: datetime) -> None:
                 via=station.via,
                 ssid=station.ssid,
                 connected_seconds=station.connected_seconds,
+                standards=traits.standards if traits else None,
+                security=traits.security if traits else None,
+                width_mhz=traits.width_mhz if traits else None,
+                streams=traits.streams if traits else None,
+                features=traits.features if traits else None,
             )
         )
     for item in usage:

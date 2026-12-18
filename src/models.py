@@ -394,6 +394,11 @@ class WifiSample(Base):
     via: Mapped[str | None] = mapped_column(String(80), nullable=True)
     ssid: Mapped[str | None] = mapped_column(String(64), nullable=True)
     connected_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    standards: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    security: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    width_mhz: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    streams: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    features: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
     __table_args__ = (
         Index("ix_wifi_samples_mac_address_at", "mac_address", "at"),
