@@ -200,8 +200,8 @@ _RADIOS = (
 
 
 def _radios(session: Session, macs: list[str], at: datetime) -> None:
-    """A day of what each demo access point's radios report: busier in the evening, one channel change."""
-    newest = session.query(func.max(AccessPointSample.at)).filter(AccessPointSample.source == "demo").scalar()
+    """A day of what the demo access points' radios report: the first is the router's own, the others are scanned."""
+    newest = session.query(func.max(AccessPointSample.at)).filter(AccessPointSample.mac_address.in_(macs)).scalar()
     seen = max(newest or at - _WIFI_HISTORY, at - _WIFI_HISTORY)
     while seen < at:
         seen = min(seen + _WIFI_STEP, at)
@@ -212,7 +212,7 @@ def _radios(session: Session, macs: list[str], at: datetime) -> None:
                 session.add(
                     AccessPointSample(
                         mac_address=mac,
-                        source="demo",
+                        source="router" if index == 0 else "scan",
                         at=seen,
                         band=band,
                         channel=(11 if moved else channel) + index,
