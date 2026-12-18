@@ -17,7 +17,7 @@ from src.events.engine import evaluate_port_scan
 from src.events.facts import PortScanObservation
 from src.models import Device, VisibilityWindow
 from src.network_latency import ping_latency, record_ping
-from src.port_scanner import OpenPort, encode_open_ports, scan_host_ports
+from src.port_scanner import OpenPort, encode_open_ports, merge_open_ports, scan_host_ports
 
 FULL_TCP_PORTS = range(1, 65536)
 
@@ -78,22 +78,31 @@ class WebPortScan:
         targets: list[tuple[str, str]],
         settings: PortScanConfig,
         gap_seconds: int = 300,
+        merge: bool = False,
     ) -> None:
-        """Scan outside DB transactions, persisting each completed host separately."""
+        """Scan outside DB transactions, persisting each completed host separately.
+
+        ``merge`` keeps the ports found earlier next to the new ones; otherwise the new result replaces them.
+        """
         try:
             with ThreadPoolExecutor(max_workers=max(1, min(settings.host_workers, 8))) as pool:
-                list(pool.map(lambda target: self._scan(engine, target, settings, gap_seconds), targets))
+                list(pool.map(lambda target: self._scan(engine, target, settings, gap_seconds, merge=merge), targets))
         finally:
             with self._lock:
                 self._status["state"] = "completed" if not self._status["failed"] else "failed"
 
     def run_full(
-        self, engine: Engine, targets: list[tuple[str, str]], settings: PortScanConfig, gap_seconds: int = 300
+        self,
+        engine: Engine,
+        targets: list[tuple[str, str]],
+        settings: PortScanConfig,
+        gap_seconds: int = 300,
+        merge: bool = False,
     ) -> None:
         """Scan every TCP port of each device, one device after the other, reporting per-port progress."""
         try:
             for target in targets:
-                self._scan(engine, target, settings, gap_seconds, full=True)
+                self._scan(engine, target, settings, gap_seconds, full=True, merge=merge)
         finally:
             with self._lock:
                 self._status["state"] = "completed" if not self._status["failed"] else "failed"
@@ -121,7 +130,8 @@ class WebPortScan:
             self.reserve(len(targets))
         except RuntimeError:
             return  # The active job will finish first; requests remain durable.
-        self.run(engine, targets, settings, gap_seconds)
+        # Nobody was asked about these: never delete what is known.
+        self.run(engine, targets, settings, gap_seconds, merge=True)
 
     def _reachable(self, engine: Engine, mac: str, address: str, gap_seconds: int) -> bool:
         """A recent sighting is sufficient, including devices that block ICMP."""
@@ -149,6 +159,7 @@ class WebPortScan:
         settings: PortScanConfig,
         gap_seconds: int,
         full: bool = False,
+        merge: bool = False,
     ) -> None:
         mac, address = target
         failed = False
@@ -179,7 +190,8 @@ class WebPortScan:
                 if device is None:
                     raise ValueError("Device address changed during scan")
                 before = device.open_ports
-                device.open_ports = encode_open_ports(ports) if ports else ""
+                kept = merge_open_ports(before, ports) if merge else ports
+                device.open_ports = encode_open_ports(kept) if kept else ""
                 if full:
                     device.full_port_scan_at = datetime.now(UTC)
                 else:
@@ -193,7 +205,7 @@ class WebPortScan:
                 open_ports={port.port: port.service for port in ports},
                 probed=frozenset(FULL_TCP_PORTS if full else settings.ports),
                 before=before,
-                reliable=bool(ports) or not before,
+                reliable=(bool(ports) or not before) and not merge,  # a merge closes nothing
             )
             evaluate_port_scan(engine, observation, datetime.now(UTC))
         except Exception:

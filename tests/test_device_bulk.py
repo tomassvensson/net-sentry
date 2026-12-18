@@ -187,6 +187,18 @@ def test_port_scans_of_the_selection(client, monkeypatch) -> None:
     assert full_one.json()["total"] == 2  # the plain endpoint takes several devices too
 
 
+def test_bulk_port_scan_can_merge_into_the_known_ports(client, monkeypatch, engine) -> None:
+    from src.port_scanner import OpenPort
+    from src.web_port_scan import WebPortScan
+
+    monkeypatch.setattr("src.api._web_port_scan", WebPortScan())
+    with get_session(engine) as session:
+        session.query(Device).filter_by(mac_address=TV).one().open_ports = "80/http"
+    with patch("src.web_port_scan.scan_host_ports", return_value=[OpenPort(22, "ssh")]):
+        bulk(client, action="port_scan", macs=[TV], ports="merge")
+    assert [port["port"] for port in client.get(f"/api/v1/devices/{TV}").json()["open_ports"]] == [22, 80]
+
+
 def test_bluetooth_inspection_of_the_selection(client, monkeypatch) -> None:
     from src import ble_inspection
 

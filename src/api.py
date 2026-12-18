@@ -630,6 +630,10 @@ def start_port_scan(
     session: DbSession,
     mac_address: Annotated[list[str] | None, Query(description="Devices to scan; all devices when left out.")] = None,
     full: Annotated[bool, Query(description="Scan all 65,535 TCP ports of the given devices.")] = False,
+    mode: Annotated[
+        Literal["replace", "merge"],
+        Query(description="replace: the scan result replaces the stored ports; merge: keep the ports found earlier."),
+    ] = "replace",
     _user: AuthUser = None,
 ) -> dict[str, Any]:
     """Queue a scan of the given known devices, or of all devices with usable IPs.
@@ -644,11 +648,11 @@ def start_port_scan(
     devices = query.all()
     if mac_address and not devices:
         raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
-    return _queue_port_scan(session, devices, full, background_tasks)
+    return _queue_port_scan(session, devices, full, background_tasks, merge=mode == "merge")
 
 
 def _queue_port_scan(
-    session: Session, devices: list[Device], full: bool, background_tasks: BackgroundTasks
+    session: Session, devices: list[Device], full: bool, background_tasks: BackgroundTasks, merge: bool = False
 ) -> dict[str, Any]:
     """Reserve the one port-scan job for the devices with a usable IP address and start it after the response."""
     from src.config import load_config
@@ -666,7 +670,7 @@ def _queue_port_scan(
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if full:
-        background_tasks.add_task(_web_port_scan.run_full, _engine, targets, settings, config.scan.gap_seconds)
+        background_tasks.add_task(_web_port_scan.run_full, _engine, targets, settings, config.scan.gap_seconds, merge)
         return status
     requested_at = datetime.now(UTC)
     for device in scannable:
@@ -677,7 +681,7 @@ def _queue_port_scan(
     except Exception:
         _web_port_scan.cancel_reservation()
         raise
-    background_tasks.add_task(_web_port_scan.run, _engine, targets, settings, config.scan.gap_seconds)
+    background_tasks.add_task(_web_port_scan.run, _engine, targets, settings, config.scan.gap_seconds, merge)
     return status
 
 
@@ -1889,6 +1893,8 @@ class BulkRequest(BaseModel):
     filter: str | None = Field(default=None, max_length=2000)
     # Bluetooth inspection and allowing it: the operator owns the devices or may inspect them.
     confirmed: StrictBool = False
+    # Port scans: whether the result replaces the stored open ports or is added to them.
+    ports: Literal["replace", "merge"] = "replace"
 
 
 def _bulk_devices(session: Session, body: BulkRequest) -> list[Device]:
@@ -1988,7 +1994,9 @@ async def bulk_devices(
         return {"action": body.action, "count": len(targets), "skipped": len(devices) - len(targets), "job": status}
     if demo:
         raise HTTPException(403, "Port scans are disabled in the demo.")
-    status = _queue_port_scan(session, devices, body.action == "full_port_scan", background_tasks)
+    status = _queue_port_scan(
+        session, devices, body.action == "full_port_scan", background_tasks, merge=body.ports == "merge"
+    )
     return {"action": body.action, "count": status["total"], "skipped": len(devices) - status["total"], "job": status}
 
 

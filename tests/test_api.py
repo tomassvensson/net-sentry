@@ -509,7 +509,7 @@ def test_persisted_pending_scan_retries_after_restart(seeded_client, db_engine, 
     with get_session(db_engine) as session:
         device = session.query(Device).first()
         assert device.port_scan_requested_at is None
-        assert device.open_ports == "80/http"
+        assert device.open_ports == "22/ssh,80/http"  # nobody was asked, so nothing known is deleted
 
 
 def test_failed_pending_retry_preserves_request_and_cached_ports(seeded_client, db_engine):

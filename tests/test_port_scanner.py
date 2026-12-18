@@ -126,3 +126,16 @@ class TestScanHostPorts:
             result = scan_host_ports("192.168.1.1", ports=[22], timeout=0.1)
 
         assert result == []
+
+
+def test_merging_keeps_known_ports_and_takes_the_new_service_name() -> None:
+    from src.port_scanner import OpenPort, merge_open_ports
+
+    merged = merge_open_ports("80/http,8080/http-alt,22/ssh", [OpenPort(22, "openssh"), OpenPort(443, "https")])
+    assert [(port.port, port.service) for port in merged] == [
+        (22, "openssh"),
+        (80, "http"),
+        (443, "https"),
+        (8080, "http-alt"),
+    ]
+    assert merge_open_ports(None, []) == []
