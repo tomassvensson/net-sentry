@@ -406,6 +406,35 @@ class WifiSample(Base):
     )
 
 
+class AccessPointSample(Base):
+    """One radio of an access point as the router or a Wi-Fi scan saw it: what it supports and how busy it is.
+
+    A FRITZ!Box and its repeaters report each of their radios (``source`` "router", one row per band); the scan of
+    nearby networks reports one row per BSSID (``source`` "scan"). Rows are written when something changed or now
+    and then, not on every poll (see ``src/ap_samples.py``).
+    """
+
+    __tablename__ = "ap_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    mac_address: Mapped[str] = mapped_column(String(17), nullable=False)
+    source: Mapped[str] = mapped_column(String(8), nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    band: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    channel: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    width_mhz: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    standards: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    security: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    features: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    streams: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    signal_dbm: Mapped[int | None] = mapped_column(Integer, nullable=True)  # scans only
+    noise_dbm: Mapped[int | None] = mapped_column(Integer, nullable=True)  # router radios only
+    utilization_percent: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    stations: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    __table_args__ = (Index("ix_ap_samples_mac_address_at", "mac_address", "at"),)
+
+
 class RouterLatencySample(Base):
     """A router's own latency measurement to a device (FRITZ!Box mesh ``rt_latency``), at the router's time.
 
