@@ -37,7 +37,7 @@ if TYPE_CHECKING:
 # Skip entire module when playwright is not installed
 pytest.importorskip("playwright", reason="playwright is not installed — skipping E2E tests")
 
-from playwright.sync_api import Page, expect, sync_playwright  # noqa: E402  # type: ignore[import]
+from playwright.sync_api import Page, expect, sync_playwright  # type: ignore[import]
 
 
 @pytest.mark.e2e
@@ -479,7 +479,7 @@ def test_table_refresh_error_has_context_and_recovers(page: Page, base_url: str,
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
 @pytest.mark.parametrize(
-    "operation,button,status,method,path",
+    ("operation", "button", "status", "method", "path"),
     [
         ("Save device notes", "Save", "notes-status", "PATCH", "notes"),
         ("Upload device photo", "Upload", "photo-status", "POST", "photo"),

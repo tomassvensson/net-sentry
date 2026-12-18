@@ -118,7 +118,7 @@ class TestPresenceMonitorTransitions:
         with get_session(in_memory_engine) as session:
             _add_device(session, "AA:BB:CC:DD:EE:01", "phone.local")
             _add_window(session, "AA:BB:CC:DD:EE:01", t0 - timedelta(minutes=1), t0)
-            # Baseline: present
+            # The device starts out present
             monitor.check(session, gap_seconds=300, now=t0)
 
             # Device disappears

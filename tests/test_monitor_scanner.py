@@ -48,7 +48,7 @@ class TestIsScapyAvailable:
         assert is_scapy_available() is False
 
 
-@pytest.fixture()
+@pytest.fixture
 def _usable_interface():
     with patch("src.monitor_scanner._interface_problem", return_value=None):
         yield
@@ -268,7 +268,7 @@ class TestInterfaceProblem:
         capture.assert_not_called()
 
 
-@pytest.fixture()
+@pytest.fixture
 def _linux_monitor_platform():
     with patch("src.monitor_scanner.platform.system", return_value="Linux"):
         yield
@@ -410,7 +410,7 @@ class TestWindowsMonitorMode:
             assert "raw 802.11 support is disabled" in _windows_interface_problem("Wi-Fi 2")
         run.assert_not_called()
 
-    @pytest.mark.parametrize("mode,expected", [("monitor\r\n", None), ("managed", "not in monitor mode")])
+    @pytest.mark.parametrize(("mode", "expected"), [("monitor\r\n", None), ("managed", "not in monitor mode")])
     def test_checks_prepared_adapter_without_changing_its_mode(self, mode, expected) -> None:
         from src.monitor_scanner import _windows_interface_problem
 
@@ -444,7 +444,7 @@ class TestWindowsMonitorMode:
         ):
             assert "adapter name" in _windows_interface_problem("Wi-Fi 2")
 
-    @pytest.mark.parametrize("system,monitor", [("Windows", True), ("Linux", None)])
+    @pytest.mark.parametrize(("system", "monitor"), [("Windows", True), ("Linux", None)])
     def test_requests_raw_monitor_capture_on_windows(self, system, monitor) -> None:
         pytest.importorskip("scapy")
         from src.monitor_scanner import _capture_frames

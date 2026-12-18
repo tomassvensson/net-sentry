@@ -103,7 +103,7 @@ def test_webhook_and_mqtt_delivery():
     assert single.call_args.args[0] == "net-sentry/notifications"
 
 
-@pytest.fixture()
+@pytest.fixture
 def engine():
     eng = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(eng)
@@ -138,7 +138,7 @@ def test_deliver_pending_sends_once_and_skips_old(engine):
     assert deliveries == ["ntfy:t1: sent (HTTP 200)", "skipped: too old when the notifier ran", "toast only"]
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(engine):
     def _override() -> Generator[Session]:
         with get_session(engine) as session:

@@ -88,7 +88,7 @@ class TestScanBleDevices:
             def __init__(self, **_kwargs: object) -> None:
                 pass
 
-            async def discover(self, timeout: float, **_kwargs: object):  # type: ignore[override]
+            async def discover(self, timeout: float, **_kwargs: object):  # type: ignore[override]  # noqa: ASYNC109
                 assert timeout == pytest.approx(3.0)
                 return {"AA:BB:CC:DD:EE:FF": (outer_self.FakeBleDevice("AA:BB:CC:DD:EE:FF", "Sensor"), None)}
 
@@ -124,7 +124,7 @@ class TestBleScanningMode:
             def __init__(self, **kwargs: object) -> None:
                 seen.update(kwargs)
 
-            async def discover(self, timeout: float, **_kwargs: object) -> dict[str, object]:
+            async def discover(self, timeout: float, **_kwargs: object) -> dict[str, object]:  # noqa: ASYNC109
                 return {}
 
         with (
@@ -160,7 +160,7 @@ class TestBleScanningMode:
             def __init__(self, **_kwargs: object) -> None:
                 pass
 
-            async def discover(self, timeout: float, return_adv: bool = False) -> dict[str, object]:
+            async def discover(self, timeout: float, return_adv: bool = False) -> dict[str, object]:  # noqa: ASYNC109
                 assert return_adv is True
                 return {device.address: (device, advertisement)}
 

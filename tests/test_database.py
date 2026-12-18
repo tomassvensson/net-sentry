@@ -92,7 +92,7 @@ class TestDeviceModel:
             session.add(d1)
             session.flush()
 
-        with pytest.raises(IntegrityError), get_session(in_memory_engine) as session:
+        with pytest.raises(IntegrityError), get_session(in_memory_engine) as session:  # noqa: PT012  # the error comes from the flush inside the session
             d2 = Device(mac_address="AA:BB:CC:DD:EE:FF", device_type="bluetooth")
             session.add(d2)
             session.flush()

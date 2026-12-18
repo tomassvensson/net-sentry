@@ -23,7 +23,7 @@ _GLOBAL_MAC = "B8:27:EB:01:02:05"  # 0xB8 & 0x02 == 0 → globally-administered
 _RAND_MAC = "02:BB:CC:DD:EE:02"  # locally-administered bit set (0x02 & 0x02 != 0)
 
 
-@pytest.fixture()
+@pytest.fixture
 def engine():
     eng = create_engine(
         "sqlite:///:memory:",
@@ -37,7 +37,7 @@ def engine():
         eng.dispose()
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(engine):
     def _override() -> Generator[Session]:
         with get_session(engine) as session:

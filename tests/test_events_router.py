@@ -74,7 +74,7 @@ class World:
             return session.query(Notification).order_by(Notification.id.desc()).first()
 
 
-@pytest.fixture()
+@pytest.fixture
 def world(in_memory_engine) -> World:
     return World(in_memory_engine)
 
@@ -549,10 +549,10 @@ class FakeBox:
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:  # noqa: N802 - name required by http.server
+            def do_GET(self) -> None:
                 self.reply(*fake.get(self.path.partition("?")[0]))
 
-            def do_POST(self) -> None:  # noqa: N802 - name required by http.server
+            def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"])).decode()
                 self.reply(*fake.post(self.headers["SOAPAction"].strip('"'), body))
 
@@ -666,7 +666,7 @@ class FakeBox:
         return answers.get((service, action))
 
 
-@pytest.fixture()
+@pytest.fixture
 def fake_box() -> Generator[FakeBox]:
     fake = FakeBox()
     yield fake

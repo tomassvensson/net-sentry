@@ -46,7 +46,7 @@ def _offline() -> Generator[None]:
         yield
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(in_memory_engine: Engine) -> Generator[TestClient]:
     def database():
         with get_session(in_memory_engine) as session:

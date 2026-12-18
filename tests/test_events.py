@@ -117,7 +117,7 @@ class World:
             return session.query(Notification).order_by(Notification.id.desc()).first()
 
 
-@pytest.fixture()
+@pytest.fixture
 def world(in_memory_engine) -> World:
     return World(in_memory_engine)
 
@@ -863,7 +863,7 @@ def test_all_nine_through_the_real_cycle_to_a_fake_ntfy_server(world) -> None:
     received: list[dict[str, Any]] = []
 
     class Handler(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:  # noqa: N802 - name required by http.server
+        def do_POST(self) -> None:
             received.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
             self.send_response(200)
             self.send_header("Content-Length", "0")
@@ -962,7 +962,7 @@ def test_all_nine_through_the_real_cycle_to_a_fake_ntfy_server(world) -> None:
 
 
 # -- API and page ----------------------------------------------------------------------------------------------
-@pytest.fixture()
+@pytest.fixture
 def client(in_memory_engine) -> Generator[TestClient]:
     def database():
         with get_session(in_memory_engine) as session:

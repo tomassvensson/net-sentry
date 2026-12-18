@@ -160,7 +160,7 @@ def test_ping_history_config(tmp_path) -> None:
     path.write_text("ping_history:\n  days: 7\n")
     assert load_config(str(path)).ping_history.days == 7
     path.write_text("ping_history:\n  days: -1\n")
-    with pytest.raises(ValueError, match="ping_history.days"):
+    with pytest.raises(ValueError, match=r"ping_history.days"):
         load_config(str(path))
 
 

@@ -49,7 +49,7 @@ def test_missing_password_env_gives_empty_password(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "router,message",
+    ("router", "message"),
     [
         (RouterConfig(type="openwrt", url="http://192.168.1.1"), "type must be one of"),
         (RouterConfig(type="fritzbox", url="ftp://fritz.box"), "http:// or https://"),
@@ -64,7 +64,7 @@ def test_invalid_routers_are_rejected(router, message):
 
 
 @pytest.mark.parametrize(
-    "changes,message",
+    ("changes", "message"),
     [
         ({"timeout_seconds": 0}, "timeout_seconds"),
         ({"max_workers": 0}, "max_workers"),

@@ -38,7 +38,7 @@ def test_default_quick_scan_includes_identifying_ports():
 
 
 @pytest.mark.parametrize(
-    "ttl,family,detail",
+    ("ttl", "family", "detail"),
     [
         (64, "Linux/Android/Apple", "ping reply TTL 64"),
         (63, "Linux/Android/Apple", "ping reply TTL 63, 1 router hop away"),
@@ -68,7 +68,7 @@ def test_invalid_ttl(ttl):
 
 
 @pytest.mark.parametrize(
-    "model,expected",
+    ("model", "expected"),
     [
         ("iPhone15,2", ("iPhone", "iOS", "mobile")),
         ("iPad13,4", ("iPad", "iPadOS", "tablet")),
@@ -105,7 +105,7 @@ def test_mdns_evidence_from_services_only():
 
 
 @pytest.mark.parametrize(
-    "fqdn,expected_name,expected_detail",
+    ("fqdn", "expected_name", "expected_detail"),
     [
         ("pixel-7.fritz.box.", "pixel-7", "pixel-7.fritz.box"),
         ("DESKTOP-4KQ2", "DESKTOP-4KQ2", None),

@@ -9,7 +9,7 @@ from src.database import purge_old_windows
 from src.models import Base, VisibilityWindow
 
 
-@pytest.fixture()
+@pytest.fixture
 def engine():
     """Create a fresh in-memory SQLite engine with schema applied."""
     db_engine = create_engine("sqlite:///:memory:", echo=False)

@@ -39,7 +39,7 @@ def reset_api_rate_limits():
     limiter.reset()
 
 
-@pytest.fixture()
+@pytest.fixture
 def engine(tmp_path):
     # A file, not one shared in-memory connection: port scans write from several threads at once.
     made = create_engine(f"sqlite:///{tmp_path / 'bulk.db'}", connect_args={"check_same_thread": False})
@@ -56,7 +56,7 @@ def engine(tmp_path):
     made.dispose()
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(engine) -> Generator[TestClient]:
     def _override_get_db() -> Generator[Session]:
         with get_session(engine) as session:
@@ -237,7 +237,7 @@ def test_inspection_job_keeps_going_after_a_failure(monkeypatch) -> None:
         job.start([("A", "a"), ("B", "b"), ("C", "c")])
         with pytest.raises(ble_inspection.InspectionBusyError):
             job.start([("D", "d")])
-        while job.status()["state"] == "running":
+        while job.status()["state"] == "running":  # noqa: ASYNC110  # yield so the job tasks run; there is no event to wait on
             await asyncio.sleep(0)
 
     asyncio.run(run())

@@ -77,7 +77,7 @@ def _dispose_sqlite_engines() -> Generator[None]:
         engine.dispose()
 
 
-@pytest.fixture()
+@pytest.fixture
 def in_memory_engine():
     """Create a fresh in-memory SQLite engine with all tables."""
     engine = create_engine(
@@ -93,7 +93,7 @@ def in_memory_engine():
         engine.dispose()
 
 
-@pytest.fixture()
+@pytest.fixture
 def db_session(in_memory_engine) -> Generator[Session]:
     """Yield a database session backed by the in-memory engine."""
     from src.database import get_session
@@ -107,7 +107,7 @@ def db_session(in_memory_engine) -> Generator[Session]:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture()
+@pytest.fixture
 def mock_wifi_networks() -> list[WifiNetwork]:
     """Return a deterministic list of mock WiFi network objects."""
     return [
@@ -140,7 +140,7 @@ def mock_wifi_networks() -> list[WifiNetwork]:
     ]
 
 
-@pytest.fixture()
+@pytest.fixture
 def mock_bluetooth_devices() -> list[BluetoothDevice]:
     """Return a deterministic list of mock Bluetooth device objects."""
     return [
@@ -165,7 +165,7 @@ def mock_bluetooth_devices() -> list[BluetoothDevice]:
     ]
 
 
-@pytest.fixture()
+@pytest.fixture
 def mock_arp_devices() -> list[NetworkDevice]:
     """Return a deterministic list of mock ARP-discovered network devices."""
     return [
@@ -192,7 +192,7 @@ def mock_arp_devices() -> list[NetworkDevice]:
     ]
 
 
-@pytest.fixture()
+@pytest.fixture
 def seeded_device(db_session: Session) -> Device:
     """Insert a single known Device + VisibilityWindow and return the Device."""
     device = Device(

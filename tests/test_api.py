@@ -24,7 +24,7 @@ def reset_api_rate_limits():
     limiter.reset()
 
 
-@pytest.fixture()
+@pytest.fixture
 def db_engine():
     """Create an in-memory database engine for testing."""
     engine = create_engine(
@@ -40,7 +40,7 @@ def db_engine():
         engine.dispose()
 
 
-@pytest.fixture()
+@pytest.fixture
 def client(db_engine):
     """Create a test client with dependency override."""
 
@@ -56,7 +56,7 @@ def client(db_engine):
     set_engine(None)
 
 
-@pytest.fixture()
+@pytest.fixture
 def seeded_client(db_engine):
     """Create a test client with seeded data."""
     now = datetime.now(UTC)
@@ -421,7 +421,7 @@ class TestWebPortScan:
 
 
 @pytest.mark.parametrize(
-    "rtt,bound,text,detail_text",
+    ("rtt", "bound", "text", "detail_text"),
     [
         (3.2, False, "3.2 ms", "3.2 ms"),
         (59.5, False, "60 ms", "59.5 ms"),
@@ -532,7 +532,7 @@ def test_failed_pending_retry_preserves_request_and_cached_ports(seeded_client, 
 
 
 @pytest.mark.parametrize(
-    "attempts,replies,loss,text",
+    ("attempts", "replies", "loss", "text"),
     [
         (20, 18, 10.0, "18/20 pings"),
         (4, 0, 100.0, "0/4 pings"),
@@ -559,7 +559,7 @@ def test_ping_reply_statistics_in_ui_and_api(seeded_client, db_engine, attempts,
     assert data["ping_loss_percent"] == loss
 
 
-@pytest.mark.parametrize("attempts,replies,loss", [(10, 8, 20.0), (3, 0, 100.0), (0, 0, None)])
+@pytest.mark.parametrize(("attempts", "replies", "loss"), [(10, 8, 20.0), (3, 0, 100.0), (0, 0, None)])
 def test_visibility_window_ping_loss_in_details_fragment_and_export(seeded_client, db_engine, attempts, replies, loss):
     with get_session(db_engine) as session:
         device = session.query(Device).first()
@@ -672,7 +672,7 @@ def test_ping_loss_sort_is_global_and_unknown_values_are_last(seeded_client, db_
         first = seeded_client.get(f"{prefix}sort=ping_loss&order={order}&page=1").text
         second = seeded_client.get(f"{prefix}sort=ping_loss&order={order}&page=2").text
         assert re.findall(r"<code>([^<]+)</code>", first) == expected[:50]
-        assert re.findall(r"<code>([^<]+)</code>", second) == expected[50:] + ["AA:BB:CC:DD:EE:FF"]
+        assert re.findall(r"<code>([^<]+)</code>", second) == [*expected[50:], "AA:BB:CC:DD:EE:FF"]
         assert f"sort=ping_loss&amp;order={order}" in first
     assert seeded_client.get("/?sort=invalid").status_code == 422
 
@@ -740,7 +740,7 @@ def test_window_loss_has_its_own_sortable_column(seeded_client, db_engine):
 
 
 @pytest.mark.parametrize(
-    "column,asc,desc",
+    ("column", "asc", "desc"),
     [
         ("mac", [0, 1, 2], [2, 1, 0]),
         ("type", [1, 2, 0], [0, 2, 1]),
@@ -833,7 +833,8 @@ def test_ip_column_sorts_numerically_with_missing_addresses_last(client, db_engi
         html = client.get(f"{prefix}sort=ip&order={order}").text
         assert re.findall(r"<code>02:00:00:00:00:(\w\w)</code>", html) == [f"{i:02X}" for i in expected]
         cells = [
-            re.sub(r"<[^>]+>", "", c).strip() for c in re.findall(r'<td class="device-ip"[^>]*>(.*?)</td>', html, re.S)
+            re.sub(r"<[^>]+>", "", c).strip()
+            for c in re.findall(r'<td class="device-ip"[^>]*>(.*?)</td>', html, re.DOTALL)
         ]
         assert cells == [(ips[i] or "-").replace("<", "&lt;").replace(">", "&gt;") for i in expected]
 
@@ -855,7 +856,7 @@ def test_all_main_table_headers_offer_sort_links(client):
     import re
 
     html = client.get("/").text
-    headers = re.search(r"<thead>(.*?)</thead>", html, re.S)[1]
+    headers = re.search(r"<thead>(.*?)</thead>", html, re.DOTALL)[1]
     assert len(re.findall(r'class="sort-link"', headers)) == 14
 
 

@@ -46,7 +46,9 @@ def test_probe_metadata_and_explicit_wps_fields():
     assert not result["ap_evidence"]
 
 
-@pytest.mark.parametrize("direction,is_ap,bssid", [(1, False, "00:11:22:33:44:55"), (2, True, "00:22:33:44:55:66")])
+@pytest.mark.parametrize(
+    ("direction", "is_ap", "bssid"), [(1, False, "00:11:22:33:44:55"), (2, True, "00:22:33:44:55:66")]
+)
 def test_data_frame_role_and_bssid(direction, is_ap, bssid):
     packet = scapy.RadioTap() / scapy.Dot11(
         type=2, FCfield=direction | 8, addr1="00:11:22:33:44:55", addr2="00:22:33:44:55:66", addr3="00:33:44:55:66:77"

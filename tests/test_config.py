@@ -434,7 +434,7 @@ class TestJwtSecretPrivacy:
         path = tmp_path / "config.yaml"
         original = f'api:\n  auth_enabled: true\n  jwt_secret: "{configured_key}"\n'
         path.write_text(original, encoding="utf-8")
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="bcrypt-hashed api_users"):
             load_config(str(path))
         assert path.read_text(encoding="utf-8") == original
         assert list(tmp_path.iterdir()) == [path]

@@ -50,7 +50,7 @@ def _question(query: bytes) -> str:
     return name
 
 
-@pytest.fixture()
+@pytest.fixture
 def responder() -> Generator[Callable[[Callable[[bytes], bytes | None]], int]]:
     """A UDP server on 127.0.0.1 answering with the given handler; yields a starter returning the port."""
     sockets: list[socket.socket] = []
@@ -87,7 +87,7 @@ def test_build_query_layout():
     packet = build_query("7.2.0.192.in-addr.arpa", TYPE_PTR, 0x1234)
     assert packet[:4] == b"\x12\x34\x01\x00"
     assert packet.endswith(b"\x00\x00\x0c\x00\x01")
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Invalid DNS label"):
         build_query("bad..name", TYPE_PTR, 1)
 
 

@@ -17,7 +17,7 @@ from src.database import get_session
 from src.models import Base, Device
 
 
-@pytest.fixture()
+@pytest.fixture
 def authenticated_client(tmp_path) -> Generator[TestClient]:
     """Create a fully configured authenticated app with isolated storage."""
     engine = create_engine(

@@ -151,7 +151,6 @@ class TestQuerySnmpDevice:
     def test_returns_none_when_pysnmp_missing(self, monkeypatch):
         """query_snmp_device returns None gracefully when pysnmp is not installed."""
         # The import-guard path is exercised indirectly by the is_available tests.
-        pass
 
 
 # ---------------------------------------------------------------------------
@@ -168,7 +167,7 @@ class TestScanSnmpDevices:
 
         def fake_query(ip, **kwargs):
             call_count.append(ip)
-            return None  # No device responds
+            return  # No device responds
 
         with patch("src.snmp_scanner.query_snmp_device", side_effect=fake_query):
             result = scan_snmp_devices(

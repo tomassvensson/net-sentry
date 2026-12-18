@@ -11,7 +11,7 @@ from src.models import Base, Device
 from src.network_discovery import NetworkDevice
 
 
-@pytest.fixture()
+@pytest.fixture
 def db_session():
     engine = create_engine("sqlite:///:memory:")
     Base.metadata.create_all(engine)
