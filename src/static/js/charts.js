@@ -346,7 +346,7 @@
                     }
                     run = [];
                 };
-                values.forEach((value, index) => { if (value === null) flush(); else run.push(index); });
+                values.forEach((/** @type {number | null} */ value, index) => { if (value === null) flush(); else run.push(index); });
                 flush();
             });
         }
