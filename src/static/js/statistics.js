@@ -1,6 +1,7 @@
 /* The statistics page: presence, connection quality, Wi-Fi roaming, traffic and the scanner, across all devices. */
 (() => {
     'use strict';
+    const {el} = window.NetSentryDom;
     const page = /** @type {HTMLElement | null} */ (document.querySelector('[data-statistics]'));
     if (!page) return;
     const root = page;  // not null from here on, also inside the functions below
@@ -44,20 +45,9 @@
     /** @type {PresenceStats | null} */
     let presenceData = null;
 
-    /**
-     * @template {keyof HTMLElementTagNameMap} K
-     * @param {K} tag
-     * @param {string} [text]
-     * @returns {HTMLElementTagNameMap[K]}
-     */
-    function element(tag, text) {
-        const node = document.createElement(tag);
-        if (text !== undefined) node.textContent = text;
-        return node;
-    }
     /** @param {DeviceRef} device */
     function link(device) {
-        const anchor = element('a', device.name);  // names come from devices: text only
+        const anchor = el('a', null, device.name);  // names come from devices: text only
         anchor.href = '/devices/' + encodeURIComponent(device.mac_address);
         return anchor;
     }
