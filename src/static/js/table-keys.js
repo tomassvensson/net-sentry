@@ -34,14 +34,33 @@
     }
     const blocked = () => Boolean(document.querySelector('dialog[open]')) || !document.getElementById('status-menu')?.hidden;
 
-    /** @param {number} step */
+    /** @param {Element} row */
+    function onScreen(row) {
+        const box = row.getBoundingClientRect();
+        return box.bottom > 0 && box.top < window.innerHeight;
+    }
+
+    /**
+     * Select the neighbour of the highlighted row. Without a highlight, start from the first (or last) row that is on
+     * screen, so a table scrolled out of view leaves the arrow keys to scroll the page.
+     * @param {number} step
+     * @returns {boolean} whether a row was selected
+     */
     function move(step) {
         const list = rows();
-        if (!list.length) return;
+        if (!list.length) return false;
         const index = list.findIndex(row => macOf(row) === selectedMac);
-        const next = list[index < 0 ? (step > 0 ? 0 : list.length - 1) : Math.max(0, Math.min(list.length - 1, index + step))];
+        let next;
+        if (index < 0) {
+            const visible = list.filter(onScreen);
+            if (!visible.length) return false;
+            next = step > 0 ? visible[0] : visible[visible.length - 1];
+        } else {
+            next = list[Math.max(0, Math.min(list.length - 1, index + step))];
+        }
         selectedMac = macOf(next);
         mark(true);
+        return true;
     }
 
     document.addEventListener('keydown', event => {
@@ -49,8 +68,8 @@
         const key = event.key;
         if (key === 'ArrowDown' || key === 'ArrowUp') {
             if (interactive(event.target) || !rows().length) return;
+            if (!move(key === 'ArrowDown' ? 1 : -1)) return;
             event.preventDefault();
-            move(key === 'ArrowDown' ? 1 : -1);
             // The table is being used by keyboard: hold back refreshes, like while the pointer is over it.
             document.dispatchEvent(new CustomEvent('ns-table-keyboard'));
             return;
