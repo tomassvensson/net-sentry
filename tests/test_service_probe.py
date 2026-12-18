@@ -17,6 +17,7 @@ from cryptography.x509.oid import NameOID
 
 from src.service_probe import (
     ServiceInfo,
+    _tls_context,
     classify,
     clean,
     parse_ntlm_challenge,
@@ -341,3 +342,7 @@ def test_the_session_setup_carries_an_ntlm_negotiate_without_credentials() -> No
 
 def test_a_truncated_smb_reply_is_not_smb_instead_of_raising() -> None:
     assert parse_smb_negotiate(b"\x00\x00\x00\x44\xfeSMB" + bytes(64)) is None
+
+
+def test_tls_rejects_legacy_protocol_versions() -> None:
+    assert _tls_context().minimum_version >= ssl.TLSVersion.TLSv1_2
