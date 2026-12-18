@@ -1,33 +1,70 @@
 /* A small SVG chart module: line, bar, stacked area and period charts.
  * Every chart has a crosshair tooltip (pointer and arrow keys), a legend for two or more series and a table. */
+/** @typedef {'bits' | 'kbit' | 'bytes' | 'db' | 'dbm' | 'ms' | 'seconds' | 'raw' | 'percent' | 'count'} ChartFormat */
+/** @typedef {{name: string, color: string, dashed?: boolean}} ChartLegendEntry */
+/** @typedef {ChartLegendEntry & {values: (number | null)[]}} ChartSeries */
+/** @typedef {{title: string, note?: string, empty?: string, legend?: ChartLegendEntry[]}} ChartFrameSpec */
+/** @typedef {ChartFrameSpec & {kind?: 'line' | 'bar' | 'stack', format: ChartFormat, times: string[], series: ChartSeries[], zero?: boolean, shade?: boolean[]}} ChartSeriesSpec */
+/** @typedef {[start: string, end: string, kind?: string, color?: string]} ChartSpan */
+/** @typedef {{label: string, hint: string, color: string, kind: string, spans: ChartSpan[]}} ChartPeriodRow */
+/** @typedef {ChartFrameSpec & {start: string, end: string, rows: ChartPeriodRow[], columns?: string[]}} ChartPeriodsSpec */
+/** @typedef {ChartFrameSpec & {format: ChartFormat, values: (number | null)[][], rows: string[], columns: string[], color?: string, unit?: string}} ChartHeatmapSpec */
+/** @typedef {{x: number | null, y: number | null, size?: number, label?: string}} ChartPointInput */
+/** @typedef {{x: number, y: number, size?: number, label?: string}} ChartPoint */
+/** @typedef {ChartFrameSpec & {points: ChartPointInput[], x: {format: ChartFormat, label: string}, y: {format: ChartFormat, label: string, zero?: boolean}, color?: string, sizeLabel?: string}} ChartScatterSpec */
+/** @typedef {HTMLElement & {stopChart?: (() => void) | null}} ChartHost */
+/** @typedef {{name: string, value: string, color?: string, dashed?: boolean}} ChartTipLine */
+
 (() => {
     const NS = 'http://www.w3.org/2000/svg';
     const HEIGHT = 190;
     const PAD = {top: 10, right: 12, bottom: 24, left: 62};
 
+    /**
+     * @template {keyof HTMLElementTagNameMap} K
+     * @param {K} tag
+     * @param {string} [className]
+     * @param {string} [text]
+     * @returns {HTMLElementTagNameMap[K]}
+     */
     function html(tag, className, text) {
         const node = document.createElement(tag);
         if (className) node.className = className;
         if (text !== undefined) node.textContent = text;
         return node;
     }
+    /** An SVG element whose attributes may be given as numbers (the browser turns them into text). */
+    /** @typedef {SVGElement & {setAttribute(name: string, value: string | number): void}} SvgNode */
+    /**
+     * @param {string} tag
+     * @param {Record<string, string | number>} [attributes]
+     * @param {Element | null} [parent]
+     * @returns {SvgNode}
+     */
     function svg(tag, attributes = {}, parent = null) {
-        const node = document.createElementNS(NS, tag);
+        const node = /** @type {SvgNode} */ (document.createElementNS(NS, tag));
         Object.entries(attributes).forEach(([key, value]) => node.setAttribute(key, value));
         if (parent) parent.append(node);
         return node;
     }
+    /** @param {number} value */
     function number(value) {
         const size = Math.abs(value);
         const digits = size >= 20 ? 0 : size >= 1 ? 1 : size === 0 ? 0 : 2;
         return String(Number(value.toFixed(digits)));
     }
+    /**
+     * @param {number} value
+     * @param {string[]} units
+     * @param {number} [unitStep]
+     */
     function scaled(value, units, unitStep = 1000) {
         let index = 0;
         let shown = value;
         while (Math.abs(shown) >= unitStep && index < units.length - 1) { shown /= unitStep; index++; }
         return number(shown) + ' ' + units[index];
     }
+    /** @type {Record<ChartFormat, (value: number) => string>} */
     const formats = {
         bits: value => scaled(value, ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s']),
         kbit: value => scaled(value, ['kbit/s', 'Mbit/s', 'Gbit/s']),
@@ -40,6 +77,7 @@
         percent: value => number(value) + ' %',
         count: value => scaled(value, ['', 'k', 'M', 'G']).trim(),
     };
+    /** @param {number} seconds */
     function duration(seconds) {
         const minutes = Math.round(seconds / 60);
         if (minutes < 1) return '<1 min';
@@ -48,14 +86,24 @@
         if (hours < 48) return hours + ' h' + (minutes % 60 ? ' ' + minutes % 60 + ' min' : '');
         return Math.floor(hours / 24) + ' d' + (hours % 24 ? ' ' + hours % 24 + ' h' : '');
     }
+    /**
+     * @param {string | number} time
+     * @param {boolean} [long]
+     */
     function when(time, long = true) {
         const date = new Date(time);
         return window.NetSentryTime ? window.NetSentryTime.format(date, long ? 'weekday' : 'short') : date.toISOString();
     }
+    /**
+     * @param {number} low
+     * @param {number} high
+     * @param {boolean} whole
+     */
     function ticks(low, high, whole) {
         const raw = Math.max((high - low) / 4 || 1, whole ? 1 : 0);
         const power = 10 ** Math.floor(Math.log10(raw));
-        const step = [1, 2, 5, 10].find(factor => factor * power >= raw) * power;
+        const step = /** @type {number} */ ([1, 2, 5, 10].find(factor => factor * power >= raw)) * power;  // 10 * power is always >= raw
+        /** @type {number[]} */
         const result = [];
         for (let index = Math.floor(low / step); result.length < 12; index++) {
             result.push(index * step);
@@ -64,6 +112,14 @@
         if (result.length < 2) result.push(result[0] + step);
         return result;
     }
+    /**
+     * @param {Element} root
+     * @param {number} start
+     * @param {number} end
+     * @param {(time: number) => number} x
+     * @param {number} bottom
+     * @param {number} width
+     */
     function timeAxis(root, start, end, x, bottom, width) {
         const span = end - start;
         const count = Math.max(2, Math.min(7, Math.floor(width / 125)));
@@ -90,6 +146,10 @@
         }
     }
 
+    /**
+     * @param {HTMLElement} host
+     * @param {ChartFrameSpec & {series?: ChartLegendEntry[]}} spec
+     */
     function frame(host, spec) {
         host.replaceChildren();
         host.classList.add('chart');
@@ -111,6 +171,12 @@
         host.append(plot);
         return plot;
     }
+    /**
+     * @param {HTMLElement} host
+     * @param {string[]} headings
+     * @param {() => string[][]} rows
+     * @param {boolean} open
+     */
     function tableView(host, headings, rows, open) {
         const details = html('details', 'chart-table');
         details.append(html('summary', '', 'Show as table'));
@@ -123,7 +189,7 @@
             const head = html('tr');
             headings.forEach(text => head.append(html('th', '', text)));
             table.append(html('thead'), html('tbody'));
-            table.tHead.append(head);
+            /** @type {HTMLTableSectionElement} */ (table.tHead).append(head);
             rows().forEach(row => {
                 const line = html('tr');
                 row.forEach(text => line.append(html('td', '', text)));
@@ -136,7 +202,15 @@
         host.append(details);
         if (open) { details.open = true; fill(); }
     }
+    /**
+     * @param {HTMLElement} plot
+     * @param {number} left
+     * @param {number} top
+     * @param {string} title
+     * @param {ChartTipLine[]} lines
+     */
     function tooltip(plot, left, top, title, lines) {
+        /** @type {HTMLElement | null} */
         let tip = plot.querySelector('.chart-tip');
         if (!tip) {
             tip = html('div', 'chart-tip');
@@ -160,10 +234,15 @@
         tip.style.left = Math.max(0, Math.min(room, beside)) + 'px';
         tip.style.top = top + 'px';
     }
+    /** @param {HTMLElement} plot */
     function hideTip(plot) {
-        const tip = plot.querySelector('.chart-tip');
+        const tip = /** @type {HTMLElement | null} */ (plot.querySelector('.chart-tip'));
         if (tip) tip.hidden = true;
     }
+    /**
+     * @param {HTMLElement} plot
+     * @param {(width: number) => void} draw
+     */
     function observe(plot, draw) {
         let width = 0;
         const redraw = () => {
@@ -176,6 +255,11 @@
         return () => observer.disconnect();
     }
 
+    /**
+     * @param {HTMLElement} plot
+     * @param {ChartSeriesSpec} spec
+     * @param {number} width
+     */
     function drawSeries(plot, spec, width) {
         const times = spec.times.map(time => Date.parse(time));
         const step = times.length > 1 ? times[1] - times[0] : 3600000;
@@ -183,6 +267,7 @@
         const stacked = spec.kind === 'stack';
         const start = times[0];
         const end = times[times.length - 1] + (bars ? step : 0);
+        /** @type {{base: number[], top: (number | null)[]}[]} */
         const tops = [];
         let below = times.map(() => 0);
         if (stacked) {
@@ -207,7 +292,9 @@
         high = yTicks[yTicks.length - 1];
         const right = width - PAD.right;
         const bottom = HEIGHT - PAD.bottom;
+        /** @param {number} time */
         const x = time => PAD.left + (time - start) / ((end - start) || 1) * (right - PAD.left);
+        /** @param {number} value */
         const y = value => bottom - (value - low) / (high - low) * (bottom - PAD.top);
         const format = formats[spec.format];
 
@@ -245,7 +332,9 @@
             });
         } else {
             spec.series.forEach((series, order) => {
-                const values = stacked ? tops[order].top : series.values;
+                // Only indexes of readings that are not null are ever in `run` below.
+                const values = /** @type {number[]} */ (stacked ? tops[order].top : series.values);
+                /** @type {number[]} */
                 let run = [];
                 const flush = () => {
                     if (!run.length) return;
@@ -276,6 +365,7 @@
         const cross = svg('line', {y1: PAD.top, y2: bottom, class: 'chart-cross', visibility: 'hidden'}, root);
         const markers = svg('g', {}, root);
         let chosen = times.length - 1;
+        /** @param {number} index */
         const show = index => {
             chosen = Math.max(0, Math.min(times.length - 1, index));
             const place = x(times[chosen] + (bars ? step / 2 : 0));
@@ -283,10 +373,11 @@
             cross.setAttribute('x2', place);
             cross.setAttribute('visibility', 'visible');
             markers.replaceChildren();
+            /** @type {ChartTipLine[]} */
             const lines = spec.series.map((series, order) => {
                 const value = series.values[chosen];
                 if (!bars && value !== null) {
-                    const height = stacked ? tops[order].top[chosen] : value;
+                    const height = /** @type {number} */ (stacked ? tops[order].top[chosen] : value);
                     svg('circle', {cx: place, cy: y(height), r: 4, class: 'chart-dot', style: `fill:var(--${series.color})`}, markers);
                 }
                 return {name: series.name, color: series.color, dashed: series.dashed, value: value === null ? 'no data' : format(value)};
@@ -308,6 +399,7 @@
         root.addEventListener('focus', () => show(chosen));
         root.addEventListener('blur', hide);
         root.addEventListener('keydown', event => {
+            /** @type {Record<string, number>} */
             const move = {ArrowLeft: chosen - 1, ArrowRight: chosen + 1, Home: 0, End: times.length - 1};
             if (event.key === 'Escape') hide();
             if (!(event.key in move)) return;
@@ -317,6 +409,10 @@
         plot.replaceChildren(root);
     }
 
+    /**
+     * @param {ChartHost} host
+     * @param {ChartSeriesSpec} spec
+     */
     function render(host, spec) {
         if (host.stopChart) host.stopChart();
         const wasOpen = Boolean(host.querySelector('.chart-table[open]'));
@@ -329,7 +425,7 @@
         }
         host.stopChart = observe(plot, width => drawSeries(plot, spec, width));
         tableView(host, ['Time', ...spec.series.map(series => series.name)], () => spec.times
-            .map((time, index) => [time, spec.series.map(series => series.values[index])])
+            .map((time, index) => /** @type {[string, (number | null)[]]} */ ([time, spec.series.map(series => series.values[index])]))
             .filter(([, values]) => values.some(value => value !== null))
             .reverse()
             .map(([time, values]) => [when(time), ...values.map(value => (value === null ? '–' : formats[spec.format](value)))]), wasOpen);
@@ -337,6 +433,10 @@
 
     /* Rows of periods on one time axis. rows: [{label, hint, color, kind, spans: [[start, end, kind?, color?]]}];
      * a span's own kind and color win over the row's. columns: headings of the table (default: device, priority). */
+    /**
+     * @param {ChartHost} host
+     * @param {ChartPeriodsSpec} spec
+     */
     function periods(host, spec) {
         if (host.stopChart) host.stopChart();
         const wasOpen = Boolean(host.querySelector('.chart-table[open]'));
@@ -354,6 +454,7 @@
         host.stopChart = observe(plot, width => {
             const left = Math.min(190, Math.floor(width * 0.4));
             const right = width - PAD.right;
+            /** @param {number} time */
             const x = time => left + (time - start) / (end - start) * (right - left);
             const root = svg('svg', {width, height, viewBox: `0 0 ${width} ${height}`, 'aria-label': spec.title, role: 'group'});
             spec.rows.forEach((row, index) => {
@@ -390,6 +491,10 @@
     }
 
     /* A grid of values, e.g. weekdays by hours. values: rows of numbers or null; darker = more. */
+    /**
+     * @param {ChartHost} host
+     * @param {ChartHeatmapSpec} spec
+     */
     function heatmap(host, spec) {
         if (host.stopChart) host.stopChart();
         const wasOpen = Boolean(host.querySelector('.chart-table[open]'));
@@ -408,6 +513,7 @@
         const top = 4;
         const height = top + rows * cellHeight + PAD.bottom;
         plot.style.height = height + 'px';
+        /** @type {[number, number]} */
         let chosen = [0, 0];
         host.stopChart = observe(plot, width => {
             const left = 40;
@@ -416,6 +522,7 @@
                 width, height, viewBox: `0 0 ${width} ${height}`, tabindex: 0, role: 'img',
                 'aria-label': spec.title + '. Arrow keys read the values; a table follows.',
             });
+            /** @type {SVGElement[]} */
             const cells = [];
             spec.values.forEach((line, row) => {
                 svg('text', {x: 0, y: top + row * cellHeight + 15, class: 'chart-tick'}, root).textContent = spec.rows[row];
@@ -435,6 +542,10 @@
                 svg('text', {x: left + column * cell + cell / 2, y: top + rows * cellHeight + 15, 'text-anchor': 'middle', class: 'chart-tick'}, root).textContent = label;
             });
             const focus = svg('rect', {class: 'chart-heat-focus', visibility: 'hidden', rx: 3}, root);
+            /**
+             * @param {number} row
+             * @param {number} column
+             */
             const show = (row, column) => {
                 chosen = [Math.max(0, Math.min(rows - 1, row)), Math.max(0, Math.min(columns - 1, column))];
                 const [r, c] = chosen;
@@ -457,6 +568,7 @@
             root.addEventListener('blur', hide);
             root.addEventListener('keydown', event => {
                 const [r, c] = chosen;
+                /** @type {Record<string, [number, number]>} */
                 const move = {ArrowLeft: [r, c - 1], ArrowRight: [r, c + 1], ArrowUp: [r - 1, c], ArrowDown: [r + 1, c]};
                 if (event.key === 'Escape') hide();
                 if (!(event.key in move)) return;
@@ -470,12 +582,16 @@
     }
 
     /* Points on two numeric axes. points: [{x, y, size, label}]; bigger dots stand for more readings. */
+    /**
+     * @param {ChartHost} host
+     * @param {ChartScatterSpec} spec
+     */
     function scatter(host, spec) {
         if (host.stopChart) host.stopChart();
         const wasOpen = Boolean(host.querySelector('.chart-table[open]'));
         const plot = frame(host, spec);
         plot.style.height = HEIGHT + 'px';
-        const points = spec.points.filter(point => point.x !== null && point.y !== null).sort((a, b) => a.x - b.x);
+        const points = /** @type {ChartPoint[]} */ (spec.points.filter(point => point.x !== null && point.y !== null)).sort((a, b) => a.x - b.x);
         if (!points.length) {
             plot.append(html('p', 'chart-empty', spec.empty || 'No data in this period.'));
             host.stopChart = null;
@@ -493,7 +609,9 @@
             const [yLow, yHigh] = [yTicks[0], yTicks[yTicks.length - 1]];
             const right = width - PAD.right;
             const bottom = HEIGHT - PAD.bottom;
+            /** @param {number} value */
             const x = value => PAD.left + (value - xLow) / ((xHigh - xLow) || 1) * (right - PAD.left);
+            /** @param {number} value */
             const y = value => bottom - (value - yLow) / ((yHigh - yLow) || 1) * (bottom - PAD.top);
             const root = svg('svg', {
                 width, height: HEIGHT, viewBox: `0 0 ${width} ${HEIGHT}`, tabindex: 0, role: 'img',
@@ -514,14 +632,16 @@
             });
             const ring = svg('circle', {r: 8, class: 'chart-point-focus', visibility: 'hidden'}, root);
             let chosen = 0;
+            /** @param {number} index */
             const show = index => {
                 chosen = Math.max(0, Math.min(points.length - 1, index));
                 const point = points[chosen];
                 ring.setAttribute('cx', x(point.x));
                 ring.setAttribute('cy', y(point.y));
                 ring.setAttribute('visibility', 'visible');
+                /** @type {ChartTipLine[]} */
                 const lines = [{name: spec.x.label, value: xFormat(point.x)}, {name: spec.y.label, value: yFormat(point.y)}];
-                if (point.size > 1) lines.push({name: spec.sizeLabel || 'readings', value: String(point.size)});
+                if ((point.size || 0) > 1) lines.push({name: spec.sizeLabel || 'readings', value: String(point.size)});
                 tooltip(plot, x(point.x), PAD.top, point.label || '', lines);
             };
             const hide = () => { ring.setAttribute('visibility', 'hidden'); hideTip(plot); };
@@ -541,6 +661,7 @@
             root.addEventListener('focus', () => show(chosen));
             root.addEventListener('blur', hide);
             root.addEventListener('keydown', event => {
+                /** @type {Record<string, number>} */
                 const move = {ArrowLeft: chosen - 1, ArrowRight: chosen + 1, Home: 0, End: points.length - 1};
                 if (event.key === 'Escape') hide();
                 if (!(event.key in move)) return;

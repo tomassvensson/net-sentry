@@ -1,20 +1,26 @@
 /* Select devices in the table (across pages and refreshes) and hide, show, delete or scan them together. */
 (() => {
     const body = document.getElementById('device-table-body');
-    const bar = document.getElementById('bulk-bar');
-    if (!body || !bar) return;
-    const pageBox = document.getElementById('select-page');
-    const count = document.getElementById('bulk-count');
-    const selectAll = document.getElementById('bulk-select-all');
-    const message = document.getElementById('bulk-message');
+    const barElement = document.getElementById('bulk-bar');
+    if (!body || !barElement) return;
+    const bar = /** @type {HTMLElement} */ (barElement);
+    const pageBox = /** @type {HTMLInputElement} */ (document.getElementById('select-page'));
+    const count = /** @type {HTMLElement} */ (document.getElementById('bulk-count'));
+    const selectAll = /** @type {HTMLElement} */ (document.getElementById('bulk-select-all'));
+    const message = /** @type {HTMLElement} */ (document.getElementById('bulk-message'));
     const shown = Number(bar.dataset.shown) || 0;
     const selected = new Map(); // Keep each selected device's type across page changes.
-    const review = bar.querySelector('[data-bulk="merge_review"]');
+    const review = /** @type {HTMLElement} */ (bar.querySelector('[data-bulk="merge_review"]'));
     let allMatching = false;  // every device the filter matches, also on other pages
+    /** @type {HTMLInputElement | null} */
     let lastClicked = null;
 
-    const boxes = () => [...body.querySelectorAll('input[data-select]')];
+    const boxes = () => /** @type {HTMLInputElement[]} */ ([...body.querySelectorAll('input[data-select]')]);
     const total = () => (allMatching ? shown : selected.size);
+    /**
+     * @param {number} n
+     * @param {string} word
+     */
     const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
 
     function sync() {
@@ -39,7 +45,7 @@
     }
 
     body.addEventListener('click', event => {
-        const box = event.target.closest('input[data-select]');
+        const box = /** @type {HTMLInputElement | null} */ (/** @type {Element} */ (event.target).closest('input[data-select]'));
         if (!box) return;
         leaveAllMatching();
         const list = boxes();
@@ -62,31 +68,37 @@
         allMatching = true;
         sync();
     });
-    document.getElementById('bulk-clear').addEventListener('click', () => {
+    /** @type {HTMLElement} */ (document.getElementById('bulk-clear')).addEventListener('click', () => {
         allMatching = false;
         selected.clear();
         message.textContent = '';
         sync();
     });
     // Refreshes and page changes replace the rows: tick them again.
-    document.body.addEventListener('htmx:afterSwap', event => { if (event.detail.target === body) sync(); });
+    document.body.addEventListener('htmx:afterSwap', event => { if (/** @type {CustomEvent} */ (event).detail.target === body) sync(); });
 
+    /** @type {Record<string, (n: number) => string>} */
     const confirms = {
         delete: n => `Delete ${plural(n, 'device')} with all their history?\n\nSightings, addresses, ping and Wi-Fi history, traffic, notifications and settings are removed. A device that is still around is added again as a new device at the next scan.`,
         full_port_scan: n => `Scan all 65,535 TCP ports of ${plural(n, 'device')}, one after the other?\n\nThis takes about 1–5 minutes per device, sends a lot of connection attempts and may trigger security alerts.`,
         ble_inspection: n => `Connect to the selected Bluetooth LE devices, one after the other, and read their name, model, firmware and battery?\n\nOnly continue if you own these devices or may inspect them. Each takes up to 30 seconds; nothing is saved. Devices without a BLE advertisement are skipped (${plural(n, 'device')} selected).`,
     };
+    /** @type {Record<string, (n: number) => string>} */
     const done = {
         hide: n => `Hid ${plural(n, 'device')}. They come back when they appear again.`,
         unhide: n => `${plural(n, 'device')} shown again.`,
         delete: n => `Deleted ${plural(n, 'device')} with their history.`,
     };
 
+    /**
+     * @param {string} action
+     * @param {HTMLElement} button
+     */
     async function run(action, button) {
         const n = total();
         if (confirms[action] && !window.confirm(confirms[action](n))) return;
         const buttons = bar.querySelectorAll('[data-bulk]');
-        buttons.forEach(item => { item.disabled = true; });
+        buttons.forEach(item => { /** @type {HTMLButtonElement} */ (item).disabled = true; });
         message.textContent = 'Working…';
         try {
             const result = await NetSentryRequests.fetchJson(button.textContent.replace('…', '').trim(), '/api/v1/devices/bulk', {
@@ -121,26 +133,37 @@
                 bar.hidden = false;
             }
         } catch (error) {
-            message.textContent = error.message;
+            message.textContent = /** @type {Error} */ (error).message;
         } finally {
-            buttons.forEach(item => { item.disabled = false; });
+            buttons.forEach(item => { /** @type {HTMLButtonElement} */ (item).disabled = false; });
         }
     }
     bar.addEventListener('click', async event => {
-        const button = event.target.closest('[data-bulk]');
-        if (button && total()) await run(button.dataset.bulk, button);
+        const button = /** @type {HTMLElement | null} */ (/** @type {Element} */ (event.target).closest('[data-bulk]'));
+        if (button && total()) await run(/** @type {string} */ (button.dataset.bulk), button);
     });
 
     // Bluetooth results: polled while the job runs, kept only in this dialog.
-    const dialog = document.getElementById('ble-results');
-    const dialogStatus = document.getElementById('ble-results-status');
-    const rows = dialog.querySelector('tbody');
+    const dialog = /** @type {HTMLDialogElement} */ (document.getElementById('ble-results'));
+    const dialogStatus = /** @type {HTMLElement} */ (document.getElementById('ble-results-status'));
+    const rows = /** @type {HTMLTableSectionElement} */ (dialog.querySelector('tbody'));
+    /** @type {number | null} */
     let polling = null;
+    /**
+     * @param {HTMLTableRowElement} row
+     * @param {string | Node} content
+     * @param {string} [className]
+     */
     function cell(row, content, className) {
         const td = row.insertCell();
         if (className) td.className = className;
         td.append(content);
     }
+    /**
+     * @typedef {{mac_address: string, name: string, error?: string, readings: Record<string, string>, services: number}} InspectionResult
+     * @typedef {{state: string, completed: number, total: number, results: InspectionResult[]}} InspectionJob
+     */
+    /** @param {InspectionJob} job */
     function render(job) {
         rows.replaceChildren();
         job.results.forEach(result => {
@@ -165,17 +188,18 @@
     async function poll() {
         try {
             const job = await NetSentryRequests.fetchJson('Read Bluetooth inspection progress', '/api/v1/ble-inspection');
-            if (!render(job)) { clearInterval(polling); polling = null; }
+            if (!render(job)) { clearInterval(/** @type {number} */ (polling)); polling = null; }
         } catch (error) {
-            dialogStatus.textContent = error.message;
+            dialogStatus.textContent = /** @type {Error} */ (error).message;
         }
     }
+    /** @param {InspectionJob} job */
     function showInspection(job) {
         render(job);
         if (!dialog.open) dialog.showModal();
         if (!polling) polling = setInterval(poll, 2000);
     }
-    document.getElementById('ble-results-close').addEventListener('click', () => dialog.close());
+    /** @type {HTMLElement} */ (document.getElementById('ble-results-close')).addEventListener('click', () => dialog.close());
 
     sync();
 })();

@@ -2,17 +2,30 @@
 (() => {
     function timestamp() {
         const now = new Date();
-        const pad = value => String(value).padStart(2, '0');
+        const pad = /** @param {unknown} value */ value => String(value).padStart(2, '0');
         return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
     }
+    /** @param {string | URL} url */
     function path(url) {
         try { return new URL(url, window.location.href).pathname; }
         catch (_) { return String(url).split(/[?#]/)[0].slice(0, 200); }
     }
+    /**
+     * @param {string} action
+     * @param {string | URL} url
+     * @param {string} method
+     * @param {string} [detail]
+     * @param {number} [status]
+     */
     function message(action, url, method, detail, status) {
         const reason = String(detail || 'Network request failed').replace(/\s+/g, ' ').slice(0, 200);
         return `${timestamp()} — ${action} failed (${method.toUpperCase()} ${path(url)}${status ? ', HTTP ' + status : ''}): ${reason}`;
     }
+    /**
+     * @param {string} action
+     * @param {string} url
+     * @param {RequestInit} [options]
+     */
     async function fetchJson(action, url, options = {}) {
         const method = (options.method || 'GET').toUpperCase();
         let response;
@@ -24,12 +37,12 @@
             }
             response = await fetch(url, {...options, headers});
         } catch (error) {
-            throw new Error(message(action, url, method, error.message));
+            throw new Error(message(action, url, method, /** @type {Error} */ (error).message), {cause: error});
         }
         let body;
         try { body = await response.json(); }
-        catch (_) {
-            throw new Error(message(action, url, method, 'Server returned an unexpected response format', response.status));
+        catch (parseError) {
+            throw new Error(message(action, url, method, 'Server returned an unexpected response format', response.status), {cause: parseError});
         }
         if (body === null || typeof body !== 'object') {
             throw new Error(message(action, url, method, 'Server returned an unexpected response format', response.status));
@@ -40,11 +53,13 @@
         }
         return body;
     }
+    /** @param {string | URL} url */
     function fragmentAction(url) {
         if (path(url).endsWith('/devices-table')) return 'Refresh device list';
         if (path(url).endsWith('/windows-table')) return 'Load visibility history';
         return 'Update page';
     }
+    /** @param {any} detail  htmx event detail (htmx has no bundled types) */
     function requestInfo(detail) {
         return {
             url: detail.requestConfig?.path || detail.pathInfo?.requestPath || detail.xhr?.responseURL || '/api/v1/',
@@ -62,7 +77,8 @@
         return area;
     }
     for (const eventName of ['htmx:sendError', 'htmx:timeout', 'htmx:responseError']) {
-        document.addEventListener(eventName, event => {
+        document.addEventListener(eventName, /** @param {Event} raw */ raw => {
+            const event = /** @type {CustomEvent} */ (raw);
             const detail = event.detail || {};
             const request = requestInfo(detail);
             let banner = document.getElementById('request-error');
@@ -87,11 +103,12 @@
                 detail.xhr?.status);
         });
     }
-    document.addEventListener('htmx:afterRequest', event => {
+    document.addEventListener('htmx:afterRequest', /** @param {Event} raw */ raw => {
+        const event = /** @type {CustomEvent} */ (raw);
         if (!event.detail?.successful) return;
         const banner = document.getElementById('request-error');
         const request = requestInfo(event.detail);
-        if (banner?.dataset.requestKey === request.method + ' ' + path(request.url)) banner.parentElement.remove();
+        if (banner?.dataset.requestKey === request.method + ' ' + path(request.url)) banner.parentElement?.remove();
     });
     window.NetSentryRequests = {fetchJson, message};
 })();

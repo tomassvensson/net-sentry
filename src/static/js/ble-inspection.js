@@ -1,12 +1,19 @@
 (() => {
     const panel = document.getElementById('ble-inspection');
     if (!panel) return;
-    const form = panel.querySelector('form');
-    const button = form.querySelector('button');
-    const status = panel.querySelector('[role=status]');
-    const results = panel.querySelector('[data-results]');
+    const form = /** @type {HTMLFormElement} */ (panel.querySelector('form'));
+    const button = /** @type {HTMLButtonElement} */ (form.querySelector('button'));
+    const status = /** @type {HTMLElement} */ (panel.querySelector('[role=status]'));
+    const results = /** @type {HTMLElement} */ (panel.querySelector('[data-results]'));
 
     // Peripheral names and characteristic values are untrusted text.
+    /**
+     * @template {keyof HTMLElementTagNameMap} K
+     * @param {K} tag
+     * @param {string} [text]
+     * @param {string} [className]
+     * @returns {HTMLElementTagNameMap[K]}
+     */
     function element(tag, text, className) {
         const node = document.createElement(tag);
         if (text !== undefined) node.textContent = text;
@@ -14,6 +21,11 @@
         return node;
     }
 
+    /**
+     * @typedef {{name: string, uuid: string, properties: string[], value: string | null, status: string}} Characteristic
+     * @typedef {{name: string, uuid: string, characteristics: Characteristic[]}} GattService
+     */
+    /** @param {GattService[]} services */
     function show(services) {
         const readings = element('div', undefined, 'meta-grid');
         const groups = document.createDocumentFragment();
@@ -65,11 +77,11 @@
         const body = new FormData();
         body.set('confirmed', 'true');
         try {
-            const path = '/api/v1/devices/' + encodeURIComponent(panel.dataset.mac) + '/ble-inspection';
+            const path = '/api/v1/devices/' + encodeURIComponent(String(panel.dataset.mac)) + '/ble-inspection';
             const result = await NetSentryRequests.fetchJson('Inspect BLE device', path, {method: 'POST', body});
             show(result.services);
         } catch (error) {
-            status.textContent = error.message;
+            status.textContent = /** @type {Error} */ (error).message;
         } finally {
             button.disabled = false;
             form.reset();

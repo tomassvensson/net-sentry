@@ -27,11 +27,12 @@
         // The real link target too, so "open in new tab" and the status bar show the sorted dashboard.
         document.querySelectorAll(SELECTOR).forEach(link => {
             link.setAttribute('href', url);
-            link.dataset.dashboardLink = '';
+            /** @type {HTMLElement} */ (link).dataset.dashboardLink = '';
         });
     }
     document.addEventListener('click', event => {
-        const link = event.target.closest && event.target.closest(SELECTOR);
+        const target = /** @type {Element} */ (event.target);
+        const link = target.closest && target.closest(SELECTOR);
         if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         if (cameFromDashboard()) {
             event.preventDefault();

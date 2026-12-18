@@ -2,25 +2,31 @@
 (() => {
     let active = false;
     let initiated = false;
+    /** @type {Error | null} */
     let progressError = null;
     const status = () => document.getElementById('port-scan-status');
     // Start an async task without awaiting it; unexpected failures are logged, never unhandled.
-    const run = promise => promise.catch(error => console.error(error));
+    const run = /** @param {Promise<unknown>} promise */ promise => promise.catch(/** @param {unknown} error */ error => console.error(error));
+    /** @type {string | null} */
     let lastShown = null;  // polling repeats the text: a message that was closed stays closed
+    /** @param {string} message */
     function show(message) {
         if (message === lastShown) return;
         lastShown = message;
-        if (!status()) return;
-        status().textContent = message;
-        status().closest('.page-message')?.classList.toggle('empty', !message);
+        const box = status();
+        if (!box) return;
+        box.textContent = message;
+        box.closest('.page-message')?.classList.toggle('empty', !message);
     }
     document.getElementById('port-scan-status-close')?.addEventListener('click', () => {
-        status().textContent = '';
-        status().closest('.page-message').classList.add('empty');
+        const box = /** @type {HTMLElement} */ (status());
+        box.textContent = '';
+        /** @type {Element} */ (box.closest('.page-message')).classList.add('empty');
     });
+    /** @param {boolean} disabled */
     function disableButtons(disabled) {
         document.querySelectorAll('[data-port-scan]').forEach(button => {
-            button.disabled = disabled;
+            /** @type {HTMLButtonElement} */ (button).disabled = disabled;
         });
     }
     async function poll() {
@@ -60,12 +66,12 @@
                 window.location.reload();
             }
         } catch (error) {
-            progressError = progressError || error;
+            progressError = progressError || /** @type {Error} */ (error);
             show(progressError.message);
         }
     }
     document.addEventListener('click', async event => {
-        const button = event.target.closest('[data-port-scan]');
+        const button = /** @type {HTMLElement | null} */ (/** @type {Element} */ (event.target).closest('[data-port-scan]'));
         if (!button || active) return;
         const full = button.dataset.full === '1';
         if (full && !window.confirm('Scan all 65,535 TCP ports of this device?\n\nThis usually takes 1–5 minutes, sends a lot of connection attempts and may trigger security alerts on the device or network.')) return;
@@ -82,7 +88,7 @@
         } catch (error) {
             active = false;
             disableButtons(false);
-            show(error.message);
+            show(/** @type {Error} */ (error).message);
         }
     });
     document.addEventListener('htmx:afterSwap', () => disableButtons(active));

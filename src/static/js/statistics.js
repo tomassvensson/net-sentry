@@ -1,52 +1,101 @@
 /* The statistics page: presence, connection quality, Wi-Fi roaming, traffic and the scanner, across all devices. */
 (() => {
-    const root = document.querySelector('[data-statistics]');
-    if (!root) return;
-    const range = root.querySelector('[data-range]');
-    const status = root.querySelector('[data-status]');
-    const heatKind = root.querySelector('[data-heat-kind]');
-    const signalDevice = root.querySelector('[data-signal-device]');
+    const page = /** @type {HTMLElement | null} */ (document.querySelector('[data-statistics]'));
+    if (!page) return;
+    const root = page;  // not null from here on, also inside the functions below
+    const range = /** @type {HTMLSelectElement} */ (root.querySelector('[data-range]'));
+    const status = /** @type {HTMLElement} */ (root.querySelector('[data-status]'));
+    const heatKind = /** @type {HTMLSelectElement} */ (root.querySelector('[data-heat-kind]'));
+    const signalDevice = /** @type {HTMLSelectElement} */ (root.querySelector('[data-signal-device]'));
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
     const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const HOURS = Array.from({length: 24}, (_, hour) => String(hour).padStart(2, '0'));
+    /** @type {Record<string, string>} */
     const KIND_COLORS = {lan: 'chart-realtime', wifi: 'chart-down', ap: 'chart-important', bluetooth: 'chart-default'};
     const PALETTE = ['chart-down', 'chart-up', 'chart-realtime', 'chart-important', 'chart-default', 'chart-background'];
     const charts = () => window.NetSentryCharts;
+    /**
+     * @param {string} part
+     * @param {string} [extra]
+     */
     const get = (part, extra = '') => window.NetSentryRequests.fetchJson('Load statistics',
         `/api/v1/statistics/${part}?hours=${range.value}&tz=${encodeURIComponent(tz)}${extra}`);
-    const host = name => root.querySelector(`[data-chart="${name}"]`);
+    const host = /** @param {string} name */ name => /** @type {HTMLElement} */ (root.querySelector(`[data-chart="${name}"]`));
+    /**
+     * Shapes of the /api/v1/statistics/* responses (see src/history/insights.py).
+     * @typedef {{name: string, mac_address: string}} DeviceRef
+     * @typedef {{times: string[], offline: boolean[], kinds: Record<string, string>, series: Record<string, number[]>,
+     *   bluetooth_days: {days: string[], devices: number[]}, heatmap: {days: number, values: Record<string, number[][]>}}} PresenceStats
+     * @typedef {{devices: DeviceRef[], points: {signal: number, rtt: number | null, loss: number | null, count: number, name: string}[]}} SignalStats
+     * @typedef {{measured: number, min_attempts: number,
+     *   loss: (DeviceRef & {loss_percent: number, attempts: number, rtt_ms: number | null})[],
+     *   slow: (DeviceRef & {rtt_ms: number | null, rtt_max_ms: number | null, loss_percent: number | null})[]}} ConnectionStats
+     * @typedef {{times: string[], start: string, end: string, nodes: string[], bands: string[],
+     *   per_node: Record<string, number[]>, per_band: Record<string, number[]>,
+     *   devices: (DeviceRef & {switches: number, spans: [string, string, string, string][]})[]}} RoamingStats
+     * @typedef {{hourly: {times: string[], devices: {name: string, bytes: number[]}[], other: number[]},
+     *   heatmap: {days: number, values: number[][]}}} TrafficStats
+     * @typedef {{times: string[], offline: boolean[], coverage_percent: number | null, scans: number,
+     *   duration: {mean: (number | null)[], max: (number | null)[]},
+     *   found: {network: number[], wifi: number[], bluetooth: number[]}, failures: Record<string, number[]>,
+     *   failed_scanners: {scanner: string, count: number, last: string, reason: string}[]}} ScannerStats
+     */
+    /** @type {PresenceStats | null} */
     let presenceData = null;
 
+    /**
+     * @template {keyof HTMLElementTagNameMap} K
+     * @param {K} tag
+     * @param {string} [text]
+     * @returns {HTMLElementTagNameMap[K]}
+     */
     function element(tag, text) {
         const node = document.createElement(tag);
         if (text !== undefined) node.textContent = text;
         return node;
     }
+    /** @param {DeviceRef} device */
     function link(device) {
         const anchor = element('a', device.name);  // names come from devices: text only
         anchor.href = '/devices/' + encodeURIComponent(device.mac_address);
         return anchor;
     }
+    /**
+     * @param {string} name
+     * @param {(string | Node)[][]} rows
+     * @param {string} empty
+     */
     function fillTable(name, rows, empty) {
-        const body = root.querySelector(`[data-table="${name}"] tbody`);
+        const body = /** @type {HTMLTableSectionElement} */ (root.querySelector(`[data-table="${name}"] tbody`));
         body.replaceChildren();
         (rows.length ? rows : [[empty]]).forEach(cells => {
             const row = body.insertRow();
             cells.forEach(value => {
                 const cell = row.insertCell();
                 cell.append(value);
-                if (!rows.length) cell.colSpan = body.parentElement.tHead.rows[0].cells.length;
+                if (!rows.length) cell.colSpan = /** @type {HTMLTableSectionElement} */ (/** @type {HTMLTableElement} */ (body.parentElement).tHead).rows[0].cells.length;
             });
         });
     }
+    /**
+     * @param {string} name
+     * @param {string} value
+     * @param {string} [detail]
+     */
     function tile(name, value, detail = '') {
-        const box = root.querySelector(`[data-tile="${name}"]`);
-        box.querySelector('b').textContent = value;
-        box.querySelector('small').textContent = detail;
+        const box = /** @type {HTMLElement} */ (root.querySelector(`[data-tile="${name}"]`));
+        /** @type {HTMLElement} */ (box.querySelector('b')).textContent = value;
+        /** @type {HTMLElement} */ (box.querySelector('small')).textContent = detail;
     }
     /* Sum hourly values into buckets the chart can show: hours, 6 hours, days or 3 days. */
+    /**
+     * @param {string[]} times
+     * @param {number[][]} series
+     * @param {number} hours
+     */
     function sumHours(times, series, hours) {
         const size = hours <= 24 ? 1 : hours <= 168 ? 6 : hours <= 720 ? 24 : 72;
+        /** @type {{times: string[], series: number[][]}} */
         const out = {times: [], series: series.map(() => [])};
         times.forEach((time, index) => {
             if (index % size === 0) {
@@ -58,6 +107,7 @@
         return out;
     }
 
+    /** @param {PresenceStats} data */
     function showPresence(data) {
         presenceData = data;
         const {render} = charts();
@@ -85,13 +135,17 @@
         });
     }
 
+    /**
+     * @param {SignalStats} data
+     * @param {string} mac
+     */
     function showSignal(data, mac) {
         const {scatter} = charts();
         const current = signalDevice.value;
         signalDevice.replaceChildren(new Option('All Wi-Fi devices', ''), ...data.devices.map(device => new Option(device.name, device.mac_address)));
         signalDevice.value = data.devices.some(device => device.mac_address === current) ? current : '';
         const all = !mac;
-        const points = key => data.points.map(point => ({x: point.signal, y: point[key], size: point.count, label: point.name}));
+        const points = /** @param {'rtt' | 'loss'} key */ key => data.points.map(point => ({x: point.signal, y: point[key], size: point.count, label: point.name}));
         const empty = 'No Wi-Fi device has both router signal readings and pings in this period.';
         const sizeLabel = all ? '5-minute readings' : 'readings';
         scatter(host('signal-rtt'), {
@@ -102,25 +156,29 @@
             title: 'Wi-Fi signal and packet loss', x: {label: 'signal', format: 'dbm'}, y: {label: 'lost', format: 'percent', zero: true},
             points: points('loss'), sizeLabel, empty, color: 'chart-up',
         });
-        root.querySelector('[data-signal-note]').textContent = (all
+        /** @type {HTMLElement} */ (root.querySelector('[data-signal-note]')).textContent = (all
             ? 'One dot per device and 2 dB of signal; bigger dots stand for more readings. '
             : 'One dot per 5 minutes. ') + 'Signal as the router reports it. At most the last 7 days count: older ping history is kept per hour.';
     }
 
+    /** @param {ConnectionStats} data */
     function showConnections(data) {
         const {formats} = charts();
-        const ms = value => (value === null ? '–' : formats.ms(value));
+        const ms = /** @param {number | null} value */ value => (value === null ? '–' : formats.ms(value));
         fillTable('loss', data.loss.map(d => [link(d), formats.percent(d.loss_percent), d.attempts.toLocaleString(), ms(d.rtt_ms)]),
             'No device lost pings in this period.');
         fillTable('slow', data.slow.map(d => [link(d), ms(d.rtt_ms), ms(d.rtt_max_ms), d.loss_percent === null ? '–' : formats.percent(d.loss_percent)]),
             'No ping replies in this period.');
-        root.querySelector('[data-connections-note]').textContent =
+        /** @type {HTMLElement} */ (root.querySelector('[data-connections-note]')).textContent =
             `${data.measured} devices had at least ${data.min_attempts} pings in this period. Up to 20 are listed in each table.`;
     }
 
+    /** @param {RoamingStats} data */
     function showRoaming(data) {
         const {render, periods} = charts();
+        /** @type {Record<string, string>} */
         const nodeColor = Object.fromEntries(data.nodes.map((node, index) => [node, PALETTE[index % PALETTE.length]]));
+        /** @type {Record<string, string>} */
         const bandColor = Object.fromEntries(data.bands.map((band, index) => [band, PALETTE[(index + 2) % PALETTE.length]]));
         render(host('per-node'), {
             title: 'Wi-Fi clients per access point', kind: 'stack', format: 'count', times: data.times,
@@ -144,6 +202,10 @@
         });
     }
 
+    /**
+     * @param {TrafficStats} data
+     * @param {number} hours
+     */
     function showTraffic(data, hours) {
         const {render, heatmap} = charts();
         const hourly = data.hourly;
@@ -162,6 +224,7 @@
         });
     }
 
+    /** @param {ScannerStats} data */
     function showScanner(data) {
         const {render, formats, when} = charts();
         const durations = data.duration.mean.filter(value => value !== null).sort((a, b) => a - b);
@@ -225,7 +288,7 @@
             showScanner(scanner);
             status.textContent = 'Updated ' + window.NetSentryTime.format(new Date(), 'minute');
         } catch (error) {
-            if (mine === request) status.textContent = error.message;
+            if (mine === request) status.textContent = /** @type {Error} */ (error).message;
         } finally {
             if (mine === request) {
                 root.classList.remove('loading');
@@ -238,7 +301,7 @@
             const mac = signalDevice.value;
             showSignal(await get('signal', mac ? '&mac_address=' + encodeURIComponent(mac) : ''), mac);
         } catch (error) {
-            status.textContent = error.message;
+            status.textContent = /** @type {Error} */ (error).message;
         }
     }
     range.addEventListener('change', load);
