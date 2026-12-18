@@ -445,7 +445,7 @@
             {% endif %}
         </p>
         <p style="font-size:0.8rem;margin-bottom:0.6rem;">{% if showing_full %}Showing the result of the <strong>full scan of all 65,535 TCP ports</strong>.{% elif device.open_ports is not none %}Showing the result of the quick scan, which checks only the configured TCP port list.{% else %}Quick scans check only the configured TCP port list; full scans check all 65,535 TCP ports.{% endif %} Service names are inferred from port numbers.</p>
-        {% if device.ip_address|can_scan %}<div style="display:flex;gap:0.5rem;flex-wrap:wrap;"><button type="button" class="btn" data-port-scan="{{ device.mac_address }}" title="Check the configured shortlist of common ports">Scan ports</button><button type="button" class="btn" data-port-scan="{{ device.mac_address }}" data-full="1" title="Check all 65,535 TCP ports; takes minutes">Full port scan</button></div>{% else %}<p>No usable IP address: this device cannot be port scanned.</p>{% endif %}
+        {% if device.ip_address|can_scan %}<div style="display:flex;gap:0.5rem;flex-wrap:wrap;"><button type="button" class="btn" data-port-scan="{{ device.mac_address }}"{% if device.open_ports %} data-known="1"{% endif %} title="Check the configured shortlist of common ports">Scan ports</button><button type="button" class="btn" data-port-scan="{{ device.mac_address }}"{% if device.open_ports %} data-known="1"{% endif %} data-full="1" title="Check all 65,535 TCP ports; takes minutes">Full port scan</button></div>{% else %}<p>No usable IP address: this device cannot be port scanned.</p>{% endif %}
         <p id="port-scan-status" role="status" aria-live="polite"></p>
     </div>
 

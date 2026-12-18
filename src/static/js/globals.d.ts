@@ -25,6 +25,11 @@ interface NetSentryDom {
     el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string | null, text?: string | null): HTMLElementTagNameMap[K];
 }
 
+interface NetSentryPortMode {
+    /** Asks whether a port scan merges into or replaces the stored open ports; null when cancelled. */
+    ask(subject: string): Promise<'merge' | 'replace' | null>;
+}
+
 interface NetSentryCharts {
     /* The spec types are the @typedefs at the top of charts.js. */
     render(host: ChartHost, spec: ChartSeriesSpec): void;
@@ -43,6 +48,7 @@ interface Window {
     NetSentryNetworks: NetSentryNetworks;
     NetSentryCharts: NetSentryCharts;
     NetSentryDom: NetSentryDom;
+    NetSentryPortMode: NetSentryPortMode;
 }
 
 declare const NetSentryRequests: NetSentryRequests;

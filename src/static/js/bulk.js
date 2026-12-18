@@ -114,6 +114,12 @@
         // Devices that are all allowed already are inspected without asking again.
         const askFirst = action === 'ble_inspection' ? allMatching || [...selected].some(([mac, kind]) => kind === 'bluetooth' && !allowed.has(mac)) : true;
         if (confirms[action] && askFirst && !window.confirm(confirms[action](n))) return;
+        let ports = 'replace';
+        if (action === 'port_scan' || action === 'full_port_scan') {
+            const choice = await window.NetSentryPortMode.ask(plural(n, 'selected device'));
+            if (!choice) return;
+            ports = choice;
+        }
         const buttons = bar.querySelectorAll('[data-bulk]');
         buttons.forEach(item => { /** @type {HTMLButtonElement} */ (item).disabled = true; });
         message.textContent = 'Working…';
@@ -126,6 +132,7 @@
                     macs: allMatching ? [] : [...selected.keys()],
                     filter: allMatching ? bar.dataset.filter : null,
                     confirmed: askFirst && (action === 'ble_inspection' || action === 'inspection_allow'),
+                    ports,
                 }),
             });
             if (action === 'merge_review') {

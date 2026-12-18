@@ -76,13 +76,24 @@
         if (!button || active) return;
         const full = button.dataset.full === '1';
         if (full && !window.confirm('Scan all 65,535 TCP ports of this device?\n\nThis usually takes 1–5 minutes, sends a lot of connection attempts and may trigger security alerts on the device or network.')) return;
+        // Only a device with ports on record can lose any; a scan of many devices may include some.
+        const mac = button.dataset.portScan;
+        let mode = 'replace';
+        if (!mac || button.dataset.known === '1') {
+            const choice = await window.NetSentryPortMode.ask(mac ? 'this device' : 'the devices');
+            if (!choice) return;
+            mode = choice;
+        }
         active = true;
         disableButtons(true);
         lastShown = null;  // a new attempt shows even the same text again
         show(full ? 'Starting full port scan…' : 'Starting TCP port scan…');
         try {
-            const mac = button.dataset.portScan;
-            const url = '/api/v1/port-scan' + (mac ? '?mac_address=' + encodeURIComponent(mac) : '') + (full ? '&full=true' : '');
+            const query = new URLSearchParams();
+            if (mac) query.set('mac_address', mac);
+            if (full) query.set('full', 'true');
+            query.set('mode', mode);
+            const url = '/api/v1/port-scan?' + query;
             await NetSentryRequests.fetchJson(full ? 'Start full port scan' : mac ? 'Start device port scan' : 'Start all-device port scan', url, {method: 'POST'});
             initiated = true;
             await poll();

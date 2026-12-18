@@ -304,11 +304,12 @@ def test_manual_port_scan_controls(page: Page, base_url: str, deferred: int) -> 
                 }
             )
 
-    page.route("**/api/v1/port-scan", handle)
+    page.route(re.compile(r".*/api/v1/port-scan(\?.*)?$"), handle)
     page.goto(base_url)
     expect(page.get_by_role("columnheader", name="Open TCP ports")).to_be_visible()
     button = page.get_by_role("button", name="Scan ports on all devices", exact=True)
     button.click()
+    page.get_by_role("dialog").get_by_role("button", name="Merge", exact=True).click()
     expect(button).to_be_disabled()
     expect(page.locator("#port-scan-status")).to_contain_text("Scanning TCP ports")
     status = page.locator("#port-scan-status")
@@ -322,6 +323,32 @@ def test_manual_port_scan_controls(page: Page, base_url: str, deferred: int) -> 
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+def test_port_scan_asks_whether_to_merge_or_replace_and_can_be_cancelled(page: Page, base_url: str) -> None:
+    """The choice is sent with the scan; cancelling starts nothing."""
+    sent: list[str] = []
+
+    def handle(route):
+        if route.request.method == "POST":
+            sent.append(route.request.url)
+            route.fulfill(status=202, json={"state": "running", "total": 1, "completed": 0, "failed": 0})
+        else:
+            route.fulfill(json={"state": "idle", "total": 1, "completed": 0, "failed": 0})
+
+    page.route(re.compile(r".*/api/v1/port-scan(\?.*)?$"), handle)
+    page.goto(base_url)
+    button = page.get_by_role("button", name="Scan ports on all devices", exact=True)
+    button.click()
+    page.get_by_role("dialog").get_by_role("button", name="Cancel", exact=True).click()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    assert sent == []
+    button.click()
+    page.get_by_role("dialog").get_by_role("button", name="Merge", exact=True).click()
+    expect(button).to_be_disabled()
+    assert sent and "mode=merge" in sent[0]
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_manual_scan_error_visible(page: Page, base_url: str) -> None:
     """A refused scan leaves the control available and explains the error."""
 
@@ -331,10 +358,11 @@ def test_manual_scan_error_visible(page: Page, base_url: str) -> None:
         else:
             route.fulfill(json={"state": "idle", "total": 0, "completed": 0, "failed": 0})
 
-    page.route("**/api/v1/port-scan", handle)
+    page.route(re.compile(r".*/api/v1/port-scan(\?.*)?$"), handle)
     page.goto(base_url)
     button = page.get_by_role("button", name="Scan ports on all devices", exact=True)
     button.click()
+    page.get_by_role("dialog").get_by_role("button", name="Replace", exact=True).click()
     expect(page.locator("#port-scan-status")).to_contain_text("No devices with a usable IP address")
     expect(button).to_be_enabled()
 
@@ -1296,7 +1324,12 @@ def test_page_messages_do_not_move_the_table(page: Page, base_url: str, width: i
                 else route.fulfill(content_type="application/json", body='{"state": "idle"}')
             ),
         )
-        page.evaluate("document.querySelector('[data-port-scan]').click()")
+        asks = page.evaluate(
+            "(button => { button.click(); return !button.dataset.portScan || button.dataset.known === '1'; })"
+            "(document.querySelector('[data-port-scan]'))"
+        )
+        if asks:  # all devices, or one with ports on record: the scan asks first
+            page.get_by_role("dialog").get_by_role("button", name="Replace", exact=True).click()
         message = page.locator("#port-scan-status")
         expect(message).to_contain_text("Try later")
     else:

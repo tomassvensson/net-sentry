@@ -35,3 +35,8 @@
 .theme-toggle:hover { opacity: 0.85; }
 .theme-toggle:focus-visible { outline: 2px solid #ffd54f; outline-offset: 2px; }
 .theme-toggle svg { display: block; width: 1.05em; height: 1.05em; }
+dialog.port-mode { max-width: 34rem; border: 1px solid var(--border, #888); border-radius: 8px; background: var(--card-bg, #16213e); color: inherit; padding: 1rem 1.2rem; }
+dialog.port-mode::backdrop { background: rgba(0, 0, 0, 0.55); }
+dialog.port-mode h2 { margin: 0 0 0.5rem; font-size: 1.05rem; }
+dialog.port-mode li { margin: 0.3rem 0; }
+.port-mode-buttons { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
