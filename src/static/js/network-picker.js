@@ -2,6 +2,7 @@
  * The editable rows are what gets saved; the checkboxes just add and remove MAC addresses in them. */
 (() => {
     'use strict';
+    const {el} = window.NetSentryDom;
     /** @param {ParentNode} root */
     function read(root) {
         return Array.from(root.querySelectorAll('[data-network]'), row => ({
@@ -24,19 +25,6 @@
     /** @type {AccessPoint[]} */
     let points = [];
 
-    /**
-     * @template {keyof HTMLElementTagNameMap} K
-     * @param {K} tag
-     * @param {string} [className]
-     * @param {string} [text]
-     * @returns {HTMLElementTagNameMap[K]}
-     */
-    function el(tag, className, text) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text !== undefined) node.textContent = text;
-        return node;
-    }
     /**
      * @param {string} text
      * @param {string} marker  attribute that identifies the button
