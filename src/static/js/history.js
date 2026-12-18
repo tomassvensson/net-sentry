@@ -36,19 +36,7 @@
  */
 (() => {
     'use strict';
-    /**
-     * @template {keyof HTMLElementTagNameMap} K
-     * @param {K} tag
-     * @param {string} [className]
-     * @param {string} [text]
-     * @returns {HTMLElementTagNameMap[K]}
-     */
-    function element(tag, className, text) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text !== undefined) node.textContent = text;
-        return node;
-    }
+    const {el} = window.NetSentryDom;
     /** @param {string} url */
     const get = url => window.NetSentryRequests.fetchJson('Loading the history', url);
     /** @param {Series} down @param {Series} up @param {string[]} [names] @returns {ChartSeries[]} */
@@ -108,8 +96,8 @@
     /** @param {DeviceRef} device */
     function link(device) {
         const name = device.name || device.mac_address;
-        if (!device.known) return element('span', '', name);
-        const anchor = element('a', '', name);
+        if (!device.known) return el('span', '', name);
+        const anchor = el('a', '', name);
         anchor.href = '/devices/' + encodeURIComponent(device.mac_address);
         return anchor;
     }
@@ -118,9 +106,9 @@
         const body = /** @type {HTMLTableSectionElement} */ (root.querySelector(`[data-table="${name}"] tbody`));
         body.replaceChildren();
         (rows.length ? rows : [[empty]]).forEach(cells => {
-            const row = element('tr');
+            const row = el('tr');
             cells.forEach(value => {
-                const cell = element('td');
+                const cell = el('td');
                 cell.append(value);
                 if (!rows.length) cell.colSpan = /** @type {HTMLTableSectionElement} */ (/** @type {HTMLTableElement} */ (body.parentElement).tHead).rows[0].cells.length;
                 row.append(cell);
@@ -230,7 +218,7 @@
         const portClients = port => {
             if (!port.up) return '–';
             if (!port.clients?.length) return 'Not reported';
-            const list = element('span', '');
+            const list = el('span', '');
             port.clients.forEach((client, index) => {
                 if (index) list.append(', ');
                 list.append(link(client));
