@@ -3,6 +3,7 @@
  * Collector stop/start messages share one toast, and so do nearby-device messages. Each alert has its own. Nothing is hidden: the stack scrolls when long. */
 (() => {
     'use strict';
+    const {el} = window.NetSentryDom;
     const POLL_MS = 15000;
     const FETCH_LIMIT = 200;
     const container = document.createElement('div');
@@ -32,19 +33,6 @@
         try {
             await fetch('/api/v1/notifications/read', {method: 'POST', body, credentials: 'same-origin', headers: {'X-CSRFToken': csrf()}});
         } catch (error) { console.error(error); }
-    }
-    /**
-     * @template {keyof HTMLElementTagNameMap} K
-     * @param {K} tag
-     * @param {string} [className]
-     * @param {string} [text]
-     * @returns {HTMLElementTagNameMap[K]}
-     */
-    function el(tag, className, text) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text !== undefined) node.textContent = text;
-        return node;
     }
     const fmt = /** @param {Date} date */ date => window.NetSentryTime ? window.NetSentryTime.format(date, 'weekday') : date.toISOString();
     const localiseText = /** @param {string} text */ text => window.NetSentryTime ? window.NetSentryTime.localiseText(text) : String(text);
