@@ -1,7 +1,7 @@
 /* A small SVG chart module: line, bar, stacked area and period charts.
  * Every chart has a crosshair tooltip (pointer and arrow keys), a legend for two or more series and a table. */
 /** @typedef {'bits' | 'kbit' | 'bytes' | 'db' | 'dbm' | 'ms' | 'seconds' | 'raw' | 'percent' | 'count'} ChartFormat */
-/** @typedef {{name: string, color: string, dashed?: boolean}} ChartLegendEntry */
+/** @typedef {{name: string, color: string}} ChartLegendEntry */
 /** @typedef {ChartLegendEntry & {values: (number | null)[]}} ChartSeries */
 /** @typedef {{title: string, note?: string, empty?: string, legend?: ChartLegendEntry[]}} ChartFrameSpec */
 /** @typedef {ChartFrameSpec & {kind?: 'line' | 'bar' | 'stack', format: ChartFormat, times: string[], series: ChartSeries[], zero?: boolean, shade?: boolean[]}} ChartSeriesSpec */
@@ -13,7 +13,7 @@
 /** @typedef {{x: number, y: number, size?: number, label?: string}} ChartPoint */
 /** @typedef {ChartFrameSpec & {points: ChartPointInput[], x: {format: ChartFormat, label: string}, y: {format: ChartFormat, label: string, zero?: boolean}, color?: string, sizeLabel?: string}} ChartScatterSpec */
 /** @typedef {HTMLElement & {stopChart?: (() => void) | null}} ChartHost */
-/** @typedef {{name: string, value: string, color?: string, dashed?: boolean}} ChartTipLine */
+/** @typedef {{name: string, value: string, color?: string}} ChartTipLine */
 
 (() => {
     'use strict';
@@ -149,7 +149,7 @@
             const legend = el('ul', 'chart-legend');
             named.forEach(series => {
                 const item = el('li');
-                const key = el('span', 'chart-key' + (series.dashed ? ' dashed' : ''));
+                const key = el('span', 'chart-key');
                 key.style.setProperty('--key', 'var(--' + series.color + ')');
                 item.append(key, series.name);
                 legend.append(item);
@@ -210,7 +210,7 @@
         lines.forEach(line => {
             const row = el('div', 'chart-tip-row');
             if (line.color) {
-                const key = el('span', 'chart-key' + (line.dashed ? ' dashed' : ''));
+                const key = el('span', 'chart-key');
                 key.style.setProperty('--key', 'var(--' + line.color + ')');
                 row.append(key);
             }
@@ -341,8 +341,7 @@
                     } else if (run.length === 1) {
                         svg('circle', {cx: x(times[run[0]]), cy: y(values[run[0]]), r: 4, class: 'chart-dot', style: `fill:var(--${series.color})`}, root);
                     } else {
-                        const className = 'chart-line' + (series.dashed ? ' dashed' : '');
-                        svg('path', {d: 'M' + points.join('L'), class: className, style: `stroke:var(--${series.color})`}, root);
+                                                svg('path', {d: 'M' + points.join('L'), class: 'chart-line', style: `stroke:var(--${series.color})`}, root);
                     }
                     run = [];
                 };
@@ -369,7 +368,7 @@
                     const height = /** @type {number} */ (stacked ? tops[order].top[chosen] : value);
                     svg('circle', {cx: place, cy: y(height), r: 4, class: 'chart-dot', style: `fill:var(--${series.color})`}, markers);
                 }
-                return {name: series.name, color: series.color, dashed: series.dashed, value: value === null ? 'no data' : format(value)};
+                return {name: series.name, color: series.color, value: value === null ? 'no data' : format(value)};
             });
             if (stacked) lines.reverse(); // in the order they are stacked on screen
             if (spec.shade && spec.shade[chosen]) lines.push({name: 'in this interval', value: 'Offline'});

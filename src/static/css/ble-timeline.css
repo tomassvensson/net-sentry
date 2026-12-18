@@ -62,7 +62,7 @@ button.bt-line:focus-visible { outline: 2px solid var(--neutral); outline-offset
     .bt-gap { font-size: .72rem; text-align: right; }
     .bt-dates { padding: 0; }
 }
-.bt-spark button.bt-no-signal { background: transparent; border: 1px dashed var(--tone); }
+.bt-spark button.bt-no-signal { background: transparent; border: 1px solid var(--tone); }
 .bt-common { color: var(--fit); }
 .bt-tools [data-summary] { display: grid; gap: .25rem; flex: 1 1 18rem; }
 .bt-tools button:disabled { opacity: .55; cursor: default; }

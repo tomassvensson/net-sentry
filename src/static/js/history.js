@@ -144,7 +144,7 @@
         [['down', 'Download'], ['up', 'Upload']].forEach(([key, label]) => chart('rate-' + key, {
             title: label + ' sync rate', format: 'kbit', series: [
                 {name: 'In use', values: s[`rate_${key}_kbit`], color: 'chart-' + key},
-                {name: 'Line could carry', values: s[`rate_max_${key}_kbit`], color: 'chart-' + key, dashed: true},
+                {name: 'Line could carry', values: s[`rate_max_${key}_kbit`], color: 'chart-' + key + '-alt'},
             ],
         }));
         chart('margin', {title: 'Noise margin (lowest in each interval)', format: 'db', zero: true, series: pair(s.margin_down_db, s.margin_up_db)});
@@ -346,7 +346,7 @@
                 (ratio !== null ? `It runs at about ${formats.raw(ratio)} × our own ping time to this device.` : ''),
             series: [
                 {name: 'Average', values: latency.series.raw, color: 'chart-important'},
-                {name: 'Highest', values: latency.series.raw_max, color: 'chart-important', dashed: true},
+                {name: 'Highest', values: latency.series.raw_max, color: 'chart-important-alt'},
             ],
         });
     }
@@ -361,7 +361,7 @@
         const empty = 'Not pinged in this period.';
         chart('ping', {title: 'Ping time', format: 'ms', zero: true, empty, series: [
             {name: 'Average', values: ping.series.rtt_ms, color: 'chart-down'},
-            {name: 'Highest', values: ping.series.rtt_max_ms, color: 'chart-down', dashed: true},
+            {name: 'Highest', values: ping.series.rtt_max_ms, color: 'chart-down-alt'},
         ]});
         chart('loss', {title: 'Packet loss', format: 'percent', zero: true, empty, series: [
             {name: 'Lost', values: ping.series.loss_percent, color: 'chart-up'},

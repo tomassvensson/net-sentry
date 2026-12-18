@@ -228,7 +228,7 @@
             title: 'Scan duration', format: 'seconds', zero: true, times: data.times, shade: data.offline,
             series: [
                 {name: 'Average', values: data.duration.mean, color: 'chart-down'},
-                {name: 'Longest', values: data.duration.max, color: 'chart-down', dashed: true},
+                {name: 'Longest', values: data.duration.max, color: 'chart-down-alt'},
             ],
             empty: 'No scan cycles recorded in this period.',
         });
