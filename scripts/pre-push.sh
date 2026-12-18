@@ -16,6 +16,14 @@ elif [[ -f ".venv/Scripts/activate" ]]; then
     source .venv/Scripts/activate
 fi
 
+# Type-check and lint the browser JavaScript (about 2 seconds). Needs `npm ci` once.
+if [[ -d "node_modules" ]]; then
+    echo "Checking JavaScript..."
+    npm run --silent check
+else
+    echo "Skipping JavaScript checks: run 'npm ci' to enable them."
+fi
+
 echo "Running quick tests..."
 pytest tests/ --timeout=60 -x -q
 

@@ -410,6 +410,9 @@ pre-commit run --all-files
 
 # Update hook versions
 pre-commit autoupdate
+
+# Optional pre-push hook: JavaScript type-check and lint, then the quick tests
+cp scripts/pre-push.sh .git/hooks/pre-push && chmod +x .git/hooks/pre-push
 ```
 
 ### Dependencies
@@ -459,9 +462,14 @@ pytest -m "not integration and not e2e" --timeout=60
 ruff check .
 mypy src/
 
+# JavaScript in src/static/js: type-check and lint (needs Node.js; run `npm ci` once first)
+npm run check
+
 # Coverage report
 pytest --cov=src --cov-report=term-missing
 ```
+
+The browser scripts stay plain JavaScript with no build step. Types are written as JSDoc comments and checked by `tsc --checkJs` (`tsconfig.json`). The types of the objects the scripts share through `window` are in `src/static/js/globals.d.ts`.
 
 ---
 
