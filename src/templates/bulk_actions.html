@@ -1,0 +1,28 @@
+<div class="bulk-bar" id="bulk-bar" role="region" aria-label="Selected devices" hidden
+     data-shown="{{ shown_devices }}" data-filter="{{ device_filter.query_string() }}">
+    <span class="bulk-count" id="bulk-count" role="status" aria-live="polite"></span>
+    <button type="button" class="bulk-link" id="bulk-select-all" hidden></button>
+    <span class="bulk-actions">
+        <button type="button" class="btn" data-bulk="hide" title="Keep them out of the table until they appear again">Hide</button>
+        <button type="button" class="btn" data-bulk="unhide" title="Show hidden devices in the table again"{% if not device_filter.hidden %} hidden{% endif %}>Show again</button>
+        <button type="button" class="btn" data-bulk="port_scan" title="Scan the configured TCP ports of devices with an IP address">Scan ports</button>
+        <button type="button" class="btn" data-bulk="full_port_scan" title="Scan all 65,535 TCP ports, one device after the other">Full port scan</button>
+        <button type="button" class="btn" data-bulk="merge_review" hidden title="Compare selected Bluetooth records before choosing which to merge">Review Bluetooth merge</button>
+        <button type="button" class="btn" data-bulk="ble_inspection" title="Read name, model, firmware and battery from Bluetooth LE devices; nothing is saved">Bluetooth inspection</button>
+        <button type="button" class="btn bulk-danger" data-bulk="delete" title="Delete them with all their history">Delete…</button>
+    </span>
+    <button type="button" class="bulk-link" id="bulk-clear">Clear selection</button>
+    <span class="bulk-message" id="bulk-message" role="status" aria-live="polite"></span>
+</div>
+<dialog class="ble-results" id="ble-results" aria-labelledby="ble-results-title">
+    <div class="ble-results-head">
+        <h2 id="ble-results-title">Bluetooth inspection</h2>
+        <button type="button" class="status-menu-close" id="ble-results-close" aria-label="Close">✕</button>
+    </div>
+    <p id="ble-results-status" role="status" aria-live="polite"></p>
+    <div class="table-scroll"><table class="ble-results-table">
+        <thead><tr><th scope="col">Device</th><th scope="col">Result</th></tr></thead>
+        <tbody></tbody>
+    </table></div>
+    <p class="ble-results-note">Read from the devices just now and shown here only: nothing is saved.</p>
+</dialog>

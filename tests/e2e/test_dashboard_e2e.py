@@ -45,7 +45,7 @@ def test_nearby_discovery_page(page: Page, base_url: str):
     page.goto(base_url)
     page.get_by_role("link", name="Nearby devices", exact=True).click()
     expect(page.get_by_role("heading", name="Nearby devices", exact=True)).to_be_visible()
-    expect(page.locator("#nearby-status")).to_contain_text("No Windows nearby scan has completed")
+    expect(page.locator("#nearby-status")).to_contain_text("No nearby scan has completed")
     expect(page.get_by_role("columnheader", name="Reported address")).to_be_visible()
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
@@ -155,13 +155,13 @@ class TestDashboard:
     def test_device_table_rendered(self, page: Page, base_url: str) -> None:
         """The device table wrapper should be present in the DOM."""
         page.goto(base_url)
-        table = page.locator("table")
+        table = page.locator("table:has(#device-table-body)")  # not the Bluetooth results table
         expect(table).to_be_visible()
 
     def test_table_has_expected_columns(self, page: Page, base_url: str) -> None:
         """The table header should contain the required column names."""
         page.goto(base_url)
-        header_row = page.locator("thead tr")
+        header_row = page.locator("table:has(#device-table-body) thead tr")
         expected_columns = ["MAC Address", "Type", "Vendor", "Last Seen"]
         for col in expected_columns:
             expect(header_row).to_contain_text(col)
@@ -794,7 +794,11 @@ def test_status_can_be_changed_from_the_device_table(page: Page, base_url: str) 
     expect(menu).to_be_visible()
     expect(page.locator("#status-menu-title")).to_have_text("Status of Picker laptop")
     expect(menu.get_by_role("menuitemradio", name="Not set")).to_have_attribute("aria-checked", "true")
-    expect(menu.get_by_role("menuitemradio")).to_have_count(20)
+    expect(menu.get_by_role("menuitemradio")).to_have_count(60)
+    box = menu.bounding_box()
+    assert box and box["y"] >= 0 and box["y"] + box["height"] <= page.viewport_size["height"]  # the list scrolls
+    page.keyboard.press("End")
+    expect(menu.get_by_role("menuitemradio", name="Blocked")).to_be_focused()
     page.keyboard.press("Escape")  # closing leaves the status unchanged
     expect(menu).to_be_hidden()
     expect(icon).to_be_focused()
@@ -1567,3 +1571,309 @@ def test_internet_history_and_prioritization(page: Page, base_url: str) -> None:
             for model in (LineSample, WifiSample, TrafficHour, PriorityPeriod):
                 session.query(model).filter_by(router=router).delete()
             session.query(Device).filter_by(mac_address=mac).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_filter_save_and_open_with_default(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, SavedFilter
+
+    with get_session(_engine) as session:
+        for index, status in enumerate(("family", "family", "guest")):
+            session.add(
+                Device(
+                    mac_address=f"02:F1:17:E2:00:{index:02X}",
+                    device_type="network",
+                    device_name=f"Filter test {index}",
+                    trust_status=status,
+                )
+            )
+    try:
+        page.goto(base_url + "/?show=all")
+        page.get_by_role("searchbox", name="Search").fill("filter test")
+        page.keyboard.press("Enter")
+        expect(page.locator(".filter-result")).to_contain_text("Showing 3 of")
+        page.locator("summary", has_text="Status").click()
+        page.get_by_role("checkbox", name="Family").check()
+        page.locator(".filter-result").click()  # closing the list applies it
+        expect(page.locator(".filter-result")).to_contain_text("Showing 2 of")
+        expect(page.locator("#device-table-body tr")).to_have_count(2)
+
+        page.get_by_text("Save filter…").click()
+        page.get_by_role("textbox", name="Name").fill("Family test")
+        page.get_by_role("checkbox", name="Open the table with this filter").check()
+        page.get_by_role("button", name="Save", exact=True).click()
+        expect(page.locator("#saved-filter")).to_contain_text("Family test ★ default")
+
+        page.goto(base_url)
+        expect(page).to_have_url(re.compile(r"q=filter\+test&status=family$"))
+        page.get_by_role("link", name="Clear filter").click()
+        expect(page.locator(".filter-result")).to_contain_text("Showing all")
+        page.get_by_role("button", name="Stop opening with this").wait_for(state="hidden")
+        page.locator("#saved-filter").select_option(label="Family test ★ default")
+        page.get_by_role("button", name="Stop opening with this").click()
+        expect(page.locator("#saved-filter")).not_to_contain_text("★ default")
+        page.goto(base_url)
+        expect(page.locator(".filter-result")).to_contain_text("Showing all")
+    finally:
+        with get_session(_engine) as session:
+            session.query(SavedFilter).delete()
+            session.query(Device).filter(Device.mac_address.like("02:F1:17:E2:00:%")).delete(synchronize_session=False)
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_select_hide_show_again_and_delete(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, VisibilityWindow
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    macs = [f"02:B0:1C:00:00:{index:02X}" for index in range(3)]
+    with get_session(_engine) as session:
+        for index, mac in enumerate(macs):
+            session.add(Device(mac_address=mac, device_type="network", device_name=f"Bulk test {index}"))
+            session.add(VisibilityWindow(mac_address=mac, first_seen=now, last_seen=now))
+    page.on("dialog", lambda dialog: dialog.accept())
+    try:
+        page.goto(base_url + "/?q=bulk+test")
+        expect(page.locator("#bulk-bar")).to_be_hidden()
+        boxes = page.locator("input[data-select]")
+        boxes.nth(0).click()
+        boxes.nth(2).click(modifiers=["Shift"])  # a range
+        expect(page.locator("#bulk-count")).to_have_text("3 devices selected")
+        boxes.nth(1).click()
+        page.get_by_role("button", name="Hide", exact=True).click()
+        expect(page.locator("#port-scan-status")).to_contain_text("Hid 2 devices")
+        expect(page.locator("#device-table-body tr")).to_have_count(1)
+        page.locator(".filter-result a", has_text="2 hidden").click()
+        expect(page.locator(".hidden-badge")).to_have_count(2)
+
+        page.locator("select[name=hidden]").select_option("only")
+        page.locator("#select-page").check()
+        page.get_by_role("button", name="Show again").click()
+        expect(page.locator("#port-scan-status")).to_contain_text("2 devices shown again")
+
+        page.goto(base_url + "/?q=bulk+test")
+        page.locator("#select-page").check()
+        page.get_by_role("button", name="Delete…").click()
+        expect(page.locator("#port-scan-status")).to_contain_text("Deleted 3 devices")
+        expect(page.locator("#device-table-body")).to_contain_text("No devices match this filter.")
+    finally:
+        with get_session(_engine) as session:
+            session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()
+            session.query(Device).filter(Device.mac_address.in_(macs)).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_statistics_page(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.history.pings import record_scan
+    from src.models import CollectorRun, Device, VisibilityWindow
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    mac = "02:5A:A7:00:00:01"
+    with get_session(_engine) as session:
+        # Hours without the collector are left out of the heatmap: let it have run for a day.
+        run = CollectorRun(started_at=now - timedelta(days=1), last_heartbeat_at=now, interval_seconds=60)
+        session.add(run)
+        session.flush()
+        run_id = run.id
+        session.add(Device(mac_address=mac, device_type="bluetooth", device_name="Statistics buds"))
+        session.add(VisibilityWindow(mac_address=mac, first_seen=now - timedelta(hours=3), last_seen=now))
+        record_scan(session, datetime.now(UTC) - timedelta(minutes=10), 7.5, {"bluetooth": 1}, {"SSDP": "test failure"})
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        page.goto(base_url)
+        page.get_by_role("link", name="Statistics", exact=True).click()
+        expect(page.get_by_role("heading", name="Statistics", exact=True)).to_be_visible()
+        expect(page.locator("[data-status]")).to_contain_text("Updated")
+        for name in ("seen", "bluetooth", "presence-heat", "duration"):
+            expect(page.locator(f'[data-chart="{name}"] svg')).to_have_count(1)
+        heat = page.locator('[data-chart="presence-heat"] svg')
+        heat.focus()
+        page.keyboard.press("ArrowDown")
+        expect(page.locator('[data-chart="presence-heat"] .chart-tip')).to_contain_text("Tue 00")
+        page.locator("[data-heat-kind]").select_option("bluetooth")
+        expect(page.locator('[data-table="failed"]')).to_contain_text("test failure")
+        expect(page.locator('[data-tile="scans"] b')).to_have_text("1")
+        page.set_viewport_size({"width": 360, "height": 800})
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        assert not errors
+    finally:
+        from src.models import ScanSample
+
+        with get_session(_engine) as session:
+            session.query(VisibilityWindow).filter_by(mac_address=mac).delete()
+            session.query(Device).filter_by(mac_address=mac).delete()
+            session.query(ScanSample).delete()
+            session.query(CollectorRun).filter_by(id=run_id).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_bluetooth_lookalikes_chain_and_merge(page: Page, base_url: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, VisibilityWindow
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    macs = [f"02:B1:E2:00:00:{step:02X}" for step in range(3)]
+    advert = {"address_type": "random", "companies": ["Apple, Inc. (0x004C)"]}
+    with get_session(_engine) as session:
+        for step, mac in enumerate(macs):
+            end = now - timedelta(minutes=16 * (2 - step))
+            session.add(
+                Device(mac_address=mac, device_type="bluetooth", device_name="E2E rotating buds", ble_metadata=advert)
+            )
+            session.add(
+                VisibilityWindow(
+                    mac_address=mac, first_seen=end - timedelta(minutes=15), last_seen=end, signal_strength_dbm=-60.0
+                )
+            )
+    page.on("dialog", lambda dialog: dialog.accept())
+    try:
+        page.goto(f"{base_url}/devices/{macs[-1]}")
+        section = page.locator("#lookalikes")
+        expect(section.get_by_role("heading", name="Same name and vendor")).to_be_visible()
+        expect(section.locator(".chain")).to_have_count(1)
+        expect(section.locator(".chain-head")).to_contain_text("3 addresses")
+        expect(section.locator(".sighting-table")).to_contain_text("-60 dBm")
+        section.get_by_role("button", name="Merge this chain into this device").click()
+        expect(page.locator("#merged-records")).to_contain_text(macs[0])
+        expect(page.locator("#lookalikes")).to_contain_text("No other records with this name and vendor.")
+    finally:
+        with get_session(_engine) as session:
+            session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()
+            session.query(Device).filter(Device.mac_address.in_(macs)).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_policy_and_preview_do_not_require_live_scanners(page: Page, base_url: str) -> None:
+    mac = "02:E2:E0:00:AB:71"
+    _seed_presence(mac, "Policy test")
+    page.goto(f"{base_url}/devices/{mac}")
+    form = page.locator("#policy-settings")
+    form.locator("[name=profile]").select_option("phone")
+    with page.expect_navigation():
+        form.get_by_role("button", name="Save device settings").click()
+    expect(form.locator("[name=profile]")).to_have_value("phone")
+    page.goto(f"{base_url}/alerts")
+    card = page.locator("#alert-scanner_failing")
+    card.locator("summary").click()
+    card.get_by_role("button", name="Preview frequency").click()
+    expect(card.locator(".message")).to_contain_text("Nothing sent or saved.")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_review_selected_bluetooth_records(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    macs = [f"02:B1:E3:00:00:{step:02X}" for step in range(3)]
+    with get_session(_engine) as session:
+        for i, mac in enumerate(macs):
+            session.add(
+                Device(mac_address=mac, device_type="bluetooth", device_name=f"ReviewCase {i}", vendor=f"Company {i}")
+            )
+    try:
+        page.goto(base_url + "/?q=ReviewCase")
+        review = page.get_by_role("button", name="Review Bluetooth merge")
+        page.locator(f'input[data-select][value="{macs[1]}"]').click()
+        expect(review).to_be_hidden()
+        page.locator(f'input[data-select][value="{macs[0]}"]').click()
+        review.click()
+        section = page.locator("#lookalikes")
+        expect(section).to_have_attribute("data-mac", macs[1])
+        expect(section).not_to_contain_text("ReviewCase 2")
+        section.get_by_text("Keep this instead").click()
+        expect(section).to_have_attribute("data-mac", macs[0])
+        section.locator("[data-merge-pick]").check()
+        page.once("dialog", lambda dialog: dialog.dismiss())
+        section.locator("[data-merge-selected]").click()
+        expect(section.locator("[data-merge-pick]")).to_be_checked()
+        page.once("dialog", lambda dialog: dialog.accept())
+        section.locator("[data-merge-selected]").click()
+        expect(page.locator("#merged-records")).to_contain_text(macs[1])
+    finally:
+        with get_session(_engine) as session:
+            session.query(Device).filter(Device.mac_address.in_(macs)).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_ble_timeline_compares_real_windows_and_changes(page: Page, base_url: str) -> None:
+    from datetime import UTC, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, VisibilityWindow
+
+    macs = [f"02:AB:CE:11:00:{step:02X}" for step in range(14)]
+    start = datetime(2026, 1, 1, 23, 30, tzinfo=UTC).replace(tzinfo=None)
+    with get_session(_engine) as session:
+        for i, mac in enumerate(macs):
+            first = start + timedelta(minutes=16 * (i % 13))
+            metadata = {
+                "address_type": "random",
+                "companies": ["Example"],
+                "services": ["Audio", "Battery"] if i in (0, 5) else ["Audio"],
+            }
+            session.add(
+                Device(mac_address=mac, device_type="bluetooth", device_name="Timeline buds", ble_metadata=metadata)
+            )
+            session.add(
+                VisibilityWindow(
+                    mac_address=mac,
+                    first_seen=first,
+                    last_seen=first + timedelta(minutes=15),
+                    signal_strength_dbm=None if i == 3 else -50 - i,
+                    scan_count=8,
+                )
+            )
+    try:
+        page.goto(f"{base_url}/devices/{macs[0]}#lookalikes")
+        timeline = page.locator("#ble-timeline")
+        expect(timeline).to_be_visible()
+        expect(timeline.locator(".bt-spark button")).to_have_count(14)
+        expect(timeline.locator("[data-bars] button")).to_have_count(14)
+        expect(timeline.locator("[data-summary]")).to_contain_text("Varies · Services")
+        details = timeline.locator("[data-comparison]")
+        expect(details).to_contain_text("Likely handover")
+        expect(details).to_contain_text("Gap 1m 0s")
+        expect(details).to_contain_text("Signal -1 dB")
+        expect(details).to_contain_text("Only here · Battery")
+        timeline.get_by_text("Matching properties", exact=False).click()
+        expect(details).to_contain_text("Timeline buds")
+        timeline.locator("[data-difference]").click()
+        expect(details).to_contain_text(macs[5])
+        timeline.locator("[data-zoom]").click()
+        expect(timeline.locator("[data-zoom]")).to_have_attribute("aria-pressed", "true")
+        timeline.locator("[data-scope]").select_option("1")
+        expect(timeline.locator("[data-bars] button")).to_have_count(13)
+        timeline.locator("[data-back]").click()
+        timeline.locator("[data-reference]").select_option("1")
+        expect(details).to_contain_text("Cannot merge")
+        timeline.locator("[data-reference]").select_option("auto")
+        timeline.locator("[data-bars] .bt-check").first.click()
+        expect(details).to_contain_text("Signal change unknown")
+        page.set_viewport_size({"width": 390, "height": 850})
+        assert timeline.evaluate("e => e.scrollWidth <= e.clientWidth")
+    finally:
+        with get_session(_engine) as session:
+            session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()
+            session.query(Device).filter(Device.mac_address.in_(macs)).delete()

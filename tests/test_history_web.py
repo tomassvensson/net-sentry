@@ -117,6 +117,8 @@ def test_demo_history_is_seeded_once_and_extended(session) -> None:
     assert line["ethernet"]["changes"]
     assert len({client["via"] for client in line["wifi_clients"]}) == 3
     assert sum(bool(client["probe"]) for client in line["wifi_clients"]) == 4
+    ping = queries.device_history(session, dataset["devices"][0]["mac_address"], 24, NOW)["ping"]
+    assert ping["attempts"] > 200 and ping["rtt_ms"] is not None
 
 
 def test_ap_label_only_for_multiple_recent_access_points(client, engine):

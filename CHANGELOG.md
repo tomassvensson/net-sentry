@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The FRITZ!Box's own latency measurement to each device (mesh `rt_latency`) is kept at the router's time and charted on the device page, with how it compares with Net Sentry's ping time (the unit is not documented).
+- Bluetooth devices that change their random address keep one record: while scanning, a new address with the same name, vendor and advertisement that appears shortly after such a device went quiet, at a similar signal, counts as that device; stored records are chained and merged hourly, and old addresses are deleted after 7 days (`bluetooth_merge` in `config.yaml`).
+- A Bluetooth device's page lists records with the same name and vendor, tells which were seen at the same time (different devices), chains addresses that hand over to each other, shows all their sightings with signal, and merges a chain or selected records into the device.
+- Bluetooth devices: everything an address advertised is kept and added up over scans (company IDs, services, transmit power, and Apple and Microsoft message types such as Find My or AirPods pairing) and is searchable in the device table.
+- Statistics page: devices seen over time by kind, Bluetooth devices nearby and per day, weekly heatmaps of devices around and of internet traffic (in the browser's time zone), Wi-Fi signal against ping time and packet loss, the devices with the most loss and slowest replies, which access point and band each device used, clients per access point and band, the busiest devices' traffic, and scanner health (scan duration, results, failed scanners, collector uptime). Scan cycles are now recorded and kept 90 days.
+- Select devices in the device table (Shift-click for a range, all devices a filter matches across pages) to hide them until they appear again, show them again, delete them with all their history, scan their ports (also a full scan of several devices in a row), or inspect several Bluetooth LE devices; Bluetooth results are shown, not saved.
+- 40 more device statuses (60 in all), e.g. Trusted, Kids, Laptop, Camera, Energy, Spare, Private MAC, Rogue access point and Compromised. The quick picker has three columns and scrolls on small screens. The new warning statuses are part of the default status lists of the unknown-device and suspicious-device alerts.
+- README table of the optional extras (`dev`, `monitor`, `postgres`, `observability`, `tracing`).
+- Filter the device table by text, status, type, category, last seen, open ports, IP address and notifications. Filters can be saved under a name, and one saved filter can be the default the table opens with.
+- Ping time and packet loss charts on a device's page, kept for `ping_history.days` (180 by default). Stored per 5 minutes, merged into hours after a week.
 - Browser login/logout with HttpOnly same-site session cookies.
 - Cross-cutting security regression coverage for auth, CSRF, CORS, CSP,
   trusted hosts, protected docs/metrics, and uploads.

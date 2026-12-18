@@ -13,8 +13,8 @@ from src.models import Device, VisibilityWindow
 from src.notifications import clock_marker
 
 LEVEL_NAMES = ("open", "WEP", "WPA or OWE", "WPA2", "WPA3")
-_NOT_LEARNED = ("suspicious", "blocked")
-_RECOGNISED = ("known", "family", "business", "office", "network")
+_NOT_LEARNED = ("suspicious", "rogue_ap", "intruder", "compromised", "quarantine", "blocked")
+_RECOGNISED = ("known", "trusted", "personal", "family", "business", "office", "network")
 _LEARN_FROM = timedelta(days=30)
 _OPEN_WORDS = ("OPEN", "OFFEN", "ABIERTA", "ABIERTO")
 

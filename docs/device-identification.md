@@ -108,6 +108,11 @@ is shown separately. The latest confirmation can come from an active client, a
 Wi-Fi association or a successful measurement. A retained measurement never opens
 a visibility window or triggers an arrival notification.
 
+Each new measurement is also kept, at the router's own time, and charted on the device page as **Latency measured
+by the router**, next to Net Sentry's own ping time. As the unit is not documented, the chart shows the raw value
+and how it compares with the ping: the median of router value divided by ping time, over the intervals with both.
+About 1 suggests milliseconds, about 1000 microseconds. Kept as long as `router_history.wifi_days`.
+
 A departure estimate spans the last positive observation and the first subsequent
 explicit offline poll recorded by this feature. Missing entries, failed polls and
 unsuccessful pings cannot establish the upper bound. An interval can span an outage
@@ -118,6 +123,54 @@ identifiers, transmit power and address type when available. It discards payload
 bytes. A company can supply a protocol or component used in another manufacturer's
 product. A random Bluetooth address cannot reliably identify the hardware vendor.
 Older records gain these fields only when seen again.
+
+## Bluetooth devices that change their address
+
+Many Bluetooth devices (phones, earbuds, watches, trackers) advertise under a random address that changes every
+few minutes, so one device leaves a trail of records. What each address advertised is kept and added up over
+scans: company IDs, service UUIDs (e.g. `Google LLC (0xFE2C)`, `Tile, Inc. (0xFEED)`), the transmit power and,
+for Apple and Microsoft, the type of each message (e.g. *Apple: Find My (0x12)*, *Apple: AirPods or Beats pairing
+(0x07)*, *Microsoft: Swift Pair (0x03)*). Payload bytes beyond a message type are never stored. The device table's
+search finds these too, e.g. `tile` or `0xfeed`.
+
+A Bluetooth device's page lists the records with the same name and vendor (both may be empty):
+
+- **Advertisement:** *same as this device*, *matches* (one advertised a part of what the other did: a short-lived
+  address has had less time to send every message), or what is in common.
+- **Seen at the same time** as this device: certainly a different device; such records cannot be merged.
+- **Chains:** records with a matching advertisement whose sightings hand over to each other: one address stops
+  being seen and within 10 minutes the next starts, at a signal within 15 dB. A likely trail of one device.
+- **Sightings in time order** with length, signal (average, lowest to highest), scans and the gap within a chain.
+
+### Automatic merging
+
+While scanning, a new random address (reported as random, or without a manufacturer prefix) counts as an existing
+Bluetooth device when all of these hold:
+
+- the same name and vendor, where no name matches no name and no vendor matches no vendor;
+- a matching advertisement: the same, or one a part of the other, or nothing advertised by either;
+- the device stopped being seen at most `bluetooth_merge.handover_seconds` (300) before the new address appeared,
+  and is not seen in the same scan: a device that is still around is another device;
+- its last signal is within `bluetooth_merge.signal_db` (10 dB) of the new one.
+
+Of several candidates, the closest signal and then the shortest gap win. The new address is then stored as an old
+address of the device, and its sightings count for the device, so the table keeps one record per device. Once an
+hour, the records already stored are chained (as on the device page) and merged into the oldest record of each
+chain. For stored records, two neighbours in a chain may also advertise different messages of the same companies:
+records from before advertisements added up hold only the last message, and Apple devices, for example, take turns
+sending several. Old addresses are deleted `bluetooth_merge.alias_days` (7) days after they were last seen; random addresses
+do not come back. Switch it all off with `bluetooth_merge.enabled: false`.
+
+Identical devices, for example four Tile trackers, can only be told apart by when they change address and by
+signal. When two change at the same moment, the closest signal decides, which is sometimes the wrong one: their
+histories can mix, but there stay about as many records as there are trackers instead of one per address.
+
+### Merging by hand
+
+**Merge this chain into this device**, or select records and **Merge selected into this device**, to keep one
+record: the sightings move to this device and the merged records leave the device table (they are kept, marked as
+merged). A merge is refused when any two of the records were seen at the same time. Sightings are not split off
+again after a merge.
 
 ## Inspect a BLE device you own
 
@@ -136,5 +189,34 @@ A phone connection can be interrupted. A device may refuse a connection or
 require authentication. The overall timeout is 30 seconds.
 
 Results are returned to the requesting page only. **Clear results** removes them
-from the page. Inspection does not refresh presence, store values in the database
-or follow a device to a new address.
+from the page. Inspection does not refresh presence or follow a device to a new address.
+The privacy report distinguishes advertised fields from connected reads. A local
+name flag means a name was seen over the air. The displayed name may come from
+the operating system.
+
+### Battery history
+
+On a BLE device you own, enable battery tracking and save device settings.
+An individual inspection now records the time and valid standard Battery
+Service percentage for that address. Other readings, including serial numbers,
+are discarded. Bulk inspections never add samples. Reload to see the last 60
+readings in order. Disabling tracking deletes this address’s battery history.
+
+A threshold of zero disables low battery alerts. A first low reading or a
+crossing from above to at or below the threshold queues an alert on the default
+channels while alerts are enabled. Another above-threshold reading rearms it.
+
+### Reading presence
+
+Last seen is a historical window. The status beside it evaluates individual
+observations at page load. Open the device to see the score, time, expiry and
+reason for accepting or rejecting each one. The highest eligible score wins.
+The scores rank sources and do not estimate the probability someone is home.
+
+At standard settings, a router association lasts six minutes, router latency
+three minutes from measurement, ping replies two minutes, Bluetooth 90 seconds
+and neighbour entries one minute. Profiles multiply these lifetimes, then the
+percentage control fine-tunes them. Saving applies the policy to that device’s
+presence watch. Existing watches retain window-based timing until configured.
+The Internet page lists active VPN peers separately and marks stale polls
+unknown after six minutes. No address matching infers a local identity from a VPN peer.

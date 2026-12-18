@@ -11,6 +11,7 @@
     <title>Net Sentry Device Tracker</title>
     <link rel="icon" href="data:,">
     {% include "page_assets.html" %}
+    <style>{{ static_text('css/filters.css') }}{{ static_text('css/bulk.css') }}</style>
     <style>
         :root {
             --bg: #1a1a2e;
@@ -97,7 +98,10 @@
         .status-menu-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; padding: 0.1rem 0.3rem 0.35rem; font-size: 0.75rem; color: var(--text-dim); }
         .status-menu-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22rem; }
         .status-menu-close { background: none; border: none; color: var(--text-dim); font-size: 1rem; line-height: 1; cursor: pointer; padding: 0.1rem 0.3rem; }
-        .status-menu-items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.15rem; }
+        /* 60 statuses: more columns on wider screens. The list scrolls only when the menu cannot fit on the screen (status-picker.js). */
+        .status-menu-items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.15rem; overflow-y: auto; overscroll-behavior: contain; }
+        @media (min-width: 760px) { .status-menu-items { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+        @media (min-width: 1100px) { .status-menu-items { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
         .status-menu-item { display: flex; align-items: center; gap: 0.45rem; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 4px; color: var(--text); font: inherit; font-size: 0.8rem; padding: 0.25rem 0.4rem; cursor: pointer; white-space: nowrap; }
         .status-menu-item:hover, .status-menu-item:focus-visible { border-color: var(--text-dim); outline: none; }
         .status-menu-item[aria-checked="true"] { font-weight: 700; border-color: var(--border); }
@@ -137,6 +141,8 @@
         td .btn { padding: 0.1rem 0.35rem; font-size: 0.75rem; white-space: nowrap; }
         td { white-space: nowrap; }
         td.device-name, td.device-vendor, td.device-ports { white-space: normal; }
+        th[aria-sort] { position: relative; }
+        .sort-link::after { content: ""; position: absolute; inset: 0; }
         .sort-link { color:inherit; text-decoration:underline dotted; text-underline-offset:0.2em; }
         .container {
             width: 100%;
@@ -223,6 +229,7 @@
             <a class="btn" href="/radio" style="text-decoration:none;">Radio diagnostics</a>
             <a class="btn" href="/nearby" style="text-decoration:none;">Nearby devices</a>
             <a class="btn" href="/internet" style="text-decoration:none;">Internet</a>
+            <a class="btn" href="/statistics" style="text-decoration:none;">Statistics</a>
             <a class="btn" href="/alerts" style="text-decoration:none;">Alerts</a>
             <button class="btn" data-port-scan="">Scan ports on all devices</button>
             <span class="refresh-indicator">Refreshing...</span>
@@ -246,10 +253,12 @@
                 <span title="Estimate. The table refreshes every 30 seconds, but waits while you use it: until the pointer leaves it, or after a minute without activity.">Next refresh: <time id="table-next-refresh">…</time></span>
             </p>
         </div>
+        {% include "device_filter.html" %}
         <div class="table-scroll" role="region" aria-label="Devices">
         <table>
             <thead>
                 <tr>
+                    <th class="select-col" scope="col"><input type="checkbox" id="select-page" aria-label="Select all devices on this page" title="Select all devices on this page (Shift-click a row's box to select a range)"></th>
                     {% for key, label, description, initial_order in [
                         ('status', 'ST', 'Status: sort by your device status (click an icon to change it)', 'desc'),
                         ('mac', 'MAC Address', 'Sort by MAC address', 'asc'),
@@ -267,12 +276,12 @@
                         ('port_scan', 'Port scan', 'Sort by scan availability and pending requests', 'asc')
                     ] %}
                     {% set next_order = ('desc' if order == 'asc' else 'asc') if sort == key else initial_order %}
-                    <th{% if key == 'signal' %} class="device-signal"{% elif key in ('status', 'ip', 'type', 'last_seen', 'first_seen', 'ping_loss') %} class="narrow"{% endif %} scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == key else 'none' }}"><a class="sort-link" href="/?sort={{ key }}&amp;order={{ next_order }}" title="{{ description }}"{% if key == 'status' %} aria-label="ST: status"{% endif %}>{{ label }}{% if sort == key %}&nbsp;{{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>
+                    <th{% if key == 'signal' %} class="device-signal"{% elif key in ('status', 'ip', 'type', 'last_seen', 'first_seen', 'ping_loss') %} class="narrow"{% endif %} scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == key else 'none' }}"><a class="sort-link" href="/?{{ filter_prefix }}sort={{ key }}&amp;order={{ next_order }}" title="{{ description }}"{% if key == 'status' %} aria-label="ST: status"{% endif %}>{{ label }}{% if sort == key %}&nbsp;{{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>
                     {% endfor %}
                 </tr>
             </thead>
             <tbody id="device-table-body"
-                   data-refresh-url="/api/v1/devices-table?page={{ page }}&amp;sort={{ sort }}&amp;order={{ order }}">
+                   data-refresh-url="/api/v1/devices-table?{{ filter_prefix }}page={{ page }}&amp;sort={{ sort }}&amp;order={{ order }}">
                 {% include "devices_table.html" %}
             </tbody>
         </table>
@@ -284,7 +293,7 @@
                     if (performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return;
                     const saved = JSON.parse(sessionStorage.getItem('ns-device-table') || 'null');
                     if (!saved || saved.url !== location.pathname + location.search || Date.now() - saved.at > 3600000) return;
-                    if (saved.columns !== document.querySelectorAll('thead th').length) return;  // saved by a version with other columns
+                    if (saved.columns !== document.getElementById('device-table-body').closest('table').tHead.rows[0].cells.length) return;  // saved by a version with other columns
                     const body = document.getElementById('device-table-body');
                     body.innerHTML = saved.html;
                     body.dataset.refreshUrl = saved.refreshUrl;
@@ -294,6 +303,7 @@
                 } catch (_) { /* storage unavailable: show the fresh table */ }
             })();
         </script>
+        {% include "bulk_actions.html" %}
     </div>
     </main>
     <div class="page-messages" id="page-messages">
@@ -334,6 +344,8 @@
     </script>
 <script src="/static/js/port-scan.js" defer></script>
 <script src="/static/js/dashboard.js" defer></script>
+<script src="/static/js/filters.js" defer></script>
+<script src="/static/js/bulk.js" defer></script>
 <script src="/static/js/status-picker.js" defer></script>
 </body>
 </html>

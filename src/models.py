@@ -34,6 +34,7 @@ class Device(Base):
     hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
     ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
     observations: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    preferences: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     ble_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     ping_rtt_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
     ping_rtt_upper_bound: Mapped[bool | None] = mapped_column(nullable=True)
@@ -65,6 +66,9 @@ class Device(Base):
     # The record is kept for audit purposes; the canonical device holds the
     # aggregated visibility history.
     merged_into: Mapped[str | None] = mapped_column(String(17), nullable=True)
+    # Hidden from the device table by the operator at this time, until the device appears again: hidden while its
+    # latest visibility window started at or before this time (see src/device_filter.py).
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Human-readable label / alias for the device set by the operator.
     label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     # Free-form operator notes about this device.
@@ -392,6 +396,68 @@ class WifiSample(Base):
     )
 
 
+class RouterLatencySample(Base):
+    """A router's own latency measurement to a device (FRITZ!Box mesh ``rt_latency``), at the router's time.
+
+    AVM does not document the unit, so the raw value is kept as reported.
+    """
+
+    __tablename__ = "router_latency_samples"
+
+    mac_address: Mapped[str] = mapped_column(String(17), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, primary_key=True)  # when the router measured, UTC
+    router: Mapped[str] = mapped_column(String(128), primary_key=True)
+    raw: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    __table_args__ = (Index("ix_router_latency_samples_at", "at"),)
+
+
+class SavedFilter(Base):
+    """A named filter of the device table; at most one is the default the table opens with."""
+
+    __tablename__ = "saved_filters"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    query: Mapped[str] = mapped_column(Text, nullable=False)  # canonical query string, see src/device_filter.py
+    is_default: Mapped[bool] = mapped_column(default=False, server_default="0", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.now())
+
+
+class PingSample(Base):
+    """A device's pings in one interval: 5 minutes, merged into hours after a week (src/history/pings.py)."""
+
+    __tablename__ = "ping_samples"
+
+    # The key in this order also serves the charts, which read one device's rows by time.
+    mac_address: Mapped[str] = mapped_column(String(17), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, primary_key=True)  # start of the interval, UTC
+    seconds: Mapped[int] = mapped_column(Integer, primary_key=True)  # 300 or 3600
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    replies: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Reply times, for the average and the highest; a "<1 ms" reply counts as 1 ms.
+    rtt_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    rtt_sum_ms: Mapped[float] = mapped_column(Float, nullable=False)
+    rtt_max_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    __table_args__ = (Index("ix_ping_samples_seconds_at", "seconds", "at"),)  # for merging and purging
+
+
+class ScanSample(Base):
+    """One scan cycle of the collector: how long it took, what it found and which scanners failed."""
+
+    __tablename__ = "scan_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)  # when the cycle started, UTC
+    duration_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    wifi: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # results per scanner
+    bluetooth: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    network: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Scanner name -> reason, for the scanners that failed in this cycle.
+    failures: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+
+
 class TrafficCounter(Base):
     """The last reading of a byte counter; ``subject`` is a MAC, or "*" for the router's total."""
 
@@ -445,3 +511,17 @@ class RadioEvent(Base):
     reported_time: Mapped[str | None] = mapped_column(String(80), nullable=True)
     channel: Mapped[int | None] = mapped_column(Integer, nullable=True)
     message: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class BatterySample(Base):
+    __tablename__ = "battery_samples"
+    mac_address: Mapped[str] = mapped_column(String(17), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    level: Mapped[int] = mapped_column(Integer)
+
+
+class VpnSnapshot(Base):
+    __tablename__ = "vpn_snapshots"
+    router: Mapped[str] = mapped_column(String(128), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime)
+    peers: Mapped[list[str]] = mapped_column(JSON)

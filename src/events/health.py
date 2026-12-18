@@ -152,7 +152,7 @@ def check_important_offline(alerting: Alerting, facts: CycleFacts) -> None:
         .filter(
             Device.merged_into.is_(None),
             Device.trust_status.in_(options["statuses"]) | Device.category.in_(categories),
-            Device.trust_status.not_in(("retired",)),
+            Device.trust_status.not_in(("spare", "repair", "retired")),  # expected to be off
         )
         .all()
     )

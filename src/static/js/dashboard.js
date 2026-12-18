@@ -156,7 +156,7 @@
                 html: body.innerHTML.replace(/aria-expanded="true"/g, 'aria-expanded="false"'),
                 scrollY: window.scrollY,
                 refreshedAt,
-                columns: document.querySelectorAll('thead th').length,
+                columns: body.closest('table').tHead.rows[0].cells.length,  // the device table's own columns
                 at: Date.now(),
             }));
         } catch (_) { /* storage full or unavailable: Back shows a fresh table */ }

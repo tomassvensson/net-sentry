@@ -12,7 +12,9 @@ from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from src.ble_metadata import merge_metadata
 from src.bluetooth_scanner import BluetoothDevice
+from src.config import BluetoothMergeConfig
 from src.models import Device, VisibilityWindow
 from src.network_discovery import NetworkDevice
 from src.wifi_scanner import WifiNetwork
@@ -94,7 +96,9 @@ def upsert_bluetooth_device(session: Session, bt_device: BluetoothDevice) -> Dev
         device.device_name = bt_device.device_name or device.device_name
 
     if bt_device.ble_metadata is not None:
-        device.ble_metadata = {**bt_device.ble_metadata, "at": bt_device.scan_time.isoformat()}
+        # Added up over scans: a device takes turns advertising different messages.
+        incoming = {**bt_device.ble_metadata, "at": bt_device.scan_time.isoformat()}
+        device.ble_metadata = merge_metadata(device.ble_metadata, incoming)
         if bt_device.ble_metadata.get("address_type") == "random" and device.device_type == "bluetooth":
             device.vendor = None
 
@@ -216,13 +220,19 @@ def track_bluetooth_scan(
     session: Session,
     bt_devices: list[BluetoothDevice],
     gap_seconds: int = DEFAULT_GAP_SECONDS,
+    merge: BluetoothMergeConfig | None = None,
 ) -> list[tuple[Device, VisibilityWindow, datetime | None]]:
     """Process a Bluetooth scan result: update devices and visibility windows.
+
+    With ``merge`` enabled, a new random address that continues a device which just stopped being seen becomes
+    an old address of that device (see :func:`src.ble_lookalikes.predecessor`), and so does every later sighting
+    of it: the device keeps one record instead of one per address.
 
     Args:
         session: Active database session.
         bt_devices: List of scanned Bluetooth devices.
         gap_seconds: Max gap seconds for visibility windows.
+        merge: Settings for following devices that change their random address.
 
     Returns:
         List of (Device, VisibilityWindow, previous_last_seen) tuples for each
@@ -230,13 +240,19 @@ def track_bluetooth_scan(
         prior window when a new window is opened, or ``None`` otherwise.
     """
     results: list[tuple[Device, VisibilityWindow, datetime | None]] = []
+    # Addresses of this scan, and devices that took over an address in it: none of these can be the one a new
+    # address continues.
+    present = {bt_device.mac_address for bt_device in bt_devices}
     for bt_device in bt_devices:
+        known = session.query(Device.id).filter_by(mac_address=bt_device.mac_address).first() is not None
         device = upsert_bluetooth_device(session, bt_device)
         if device is None:
             continue
+        if merge is not None and merge.enabled:
+            device = _follow_address(session, device, bt_device, known, present, merge)
         window, is_new, previous_last_seen = update_visibility(
             session,
-            mac_address=bt_device.mac_address,
+            mac_address=device.mac_address,
             scan_time=bt_device.scan_time,
             signal_dbm=bt_device.signal_dbm,
             gap_seconds=gap_seconds,
@@ -245,6 +261,50 @@ def track_bluetooth_scan(
             device.reconnect_count += 1
         results.append((device, window, previous_last_seen))
     return results
+
+
+def _follow_address(
+    session: Session,
+    device: Device,
+    seen: BluetoothDevice,
+    known: bool,
+    present: set[str],
+    merge: BluetoothMergeConfig,
+) -> Device:
+    """The record a sighting counts for: the device itself, or the device this address is an old or new one of."""
+    from src.ble_lookalikes import link_alias, predecessor
+
+    if device.merged_into:
+        canonical = session.query(Device).filter_by(mac_address=device.merged_into, merged_into=None).first()
+        if canonical is None:
+            return device
+        link_alias(device, canonical, seen.scan_time)
+        present.add(canonical.mac_address)
+        return canonical
+    if known or not _random_address(device, seen):
+        return device
+    session.flush()  # the new record must be visible to the query, and must not match itself
+    found = predecessor(
+        session,
+        device,
+        seen.signal_dbm,
+        seen.scan_time,
+        present,
+        timedelta(seconds=merge.handover_seconds),
+        merge.signal_db,
+    )
+    if found is None:
+        return device
+    link_alias(device, found, seen.scan_time)
+    present.add(found.mac_address)  # one new address per device and scan
+    logger.info("A Bluetooth device continued under a new random address.")
+    return found
+
+
+def _random_address(device: Device, seen: BluetoothDevice) -> bool:
+    """A random Bluetooth address: reported as such, or without a manufacturer prefix to look up."""
+    address_type = (seen.ble_metadata or {}).get("address_type")
+    return address_type == "random" or (address_type is None and not device.vendor)
 
 
 def get_all_devices_with_latest_window(

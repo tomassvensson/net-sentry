@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 
 from src.history import queries
 from src.history.record import TOTAL, store_state
-from src.models import Base, LineSample, PriorityPeriod, TrafficHour, WifiSample
+from src.models import Base, LineSample, PingSample, PriorityPeriod, TrafficHour, WifiSample
 from src.routers.status import RouterState
 from tests.test_events_router import BOX
 
@@ -137,3 +137,67 @@ def test_history_counts_overlaps_once_and_shares_add_up(session):
         "prio_default_bps": 62.5,
         "prio_low_bps": 12.5,
     }
+
+
+def test_device_ping_time_and_loss(session) -> None:
+    from src.history.pings import add_ping
+
+    for ago, attempts, replies, rtt in ((50, 1, 1, 2.0), (49, 1, 1, 4.0), (48, 1, 0, None), (20, 4, 3, 9.5)):
+        add_ping(session, CLIENT, NOW - timedelta(minutes=ago), attempts, replies, rtt)
+    add_ping(session, MASTER, NOW - timedelta(minutes=5), 1, 0, None)
+    add_ping(session, CLIENT, NOW - timedelta(hours=7), 1, 0, None)  # before the period
+    session.flush()
+    assert queries.has_device_history(session, CLIENT)
+    ping = queries.device_history(session, CLIENT, 6, NOW)["ping"]
+    rtt = [value for value in ping["series"]["rtt_ms"] if value is not None]
+    highest = [value for value in ping["series"]["rtt_max_ms"] if value is not None]
+    loss = [value for value in ping["series"]["loss_percent"] if value is not None]
+    assert (rtt, highest, loss) == ([3.0, 9.5], [4.0, 9.5], [33.3, 25.0])
+    totals = (ping["attempts"], ping["replies"], ping["rtt_ms"], ping["rtt_max_ms"], ping["loss_percent"])
+    assert totals == (7, 5, 5.17, 9.5, 28.6)
+    nothing = queries.device_history(session, REPEATER, 6, NOW)["ping"]
+    assert (nothing["attempts"], nothing["rtt_ms"], nothing["loss_percent"]) == (0, None, None)
+    assert set(nothing["series"]["rtt_ms"]) == {None}
+
+
+def test_hourly_ping_rows_on_short_and_long_charts(session) -> None:
+    hour = NOW - timedelta(hours=3)  # 09:00 to 10:00
+    session.add(
+        PingSample(
+            mac_address=CLIENT,
+            seconds=3600,
+            at=hour,
+            attempts=60,
+            replies=57,
+            rtt_count=57,
+            rtt_sum_ms=114.0,
+            rtt_max_ms=30.0,
+        )
+    )
+    session.flush()
+    short = queries.device_history(session, CLIENT, 6, NOW)  # 15-minute intervals: in the one at 09:30
+    index = short["times"].index((hour + timedelta(minutes=30)).replace(tzinfo=UTC).isoformat())
+    assert short["ping"]["series"]["rtt_ms"][index] == 2.0
+    assert [value for value in short["ping"]["series"]["loss_percent"] if value is not None] == [5.0]
+    long = queries.device_history(session, CLIENT, 720, NOW)  # 2-hour intervals: in the one at 08:00
+    index = long["times"].index((hour - timedelta(hours=1)).replace(tzinfo=UTC).isoformat())
+    assert long["ping"]["series"]["rtt_max_ms"][index] == 30.0
+
+
+def test_router_latency_and_how_it_compares_with_ping(session) -> None:
+    from src.history.pings import add_ping
+    from src.models import RouterLatencySample
+
+    for ago, raw, rtt in ((50, 2000, 2.0), (49, 4000, 4.0), (20, 10_000, 5.0)):
+        session.add(RouterLatencySample(mac_address=CLIENT, at=NOW - timedelta(minutes=ago), router=BOX, raw=raw))
+        add_ping(session, CLIENT, NOW - timedelta(minutes=ago), 1, 1, rtt)
+    session.add(RouterLatencySample(mac_address=CLIENT, at=NOW - timedelta(minutes=5), router=BOX, raw=7000))  # no ping
+    session.flush()
+    assert queries.has_device_history(session, CLIENT)
+    latency = queries.device_history(session, CLIENT, 6, NOW)["router_latency"]
+    assert [v for v in latency["series"]["raw"] if v is not None] == [3000.0, 10_000.0, 7000.0]
+    assert [v for v in latency["series"]["raw_max"] if v is not None] == [4000, 10_000, 7000]
+    assert latency["current"]["raw"] == 7000
+    assert (latency["ratio_to_ping"], latency["compared"]) == (2000.0, 2)  # 3000 / 3 ms and 10000 / 5 ms
+    nothing = queries.device_history(session, REPEATER, 6, NOW)["router_latency"]
+    assert (nothing["current"], nothing["ratio_to_ping"]) == (None, None)

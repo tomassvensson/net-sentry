@@ -1,0 +1,28 @@
+<link rel="stylesheet" href="/static/css/ble-timeline.css">
+<section class="ble-time" id="ble-timeline" hidden aria-labelledby="ble-time-title">
+    <script type="application/json" id="ble-time-data">{{ look.timeline|tojson }}</script>
+    <div class="bt-tools">
+        <h3 id="ble-time-title">Address timeline</h3>
+        <label>Show <select data-scope aria-label="Timeline group"></select></label>
+        <button type="button" class="btn" data-zoom aria-pressed="false">Zoom to handover</button>
+    </div>
+    <p class="status-hint">Each bar spans one sighting. The overview shows the whole period. Higher bars indicate stronger signals. Outlined dashes mean no signal reading. The current address is blue. Select a row to compare it with the previous sighting in that chain.{% if not look.sightings_shown_all %} Showing the latest {{ look.sightings|length }} sightings only.{% endif %}</p>
+    <div class="bt-key"><span>Likely handover</span><span>Check evidence</span><span>Overlap with selection or prior link</span><span>First or unlinked</span></div>
+    <div class="bt-overview" data-overview></div>
+    <div class="bt-tools"><span data-summary></span><button type="button" class="btn" data-difference>Next property change</button></div>
+    <div class="bt-scroll" tabindex="0" aria-label="Bluetooth sighting timeline">
+        <div class="bt-grid">
+            <div class="bt-line bt-head"><span>Chain · address</span><div data-axis></div><span>Gap</span><span>Signal</span><span>Properties</span></div>
+            <div data-bars></div>
+        </div>
+    </div>
+    <div class="bt-tools">
+        <button type="button" class="btn" data-back aria-label="Previous sighting">←</button>
+        <strong data-position></strong>
+        <button type="button" class="btn" data-next aria-label="Next sighting">→</button>
+        <label>Compare with <select data-reference aria-label="Comparison sighting"></select></label>
+    </div>
+    <div data-comparison aria-live="polite"></div>
+    <p class="status-hint">Times are local. Signal is the window’s last RSSI, with its range when recorded. Names and transmit power are stored per address. Services, companies and message types accumulate across scans. A missing field may simply have gone unobserved.</p>
+</section>
+<script src="/static/js/ble-timeline.js" defer></script>

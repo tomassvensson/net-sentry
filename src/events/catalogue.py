@@ -211,7 +211,11 @@ SPECS: tuple[EventSpec, ...] = (
         "Unknown device joins the LAN",
         "A device you have not recognised appears on your network, not just nearby.",
         (
-            _statuses("statuses", "Statuses that count as unknown", ["not_set", "unknown", "suspicious", "blocked"]),
+            _statuses(
+                "statuses",
+                "Statuses that count as unknown",
+                ["not_set", "private_mac", "unknown", "suspicious", "intruder", "blocked"],
+            ),
             Option("returning", "flag", "Also when such a device returns", False),
             Option("away_hours", "number", "Returning means away for at least (hours)", 24, low=1, high=8760),
             Option("without_mac", "flag", "Include hosts known only by IP (ping or SNMP)", False),
@@ -263,7 +267,11 @@ SPECS: tuple[EventSpec, ...] = (
         "Suspicious device visible",
         "A device with one of these statuses becomes visible.",
         (
-            _statuses("statuses", "Statuses", ["suspicious", "blocked"]),
+            _statuses(
+                "statuses",
+                "Statuses",
+                ["suspicious", "tracker", "rogue_ap", "intruder", "compromised", "quarantine", "blocked"],
+            ),
             Option("away_minutes", "number", "Again after it was not seen for (minutes)", 30),
         ),
         priority=5,

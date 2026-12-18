@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Statistics — Net Sentry</title>
+    <link rel="icon" href="data:,">
+    {% include "page_assets.html" %}
+    {% include "nearby_styles.html" %}
+    <script src="/static/js/request-errors.js" defer></script>
+    <style>{{ static_text('css/history.css') }}
+        .stats-select { display: inline-flex; gap: 0.4rem; align-items: center; max-width: 100%; margin: 0.2rem 0 0.4rem; font-size: 0.85rem; }
+        .stats-select select { font: inherit; min-width: 0; max-width: min(100%, 24rem); }
+        .history-table a { color: inherit; }
+    </style>
+    <script src="/static/js/charts.js" defer></script>
+    <script src="/static/js/statistics.js" defer></script>
+</head>
+<body>
+{% include "demo_banner.html" %}
+<header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Statistics</h1><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
+<main>
+<div class="history" data-statistics>
+    <div class="history-filters">{% include "history_range.html" %}</div>
+    <nav class="history-jump" aria-label="Sections"><a href="#devices">Devices around</a><a href="#connections">Connection quality</a><a href="#wifi">Wi-Fi</a><a href="#traffic">Traffic</a><a href="#scanner">Scanner</a></nav>
+    <div class="history-body">
+        <h2 id="devices">Devices around</h2>
+        <div class="history-grid two">
+            <div class="chart wide" data-chart="seen"></div>
+            <div class="chart" data-chart="bluetooth"></div>
+            <div class="chart" data-chart="bluetooth-days"></div>
+            <div class="wide">
+                <label class="stats-select">Devices
+                    <select data-heat-kind aria-label="Which devices the heatmap shows">
+                        <option value="all">All</option>
+                        <option value="lan">Network (LAN)</option>
+                        <option value="wifi">Wi-Fi clients</option>
+                        <option value="ap">Wi-Fi networks</option>
+                        <option value="bluetooth">Bluetooth</option>
+                    </select>
+                </label>
+                <div class="chart" data-chart="presence-heat"></div>
+            </div>
+        </div>
+        <p class="history-note">Counted: different devices seen in each interval. Shaded: the collector was not running, so nothing could be seen.</p>
+
+        <h2 id="connections">Connection quality</h2>
+        <label class="stats-select">Device
+            <select data-signal-device aria-label="Device for the signal charts"><option value="">All Wi-Fi devices</option></select>
+        </label>
+        <div class="history-grid two">
+            <div class="chart" data-chart="signal-rtt"></div>
+            <div class="chart" data-chart="signal-loss"></div>
+        </div>
+        <p class="history-note" data-signal-note></p>
+        <div class="history-grid two">
+            <div><h3 class="chart-title">Most packet loss</h3><div class="history-scroll"><table class="history-table" data-table="loss"><thead><tr><th>Device</th><th>Lost</th><th>Pings</th><th>Average</th></tr></thead><tbody></tbody></table></div></div>
+            <div><h3 class="chart-title">Slowest replies</h3><div class="history-scroll"><table class="history-table" data-table="slow"><thead><tr><th>Device</th><th>Average</th><th>Highest</th><th>Lost</th></tr></thead><tbody></tbody></table></div></div>
+        </div>
+        <p class="history-note" data-connections-note></p>
+
+        <h2 id="wifi">Wi-Fi: access points and bands</h2>
+        <div class="history-grid two">
+            <div class="chart" data-chart="per-node"></div>
+            <div class="chart" data-chart="per-band"></div>
+            <div class="chart wide" data-chart="roaming"></div>
+        </div>
+        <p class="history-note">From the router's Wi-Fi client list, read every 5 minutes. Devices that switched access point most often come first.</p>
+
+        <h2 id="traffic">Traffic</h2>
+        <div class="history-grid two">
+            <div class="chart wide" data-chart="talkers"></div>
+            <div class="chart wide" data-chart="traffic-heat"></div>
+        </div>
+
+        <h2 id="scanner">Scanner</h2>
+        <div class="history-tiles">
+        {% for key, label in [('coverage', 'Collector running'), ('scans', 'Scans'), ('duration', 'Typical scan'), ('failed', 'Failed scanners')] %}
+            <div class="history-tile" data-tile="{{ key }}"><span>{{ label }}</span><b></b><small></small></div>
+        {% endfor %}
+        </div>
+        <div class="history-grid two">
+            <div class="chart" data-chart="duration"></div>
+            <div class="chart" data-chart="found"></div>
+            <div class="chart wide" data-chart="failures"></div>
+        </div>
+        <div class="history-scroll"><table class="history-table" data-table="failed"><thead><tr><th>Scanner</th><th>Failed</th><th>Last</th><th>Last reason</th></tr></thead><tbody></tbody></table></div>
+    </div>
+</div>
+</main>
+</body>
+</html>

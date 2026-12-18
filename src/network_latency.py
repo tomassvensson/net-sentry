@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
+from src.history.pings import add_ping
 from src.models import Device, VisibilityWindow
 from src.network_discovery import NetworkDevice
 from src.platform_utils import console_encoding
@@ -71,7 +72,7 @@ def record_ping(
     window: VisibilityWindow | None = None,
     gap_seconds: int = 300,
 ) -> None:
-    """Atomically accumulate checks; UI jobs and discovery can overlap."""
+    """Atomically accumulate checks, and keep this one for the history; UI jobs and discovery can overlap."""
     if not result.attempted:
         return
     reply_count = int(result.rtt_ms is not None) if replies is None else replies
@@ -98,6 +99,7 @@ def record_ping(
             "ping_checked_at",
         ],
     )
+    add_ping(session, device.mac_address, checked_at, attempts, reply_count, result.rtt_ms)
     if window is None:
         window = (
             session.query(VisibilityWindow)

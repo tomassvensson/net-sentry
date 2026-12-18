@@ -134,6 +134,7 @@ class RouterState:
     wired_clients: dict[str, str | None] | None = None
     active_lan_macs: set[str] = field(default_factory=set)
     offline_lan_macs: set[str] = field(default_factory=set)
+    vpn_peers: list[str] | None = None
     latency_by_mac: dict[str, tuple[int, int]] = field(default_factory=dict)
 
 
@@ -237,6 +238,7 @@ def fetch_state(router: RouterConfig, label: str, wanted: Iterable[str]) -> Rout
     if STATIONS in parts:
         _read_stations(box, state)
         if (hosts := _read_hosts(box)) is not None:
+            state.vpn_peers = _vpn_peers(hosts)
             state.priorities = priorities_from_hosts(box.router, hosts)
             state.active_lan_macs = _active_lan_macs(hosts)
             state.offline_lan_macs = _lan_macs(hosts, "0") - state.active_lan_macs
@@ -535,3 +537,12 @@ class RouterPoller:
 
 
 poller = RouterPoller()
+
+
+def _vpn_peers(items: list[Any]) -> list[str]:
+    peers = []
+    for item in items:
+        fields = {fritzbox._local(child.tag): (child.text or "").strip() for child in item}
+        if fields.get("X_AVM-DE_VPN") == "1" and fields.get("Active") == "1":
+            peers.append(fields.get("HostName") or fields.get("IPAddress") or "Unnamed VPN peer")
+    return peers

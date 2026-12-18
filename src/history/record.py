@@ -3,15 +3,24 @@
 import logging
 from collections import defaultdict
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from src.config import RouterHistoryConfig
+from src.config import BluetoothMergeConfig, RouterHistoryConfig
 from src.database import get_session
-from src.models import Device, LineSample, PriorityPeriod, TrafficCounter, TrafficHour, WifiSample
+from src.history import pings
+from src.models import (
+    Device,
+    LineSample,
+    PriorityPeriod,
+    RouterLatencySample,
+    TrafficCounter,
+    TrafficHour,
+    WifiSample,
+)
 from src.presence_calendar import as_naive_utc, as_utc
 from src.routers.priority import DevicePriority
 from src.routers.status import RouterState
@@ -99,8 +108,23 @@ def store_state(session: Session, state: RouterState, now: datetime) -> None:
         readings.setdefault(canonical[item.macs], (item.down_bytes, item.up_bytes, item.name))
     if readings:
         _store_counters(session, router, readings, at)
+    if state.latency_by_mac:
+        _store_latency(session, router, state.latency_by_mac)
     if state.priorities is not None:
         _store_priorities(session, router, state.priorities, at.replace(microsecond=0))
+
+
+def _store_latency(session: Session, router: str, readings: dict[str, tuple[int, int]]) -> None:
+    """Keep each new latency measurement once, at the router's own time: it repeats the last one until it measures."""
+    canonical = _canonical_macs(session, [(mac,) for mac in readings])
+    added: set[tuple[str, datetime, str]] = set()
+    for mac, (stamp, raw) in readings.items():
+        at = datetime.fromtimestamp(stamp / 1000, UTC).replace(tzinfo=None)
+        key = (canonical[(mac,)], at, router)
+        if key in added or session.get(RouterLatencySample, key) is not None:
+            continue
+        added.add(key)
+        session.add(RouterLatencySample(mac_address=key[0], at=at, router=router, raw=raw))
 
 
 def _store_priorities(session: Session, router: str, devices: list[DevicePriority], at: datetime) -> None:
@@ -239,6 +263,7 @@ def purge(session: Session, settings: RouterHistoryConfig, now: datetime) -> Non
     for days, model, column in (
         (settings.line_days, LineSample, LineSample.at),
         (settings.wifi_days, WifiSample, WifiSample.at),
+        (settings.wifi_days, RouterLatencySample, RouterLatencySample.at),
         (settings.traffic_days, TrafficHour, TrafficHour.hour),
         (settings.traffic_days, PriorityPeriod, PriorityPeriod.end),  # open periods have no end and stay
     ):
@@ -252,6 +277,41 @@ class HistoryRecorder:
     def __init__(self, clock: Callable[[], float] = monotonic) -> None:
         self._clock = clock
         self._purged_at: float | None = None
+        self._pings_purged_at: float | None = None
+        self._bluetooth_at: float | None = None
+
+    def maintain_pings(self, engine: Engine, days: int, now: datetime) -> None:
+        """Once an hour, whether or not a router is configured: merge week-old rows into hours, purge; never raises."""
+        if self._pings_purged_at is not None and self._clock() - self._pings_purged_at < _PURGE_EVERY_SECONDS:
+            return
+        self._pings_purged_at = self._clock()
+        try:
+            with get_session(engine) as session:
+                pings.purge(session, days, now)
+                pings.compact(session, now)
+                pings.purge_scans(session, now)
+        except Exception:
+            logger.exception("Could not merge or purge old ping history.")
+
+    def maintain_bluetooth(self, engine: Engine, settings: BluetoothMergeConfig, now: datetime) -> None:
+        """Once an hour: merge chains among stored Bluetooth records, delete old addresses; never raises."""
+        if not settings.enabled:
+            return
+        if self._bluetooth_at is not None and self._clock() - self._bluetooth_at < _PURGE_EVERY_SECONDS:
+            return
+        self._bluetooth_at = self._clock()
+        from src.ble_lookalikes import consolidate, purge_aliases
+
+        try:
+            with get_session(engine) as session:
+                merged = consolidate(session, timedelta(seconds=settings.handover_seconds), settings.signal_db, now)
+                deleted = purge_aliases(session, settings.alias_days, now)
+            if merged or deleted:
+                logger.info(
+                    "Bluetooth: merged %d records with changing addresses, deleted %d old addresses.", merged, deleted
+                )
+        except Exception:
+            logger.exception("Could not merge Bluetooth records.")
 
     def record(self, engine: Engine, settings: RouterHistoryConfig, states: list[RouterState], now: datetime) -> None:
         """Never raises: history must not stop a scan. Each router has its own transaction."""

@@ -1,0 +1,104 @@
+{# Bluetooth look-alikes: records with the same name and vendor, their sightings and chains. See src/ble_lookalikes.py. #}
+{% set look = lookalikes %}
+{% set this_mac = device.mac_address %}
+<section class="card lookalikes" id="lookalikes" data-mac="{{ this_mac }}">
+    {% if look.review %}
+    <h2>Review Bluetooth merge</h2>
+    <p>Keep <strong>{{ device.device_name or 'Unnamed device' }}</strong> · <code>{{ this_mac }}</code> · {{ device.vendor or 'Unknown vendor' }}</p>
+    <p class="status-hint">Only the Bluetooth records you selected are compared. Check their names, advertisements, signals and timing. Select the records to merge below, or choose another record to keep.</p>
+    {% if look.missing %}<p role="status">{{ look.missing }} selected record(s) no longer available.</p>{% endif %}
+    {% else %}
+    <h2>Same name and vendor</h2>
+    <p class="status-hint">
+        Other Bluetooth records named <strong>{{ device.device_name or '(no name)' }}</strong> with vendor <strong>{{ device.vendor or '(none)' }}</strong>{% if look.total %}: <strong>{{ look.total }}</strong>{% if look.total > look.lookalikes|length %}, the {{ look.lookalikes|length }} most alike shown{% endif %}{% endif %}.
+        Many Bluetooth devices change their random address every few minutes and leave one record per address.
+        Seen at the same time as this device means a different device; the same advertisement and a handover within minutes point to the same one.
+    </p>
+    {% endif %}
+    {% if not look.total %}
+    <p>{% if look.review %}No other selected Bluetooth records remain. <a href="/">Return to devices</a>{% else %}No other records with this name and vendor.{% endif %}</p>
+    {% else %}
+    <p class="status-hint">This device advertises: {% if look.signature %}{{ look.signature|join(', ') }}{% else %}nothing besides its name{% endif %}.
+        {{ look.same_advertisement }} of the {{ look.total }} advertise exactly the same{% if look.compatible > look.same_advertisement %}, {{ look.compatible - look.same_advertisement }} more a part of it or a little more{% endif %}{% if look.together %}; {{ look.together }} of those shown were seen at the same time as this device{% endif %}.</p>
+
+    {% if look.sightings|length > 1 %}
+    {% include "ble_timeline.html" %}
+    {% endif %}
+    {% if look.chains %}
+    <h3>Chains of addresses</h3>
+    <p class="status-hint">A proposed handover starts within 10 minutes of the previous sighting ending. Signals must be within 15 dB when both are available. Missing readings leave that check open. Check for overlaps and differences before merging.</p>
+    {% for chain in look.chains[:10] %}
+    <div class="chain">
+        <div class="chain-head">
+            <strong>Chain {{ chain.number }}</strong>{% if chain.includes_device %} <span class="badge similar-likely">includes this device</span>{% endif %}
+            <span class="identity-detail">{{ chain.links|length }} addresses, {{ chain.links[0].first_seen|local_time('minute') }} to {{ chain.links[-1].last_seen|local_time('minute') }}</span>
+            {% set merge_macs = chain.links|map(attribute='mac_address')|reject('equalto', this_mac)|list %}
+            {% if chain.includes_device and merge_macs %}
+            <button type="button" class="btn" data-merge="{{ merge_macs|join(' ') }}">Merge this chain into this device</button>
+            {% endif %}
+        </div>
+        <details><summary>Address list and average signals</summary>
+        <ol class="chain-links">
+            {% for link in chain.links %}
+            <li>{% if link.gap_before is not none %}<span class="chain-gap">+{{ link.gap_before|span }}</span>{% endif %}
+                {% if link.mac_address == this_mac %}<strong>this device</strong>{% else %}<a href="/devices/{{ link.mac_address }}"><code>{{ link.mac_address }}</code></a>{% endif %}
+                <span class="identity-detail">{{ link.first_seen|local_time('minute') }} – {{ link.last_seen|local_time('minute') }}{% if link.signal_dbm is not none %}, {{ link.signal_dbm|compact_number }} dBm{% endif %}{% if link.windows > 1 %}, {{ link.windows }} sightings{% endif %}</span>
+            </li>
+            {% endfor %}
+        </ol></details>
+    </div>
+    {% endfor %}
+    {% if look.chains|length > 10 %}<p class="status-hint">{{ look.chains|length - 10 }} more chains not shown.</p>{% endif %}
+    {% endif %}
+
+    <h3>Records</h3>
+    <div class="table-scroll">
+    <table class="identity-table lookalike-table">
+        <thead><tr><th scope="col"><input type="checkbox" data-merge-all aria-label="Select all records that can be merged"></th><th scope="col">Record</th><th scope="col">Advertisement</th><th scope="col">Seen</th><th scope="col">Compared with this device</th></tr></thead>
+        <tbody>
+        {% for item in look.lookalikes %}
+        <tr>
+            <td>{% if not item.together %}<input type="checkbox" data-merge-pick value="{{ item.mac_address }}" aria-label="Select {{ item.mac_address }}">{% endif %}</td>
+            <td>
+                {% if look.review %}
+                <strong>{{ item.name or 'Unnamed device' }}</strong><br>
+                {{ look.vendors[item.mac_address] or 'Unknown vendor' }}<br>
+                <a href="/devices/{{ item.mac_address }}?compare={{ request.query_params.get('compare')|urlencode }}#lookalikes">Keep this instead</a><br>
+                {% endif %}
+                <a href="/devices/{{ item.mac_address }}"><code>{{ item.mac_address }}</code></a>{% if item.chain %} <span class="badge chain-badge" title="Part of chain {{ item.chain }}">chain {{ item.chain }}</span>{% endif %}</td>
+            <td>{% if not item.advertised %}<span class="identity-detail">No advertisement details</span>{% elif item.same_advertisement %}<span class="badge similar-likely">same as this device</span>{% elif item.compatible %}<span class="badge similar-possible" title="One advertised a part of what the other did">matches</span> <span class="identity-detail">{{ item.advertised|join(', ') }}</span>{% else %}{% if item.shared %}<span class="badge similar-possible">{{ item.shared|length }} in common</span> {% endif %}<span class="identity-detail">{{ item.advertised|join(', ') if item.advertised else 'nothing besides the name' }}</span>{% endif %}{% if item.tx_power is not none and item.tx_power != (device.ble_metadata or {}).get('tx_power') %} <span class="identity-detail">transmit power {{ item.tx_power }} dBm</span>{% endif %}</td>
+            <td class="identity-detail">{% if item.first_seen %}{{ item.first_seen|local_time('minute') }} – {{ item.last_seen|local_time('minute') }}, {{ item.windows }} sighting{{ '' if item.windows == 1 else 's' }}{% else %}never{% endif %}</td>
+            <td>{% if item.together %}<span class="badge similar-weak-hint">seen at the same time: a different device</span>{% elif item.handover is not none %}<span class="identity-detail">{{ item.handover|span }} between one stopping and the other starting</span>{% else %}<span class="identity-detail">never seen near in time</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    <div class="lookalike-actions">
+        <button type="button" class="btn" data-merge-selected disabled>Merge selected into this device</button>
+        <span class="status-hint" data-merge-status role="status" aria-live="polite"></span>
+    </div>
+
+    <h3>Sightings in time order</h3>
+    <p class="status-hint">All sightings of this device and the records above, newest first{% if not look.sightings_shown_all %}, the latest {{ look.sightings|length }}{% endif %}. Gap: time since the previous sighting of the same chain ended.</p>
+    <div class="table-scroll">
+    <table class="identity-table sighting-table">
+        <thead><tr><th scope="col">Record</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Length</th><th scope="col">Signal</th><th scope="col">Scans</th><th scope="col">Gap</th><th scope="col">Chain</th></tr></thead>
+        <tbody>
+        {% for s in look.sightings|reverse %}
+        <tr{% if s.mac_address == this_mac %} class="sighting-own"{% endif %}>
+            <td>{% if s.mac_address == this_mac %}<strong>this device</strong>{% else %}<a href="/devices/{{ s.mac_address }}"><code>{{ s.mac_address }}</code></a>{% endif %}</td>
+            <td>{{ s.first_seen|local_time('minute') }}</td>
+            <td>{{ s.last_seen|local_time('minute') }}</td>
+            <td>{{ (s.last_seen - s.first_seen)|span }}</td>
+            <td>{% if s.signal_dbm is not none %}{{ s.signal_dbm|compact_number }} dBm{% if s.min_signal_dbm is not none and s.max_signal_dbm is not none and s.min_signal_dbm != s.max_signal_dbm %} <span class="identity-detail">({{ s.min_signal_dbm|compact_number }} to {{ s.max_signal_dbm|compact_number }})</span>{% endif %}{% else %}–{% endif %}</td>
+            <td>{{ s.scans }}</td>
+            <td>{% if s.gap_before is none %}–{% elif s.gap_before.total_seconds() < 0 %}<span class="identity-detail">overlap</span>{% else %}+{{ s.gap_before|span }}{% endif %}</td>
+            <td>{{ s.chain or '' }}</td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% endif %}
+</section>

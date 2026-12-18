@@ -39,6 +39,11 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 | **OUI vendor lookup** | Maps MAC OUI prefix to manufacturer name |
 | **Device identification** | Names, OS and model for devices with private (randomized) MACs: router client lists (FRITZ!Box, ASUS/ZenWiFi), DHCP requests, router DNS, mDNS, LLMNR, NetBIOS, WS-Discovery, open ports and ping TTL; see [device identification](docs/device-identification.md) |
 | **Synthetic development data** | Hardware-free UI demo and collector replay; see [synthetic examples](examples/synthetic/README.md) |
+| **Device table filters** | Search and filter the table (status, type, category, last seen, ports, address, notifications); save filters by name and pick one to open the table with |
+| **Bluetooth look-alikes** | Records with the same name and vendor, chains of rotating addresses with their signal, and merging them into one device; advertised services and message types kept |
+| **Statistics** | Devices around over time, weekly heatmaps, signal vs ping and loss, worst connections, Wi-Fi roaming, busiest devices and scanner health |
+| **Bulk actions** | Select devices in the table to hide them until they appear again, delete them with their history, or scan ports or Bluetooth info together |
+| **Ping history** | Ping time and packet loss over time on each device's page |
 | **Visibility windows** | Only start/end of each presence window is stored (efficient, not every ping) |
 | **REST API** | Versioned FastAPI at `/api/v1/` with JSON endpoints |
 | **Web dashboard** | HTMX-powered live table at `http://localhost:8000/` |
@@ -83,6 +88,21 @@ cp config.yaml.example config.yaml
 ```
 
 Or install the exact versions CI uses with [uv](https://docs.astral.sh/uv/): `uv sync --extra dev`.
+
+### Optional extras
+
+The base install runs the scanner and the web UI with SQLite. Extras add what only some setups need:
+
+| Extra | Adds | Needed for |
+|---|---|---|
+| `dev` | pytest and plugins, ruff, mypy, bandit, pip-audit, pre-commit, Playwright, testcontainers, Scapy | Tests, linters and pre-commit hooks. Browser tests also need `playwright install chromium`; PostgreSQL tests need Docker |
+| `monitor` | Scapy | [Monitor mode](#monitor-mode) |
+| `postgres` | pg8000 driver | A PostgreSQL database (`DATABASE_URL=postgresql+pg8000://…`); see [With PostgreSQL](#with-postgresql) |
+| `observability` | OTLP gRPC exporter | `tracing.exporter: otlp`. Without it, spans go to the console instead, with a warning |
+| `tracing` | Nothing any more | Kept so existing installs keep working: the OpenTelemetry SDK and FastAPI instrumentation are base dependencies now |
+
+Install one or more with `pip install -e ".[dev,postgres]"`, or with uv: `uv sync --extra dev --extra postgres`.
+Plain `uv sync` removes extras that are not named, so name every extra you use, or use `uv sync --all-extras`.
 
 ### Run a single scan
 
@@ -352,6 +372,9 @@ docker compose --profile postgres up
 # Then set DATABASE_URL=postgresql+pg8000://net-sentry:<POSTGRES_PASSWORD>@localhost:5432/net-sentry
 ```
 
+Running Net Sentry outside Docker against PostgreSQL needs the `postgres` extra for the pg8000 driver:
+`pip install -e ".[postgres]"` or `uv sync --extra postgres`. The Docker image already includes it.
+
 ---
 
 ## Database Migrations
@@ -566,6 +589,17 @@ Web request errors include the local date/time, the operation, HTTP method and A
 
 ### Alerts
 
+Open a device to review [presence evidence, Bluetooth privacy and battery tracking](docs/device-identification.md#battery-history).
+
+**Preview frequency** on an alert uses the last 24 hours, 7 days or 30 days.
+Scanner failures, possible evil twins, internet outages, DSL sync and quality,
+router changes and resource alerts run against retained observations with your
+unsaved options and fresh alert memory. The preview sends nothing and keeps no
+settings. It uses at most the latest 2,500 observations, and divides the count
+by the requested days, including gaps. Wi-Fi history uses current security
+and trust labels once per visibility window. Other alert types show recorded
+frequency only because their historical inputs are incomplete.
+
 The **Alerts** page (button above the device table) has a switch for each event, a switch that pauses all, default channels, and per alert its options, channels, priority, repeat limit and a test button. All alerts start switched off.
 
 | Alert | Fires when | Needs |
@@ -604,6 +638,34 @@ With a FRITZ!Box under `routers`, the **Internet** page (and each device's page)
 - **Traffic prioritization:** the upload in four priority classes, and which devices were prioritized when.
 
 Every chart has a tooltip (pointer or arrow keys) and a table. Collection, retention and limits: see [docs/routers.md](docs/routers.md#what-is-polled-for-the-history-fritzbox). The synthetic demo has a month of made-up history.
+
+### Linux nearby discovery
+
+On Linux, Nearby devices can show Wi-Fi Direct peers reported by NetworkManager.
+The feature defaults to off. To opt in, set `scan.linux_nearby_interface` to the
+`wifi-p2p` interface listed by NetworkManager and set `scan.linux_nearby_enabled`
+to `true`. Restart the collector to apply changes. Each cycle requests eight
+seconds of peer discovery. This can transmit discovery requests and contend
+with a Wi-Fi connection. It does not pair or join a group. Only peers with
+a fresh NetworkManager sighting are stored. No monitor mode is required.
+Windows Connect Now remains Windows-specific.
+
+### Reviewing selected Bluetooth records
+
+Select two or more Bluetooth rows and choose **Review Bluetooth merge**.
+The first selected Bluetooth record is the initial target. **Keep this instead**
+changes the target. Compare up to 100 Bluetooth records, including records with
+different names and vendors. Other device types are skipped. Select the records
+to fold into the target and confirm after reviewing their sightings. Overlapping
+sightings block a merge. The review alone changes no records.
+
+**Address timeline** shows the latest 400 sighting windows in the comparison.
+Each chain has a separate overview lane. Select a bar for the exact local times,
+signal range, gap and differences between address records. Use **Next property
+change** to skip repeated details or **Compare with** to pick a reference.
+Advertisement fields accumulate per address, so differences cannot establish
+the exact time a service appeared or disappeared. Reviewing the timeline
+does not merge anything.
 
 ### Windows nearby discovery
 

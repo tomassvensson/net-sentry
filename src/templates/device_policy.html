@@ -1,0 +1,40 @@
+<section class="card" id="device-policy">
+    <h2>Presence · {{ policy.label }}</h2>
+    <p>{{ policy.reason }} The strongest current source determines the label. Scores rank evidence from 1 to 100. Scores below 75 mean possible presence. Radio signals indicate proximity only.</p>
+    {% if policy.rows %}
+    <table class="identity-table">
+        <thead><tr><th scope="col">Source</th><th scope="col">Score</th><th scope="col">Last confirmed</th><th scope="col">Expires</th><th scope="col">Decision</th></tr></thead>
+        <tbody>{% for row in policy.rows %}
+        <tr><td>{{ row.name }}</td><td>{{ row.score }}</td><td>{{ row.at|local_time }}</td><td>{{ row.until|local_time }}</td><td>{{ row.reason }}</td></tr>
+        {% endfor %}</tbody>
+    </table>
+    {% endif %}
+    <form id="policy-settings" data-mac="{{ device.mac_address }}">
+        <h3>Presence policy</h3>
+        <p>Adjust how long evidence stays current. Saving applies this policy to presence watches as well. A departure still requires the configured watch delay.</p>
+        <div class="meta-grid">
+        <label>Profile <select name="profile">{% for name, factor in profiles.items() %}
+            <option value="{{ name }}" {% if name == policy.prefs.profile %}selected{% endif %}>{{ name|capitalize }} (×{{ factor }})</option>
+        {% endfor %}</select></label>
+        <label>Lifetime (%) <input name="scale" type="number" min="10" max="1000" required value="{{ policy.prefs.scale }}"></label>
+        <label>Minimum score <input name="minimum" type="number" min="1" max="100" required value="{{ policy.prefs.minimum }}"></label>
+        </div>
+        {% if device.ble_metadata and device.device_type == 'bluetooth' %}
+        <h3>Battery history</h3>
+        <label><input name="battery" type="checkbox" {% if policy.prefs.battery %}checked{% endif %}> I own this device and want to record battery levels at this address</label>
+        <p>Save first, then use Read device information below for each sample. Reload to see the graph. Only standard battery readings from individual inspections are stored. Turning tracking off deletes the history.</p>
+        <label>Alert at or below (%) <input name="threshold" type="number" min="0" max="100" required value="{{ policy.prefs.threshold }}"></label>
+        <p>Zero disables alerts. Uses default channels on the first low reading and after each recovery.</p>
+        {% if samples %}
+        <figure><figcaption>Last {{ samples|length }} readings · oldest first</figcaption>
+        <svg viewBox="0 0 600 110" width="100%" role="img" aria-label="Battery levels by reading">
+        {% for sample in samples %}<rect x="{{ loop.index0*600/loop.length }}" y="{{ 101-sample.level }}" width="{{ 500/loop.length }}" height="{{ sample.level+1 }}" fill="currentColor"><title>{{ sample.level }}%</title></rect>{% endfor %}
+        </svg></figure>
+        <details><summary>Latest {{ samples[-1].level }}% · {{ samples[-1].at|local_time }}</summary>
+        {% for sample in samples|reverse %}<p>{{ sample.at|local_time }} · {{ sample.level }}%</p>{% endfor %}</details>
+        {% endif %}
+        {% endif %}
+        <button type="submit">Save device settings</button> <output></output>
+    </form>
+</section>
+<script src="/static/js/device-policy.js" defer></script>

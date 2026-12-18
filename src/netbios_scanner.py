@@ -8,8 +8,10 @@ used by Windows machines and Samba shares.
 import logging
 import socket
 import struct
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 
 logger = logging.getLogger(__name__)
 
@@ -75,12 +77,17 @@ def resolve_netbios_names(ip_addresses: list[str], timeout: float = _NBNS_TIMEOU
         List of successfully resolved NetBiosInfo objects.
     """
     logger.info("Resolving NetBIOS names for %d addresses...", len(ip_addresses))
-    results: list[NetBiosInfo] = []
-
-    for ip in ip_addresses:
-        info = resolve_netbios_name(ip, timeout)
-        if info and info.netbios_name:
-            results.append(info)
+    if not ip_addresses:
+        return []
+    # Only the existing local candidates, in input order. Bound queued work as well as sockets.
+    lookup = partial(resolve_netbios_name, timeout=timeout)
+    with ThreadPoolExecutor(max_workers=8, thread_name_prefix="netbios") as pool:
+        results: list[NetBiosInfo] = []
+        addresses = list(dict.fromkeys(ip_addresses))
+        for start in range(0, len(addresses), 32):
+            results.extend(
+                info for info in pool.map(lookup, addresses[start : start + 32]) if info and info.netbios_name
+            )
 
     logger.info("NetBIOS resolution complete: %d/%d resolved.", len(results), len(ip_addresses))
     return results

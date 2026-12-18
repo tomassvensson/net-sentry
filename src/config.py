@@ -32,6 +32,8 @@ class ScanConfig:
     wifi_enabled: bool = True
     bluetooth_enabled: bool = False
     windows_nearby_enabled: bool = False
+    linux_nearby_enabled: bool = False
+    linux_nearby_interface: str = ""
     ble_enabled: bool = True
     ble_scanning_mode: Literal["active", "passive"] = "passive"
     arp_enabled: bool = True
@@ -326,6 +328,26 @@ class RouterHistoryConfig:
 
 
 @dataclass
+class BluetoothMergeConfig:
+    """Keep one record for a Bluetooth device that changes its random address, while scanning and hourly."""
+
+    enabled: bool = True
+    # A new address continues a device that stopped being seen at most this long before it appeared.
+    handover_seconds: int = 300
+    # ... at a signal at most this many dB away from the device's last one.
+    signal_db: float = 10.0
+    # Old addresses of merged devices are kept this long after they were last seen, then deleted.
+    alias_days: int = 7
+
+
+@dataclass
+class PingHistoryConfig:
+    """Ping time and packet loss of each device, for the charts on its page. 0 days = keep forever."""
+
+    days: int = 180
+
+
+@dataclass
 class MetricsConfig:
     """Prometheus metrics settings."""
 
@@ -361,6 +383,8 @@ class AppConfig:
     home_assistant: HomeAssistantConfig = field(default_factory=HomeAssistantConfig)
     routers: list[RouterConfig] = field(default_factory=list)
     router_history: RouterHistoryConfig = field(default_factory=RouterHistoryConfig)
+    ping_history: PingHistoryConfig = field(default_factory=PingHistoryConfig)
+    bluetooth_merge: BluetoothMergeConfig = field(default_factory=BluetoothMergeConfig)
     identification: IdentificationConfig = field(default_factory=IdentificationConfig)
     json_logging: bool = False
     tracing: TracingConfig = field(default_factory=TracingConfig)
@@ -491,6 +515,8 @@ def _parse_raw_config(raw: dict) -> AppConfig:
             wifi_enabled=s.get("wifi_enabled", config.scan.wifi_enabled),
             bluetooth_enabled=s.get("bluetooth_enabled", config.scan.bluetooth_enabled),
             windows_nearby_enabled=s.get("windows_nearby_enabled", config.scan.windows_nearby_enabled),
+            linux_nearby_enabled=s.get("linux_nearby_enabled") is True,
+            linux_nearby_interface=str(s.get("linux_nearby_interface") or "").strip(),
             ble_enabled=s.get("ble_enabled", config.scan.ble_enabled),
             arp_enabled=s.get("arp_enabled", config.scan.arp_enabled),
             network_ping_enabled=s.get("network_ping_enabled", config.scan.network_ping_enabled),
@@ -584,6 +610,20 @@ def _parse_raw_config(raw: dict) -> AppConfig:
                 for name in RouterHistoryConfig.__dataclass_fields__
             }
         )
+
+    if "bluetooth_merge" in raw:
+        merge = raw["bluetooth_merge"] or {}
+        default_merge = config.bluetooth_merge
+        config.bluetooth_merge = BluetoothMergeConfig(
+            **{
+                name: merge.get(name, getattr(default_merge, name))
+                for name in BluetoothMergeConfig.__dataclass_fields__
+            }
+        )
+
+    if "ping_history" in raw:
+        pings = raw["ping_history"] or {}
+        config.ping_history = PingHistoryConfig(days=pings.get("days", config.ping_history.days))
 
     if "mdns" in raw:
         md = raw["mdns"]
@@ -917,6 +957,17 @@ def validate_config(config: AppConfig) -> None:
         days = getattr(config.router_history, name)
         if type(days) is not int or days < 0:
             raise ValueError(f"router_history.{name} must be a whole number of days, 0 or more")
+    merge = config.bluetooth_merge
+    if type(merge.enabled) is not bool:
+        raise ValueError("bluetooth_merge.enabled must be true or false")
+    if type(merge.handover_seconds) is not int or not 30 <= merge.handover_seconds <= 3600:
+        raise ValueError("bluetooth_merge.handover_seconds must be a whole number from 30 to 3600")
+    if not isinstance(merge.signal_db, int | float) or not 1 <= merge.signal_db <= 40:
+        raise ValueError("bluetooth_merge.signal_db must be from 1 to 40")
+    if type(merge.alias_days) is not int or merge.alias_days < 1:
+        raise ValueError("bluetooth_merge.alias_days must be a whole number of days, 1 or more")
+    if type(config.ping_history.days) is not int or config.ping_history.days < 0:
+        raise ValueError("ping_history.days must be a whole number of days, 0 or more")
 
     for field_name, configured_url in (
         ("alert.webhook_url", config.alert.webhook_url),

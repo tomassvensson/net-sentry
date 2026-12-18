@@ -1,6 +1,7 @@
 """One manual, short-lived GATT connection to a selected BLE peripheral."""
 
 import asyncio
+import secrets
 import threading
 from typing import Any
 
@@ -119,3 +120,74 @@ async def inspect_device(mac: str) -> list[dict[str, Any]]:
         ) from exc
     finally:
         _busy.release()
+
+
+class InspectionJob:
+    """Inspect several devices one after the other, for the device table. Results stay in memory only.
+
+    Like a single inspection, nothing read from a peripheral is saved: the results of the last job are kept until the
+    next one starts or the server restarts.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._status: dict[str, Any] = {"state": "idle", "total": 0, "completed": 0, "results": []}
+        self._owner = ""
+        self._task: asyncio.Task[None] | None = None
+
+    def status(self, owner: str | None = None) -> dict[str, Any]:
+        """A copy of the current or last job."""
+        with self._lock:
+            if owner is not None and (not owner or not secrets.compare_digest(owner.encode(), self._owner.encode())):
+                raise InspectionError("No current inspection for this browser.")
+            return {**self._status, "results": [dict(result) for result in self._status["results"]]}
+
+    def start(self, devices: list[tuple[str, str]], owner: str = "") -> dict[str, Any]:
+        """Start inspecting ``(mac, name)`` pairs on the running event loop; refuses while a job or inspection runs."""
+        with self._lock:
+            if self._status["state"] == "running" or _busy.locked():
+                raise InspectionBusyError("A BLE inspection is already running. Try again when it finishes.")
+            self._owner = owner
+            self._status = {"state": "running", "total": len(devices), "completed": 0, "results": []}
+        self._task = asyncio.get_running_loop().create_task(self._run(devices))
+        return self.status()
+
+    async def _run(self, devices: list[tuple[str, str]]) -> None:
+        try:
+            for mac, name in devices:
+                result: dict[str, Any] = {
+                    "mac_address": mac,
+                    "name": name,
+                    "readings": {},
+                    "services": 0,
+                    "error": None,
+                }
+                try:
+                    services = await inspect_device(mac)
+                    result["services"] = len(services)
+                    result["readings"] = {
+                        item["name"]: item["value"]
+                        for service in services
+                        for item in service["characteristics"]
+                        if item["value"] is not None
+                    }
+                except InspectionError as exc:
+                    result["error"] = str(exc)
+                except Exception:  # one device must not end the job; details stay out of the page
+                    result["error"] = "Bluetooth inspection failed."
+                with self._lock:
+                    self._status["results"].append(result)
+                    self._status["completed"] += 1
+        finally:
+            with self._lock:
+                self._status["state"] = "completed"
+            asyncio.get_running_loop().call_later(600, self._expire, self._task)
+
+    def _expire(self, task: asyncio.Task[None] | None) -> None:
+        with self._lock:
+            if task is self._task:
+                self._owner = ""
+                self._status["results"] = []
+
+
+inspection_job = InspectionJob()
