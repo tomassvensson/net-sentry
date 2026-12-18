@@ -353,14 +353,22 @@ class TestLoadConfig:
         assert config.scan.interval_seconds == 15
 
     @pytest.mark.timeout(30)
-    def test_load_with_bad_yaml(self) -> None:
+    def test_unreadable_config_does_not_fall_back_to_defaults(self) -> None:
         with (
             patch("src.config.Path") as mock_path,
             patch("builtins.open", side_effect=OSError("Cannot read")),
         ):
             mock_path.return_value.exists.return_value = True
-            config = load_config("/bad/config.yaml")
-        assert isinstance(config, AppConfig)  # Should use defaults
+            with pytest.raises(ValueError, match="Invalid configuration file"):
+                load_config("/bad/config.yaml")
+
+    def test_bad_yaml_does_not_expose_credentials(self, tmp_path, caplog) -> None:
+        path = tmp_path / "config.yaml"
+        path.write_text("password: [sensitive-example", encoding="utf-8")
+        with pytest.raises(ValueError, match="Invalid configuration file") as caught:
+            load_config(str(path))
+        assert "sensitive-example" not in str(caught.value)
+        assert "sensitive-example" not in caplog.text
 
 
 class TestValidateConfig:

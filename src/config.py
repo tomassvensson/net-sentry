@@ -458,8 +458,15 @@ def load_config(config_path: str | None = None) -> AppConfig:
             logger.info("Configuration loaded from %s", path)
         except Exception as exc:
             # Falling back to defaults would drop auth, the whitelist and the alert rules without anyone noticing.
-            logger.exception("Failed to load config from %s.", path)
-            raise ValueError(f"Invalid configuration file {path}: {exc}") from exc
+            # Parser exceptions can contain the entire source line, including credentials.
+            logger.error("Failed to load config from %s (%s).", path, type(exc).__name__)
+            if isinstance(exc, yaml.MarkedYAMLError) and exc.problem_mark:
+                reason = f"invalid YAML at line {exc.problem_mark.line + 1}"
+            elif isinstance(exc, ValueError) and str(exc).startswith("routers[") and "unknown keys:" in str(exc):
+                reason = str(exc)
+            else:
+                reason = type(exc).__name__
+            raise ValueError(f"Invalid configuration file {path}: {reason}") from None
     else:
         logger.debug("No config file at %s, using defaults.", path)
 
