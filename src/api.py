@@ -940,7 +940,13 @@ async def inspect_ble_device(
     The operator confirms that they own the device or may inspect it, unless that is already remembered for it
     (or allowed by default). Confirming is remembered.
     """
-    from src.ble_inspection import InspectionBusyError, InspectionError, inspect_device, inspection_allowed
+    from src.ble_inspection import (
+        InspectionBusyError,
+        InspectionError,
+        inspect_device,
+        inspection_allowed,
+        inspection_message,
+    )
 
     if request.scope.get("synthetic_demo") or (_runtime_config and not _runtime_config.scan.ble_enabled):
         raise HTTPException(403, "BLE inspection is disabled.")
@@ -956,7 +962,7 @@ async def inspect_ble_device(
     except InspectionBusyError:
         raise HTTPException(409, "A BLE inspection is already running. Try again when it finishes.") from None
     except InspectionError as exc:
-        raise HTTPException(503, str(exc)) from exc
+        raise HTTPException(503, inspection_message(exc)) from None
     session.refresh(device)
     if confirmed:
         device.inspection_allowed = True
@@ -2108,8 +2114,8 @@ def ble_inspection_status(request: Request, _user: AuthUser = None) -> JSONRespo
 
     try:
         job = inspection_job.status(request.cookies.get("ble_job", ""))
-    except InspectionError as exc:
-        raise HTTPException(404, str(exc)) from exc
+    except InspectionError:
+        raise HTTPException(404, "No current inspection for this browser.") from None
     return JSONResponse(job, headers={"Cache-Control": "no-store"})
 
 

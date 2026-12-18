@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import ipaddress
 import socket
 import ssl
 import struct
@@ -17,6 +18,7 @@ from cryptography.x509.oid import NameOID
 
 from src.service_probe import (
     ServiceInfo,
+    _tls_context,
     classify,
     clean,
     parse_ntlm_challenge,
@@ -158,7 +160,12 @@ def tls_context(tmp_path: Path) -> ssl.SSLContext:
         .serial_number(1)
         .not_valid_before(now - dt.timedelta(days=1))
         .not_valid_after(now + dt.timedelta(days=30))
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName("invented.example")]), critical=False)
+        .add_extension(
+            x509.SubjectAlternativeName(
+                [x509.DNSName("invented.example"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+            ),
+            critical=False,
+        )
         .sign(key, hashes.SHA256())
     )
     (tmp_path / "cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
@@ -170,7 +177,20 @@ def tls_context(tmp_path: Path) -> ssl.SSLContext:
     return context
 
 
-def test_a_tls_service_on_any_port_shows_its_certificate(serve, tls_context) -> None:
+def test_untrusted_certificate_gets_no_application_request(serve, tls_context) -> None:
+    received = []
+    port = serve(lambda conn: received.append(conn.recv(1024)), tls_context)
+    found = probe_port("127.0.0.1", port, 1.0)
+    assert found.tls is not None
+    assert "unverified" in found.tls["version"]
+    assert found.tls["subject"] == "invented.example"
+    assert found.product is None
+    assert not any(received)
+
+
+def test_a_tls_service_on_any_port_shows_its_certificate(serve, tls_context, tmp_path, monkeypatch) -> None:
+    trusted = ssl.create_default_context(cafile=str(tmp_path / "cert.pem"))
+    monkeypatch.setattr(ssl, "create_default_context", lambda: trusted)
     port = serve(answer(HTTP), tls_context)
     found = probe_port("127.0.0.1", port, 1.0)
     assert found.service == "https"
@@ -341,3 +361,7 @@ def test_the_session_setup_carries_an_ntlm_negotiate_without_credentials() -> No
 
 def test_a_truncated_smb_reply_is_not_smb_instead_of_raising() -> None:
     assert parse_smb_negotiate(b"\x00\x00\x00\x44\xfeSMB" + bytes(64)) is None
+
+
+def test_tls_rejects_legacy_protocol_versions() -> None:
+    assert _tls_context().minimum_version >= ssl.TLSVersion.TLSv1_2

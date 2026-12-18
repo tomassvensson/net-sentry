@@ -60,7 +60,6 @@ _MAX_TEXT = 200
 _NS_SOAP = "http://www.w3.org/2003/05/soap-envelope"
 _NS_WSA = "http://schemas.xmlsoap.org/ws/2004/08/addressing"
 _NS_WSD = "http://schemas.xmlsoap.org/ws/2005/04/discovery"
-_NS_DN = "http://www.onvif.org/ver10/network/wsdl"
 _DISCOVERY_TO = "urn:schemas-xmlsoap-org:ws:2005:04:discovery"
 _PROBE_ACTION = "http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe"
 _GET_ACTION = "http://schemas.xmlsoap.org/ws/2004/09/transfer/Get"
@@ -170,7 +169,9 @@ def build_probe(message_id: str, types: str | None = None) -> bytes:
     types_xml = f"<wsd:Types>{escape(types)}</wsd:Types>" if types else ""
     envelope = (
         '<?xml version="1.0" encoding="UTF-8"?>'
-        f'<soap:Envelope xmlns:soap="{_NS_SOAP}" xmlns:wsa="{_NS_WSA}" xmlns:wsd="{_NS_WSD}" xmlns:dn="{_NS_DN}">'
+        f'<soap:Envelope xmlns:soap="{_NS_SOAP}" xmlns:wsa="{_NS_WSA}" xmlns:wsd="{_NS_WSD}" '
+        # ONVIF namespace identifier in the XML document, never a request destination.
+        'xmlns:dn="http://www.onvif.org/ver10/network/wsdl">'
         "<soap:Header>"
         f"<wsa:To>{_DISCOVERY_TO}</wsa:To>"
         f"<wsa:Action>{_PROBE_ACTION}</wsa:Action>"

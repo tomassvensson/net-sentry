@@ -237,7 +237,7 @@ def test_bluetooth_inspection_of_the_selection(client, monkeypatch) -> None:
             battery = {"name": "Battery", "value": "80%", "uuid": "u", "properties": [], "status": "Read"}
             hidden = {"name": "Custom", "value": None, "uuid": "u", "properties": [], "status": "Not requested"}
             return [{"name": "Generic", "uuid": "1800", "characteristics": [name, battery, hidden]}]
-        raise ble_inspection.InspectionError("Address not seen nearby.")
+        raise ble_inspection.InspectionError("private adapter diagnostic")
 
     monkeypatch.setattr(ble_inspection, "inspect_device", inspect)
     monkeypatch.setattr(ble_inspection, "inspection_job", ble_inspection.InspectionJob())
@@ -266,7 +266,7 @@ def test_inspection_job_keeps_going_after_a_failure(monkeypatch) -> None:
 
     async def inspect(mac: str) -> list[dict]:
         if mac == "A":
-            raise ble_inspection.InspectionError("Address not seen nearby.")
+            raise ble_inspection.InspectionError("private adapter diagnostic")
         if mac == "B":
             raise RuntimeError("adapter exploded with private details")
         return []
@@ -283,7 +283,7 @@ def test_inspection_job_keeps_going_after_a_failure(monkeypatch) -> None:
 
     asyncio.run(run())
     assert [(r["mac_address"], r["error"]) for r in job.status()["results"]] == [
-        ("A", "Address not seen nearby."),
+        ("A", "Bluetooth inspection failed."),
         ("B", "Bluetooth inspection failed."),
         ("C", None),
     ]

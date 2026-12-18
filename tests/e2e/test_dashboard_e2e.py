@@ -2153,3 +2153,35 @@ def test_ble_timeline_compares_real_windows_and_changes(page: Page, base_url: st
         with get_session(_engine) as session:
             session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()
             session.query(Device).filter(Device.mac_address.in_(macs)).delete()
+
+
+def _luminance(rgb: str) -> float:
+    """Relative luminance of an opaque sRGB computed CSS color."""
+    assert rgb.startswith("rgb("), rgb
+    channels = [int(value) / 255 for value in re.findall(r"\d+", rgb)]
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return sum(c * weight for c, weight in zip(linear, (0.2126, 0.7152, 0.0722), strict=True))
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+@pytest.mark.parametrize("detail_page", [False, True])
+def test_port_dialog_contrast(page: Page, base_url: str, scan_target: str, scheme: str, detail_page: bool) -> None:
+    page.emulate_media(color_scheme=scheme)
+    page.goto(f"{base_url}/devices/{scan_target}" if detail_page else base_url)
+    expect(page.locator("html")).to_have_attribute("data-theme", scheme)
+    # Open the shared dialog with every message visible, without starting a scan.
+    page.evaluate("() => { NetSentryPortMode.ask('test device', {warning: 'Full scan warning'}); }")
+    dialog = page.get_by_role("dialog", name="Keep the ports found earlier?")
+    expect(dialog).to_be_visible()
+    colors = dialog.locator("h2, p, li, button").evaluate_all("""nodes => nodes.map(node => {
+        let surface = node;
+        while (getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)') surface = surface.parentElement;
+        return [node.textContent, getComputedStyle(node).color, getComputedStyle(surface).backgroundColor];
+    })""")
+    assert len(colors) == 8
+    for label, foreground, background in colors:
+        low, high = sorted((_luminance(foreground), _luminance(background)))
+        ratio = (high + 0.05) / (low + 0.05)
+        assert ratio >= 4.5, (label, foreground, background, ratio)
+    dialog.get_by_role("button", name="Cancel").click()
