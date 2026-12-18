@@ -13,5 +13,8 @@
     "eslint": "^10.17.0",
     "globals": "^17.0.0",
     "typescript": "^7.1.2"
+  },
+  "overrides": {
+    "uri-js": "npm:uri-js-replace@^1.0.3"
   }
 }
