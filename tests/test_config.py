@@ -445,3 +445,22 @@ def test_ble_inspection_allowed_by_default_setting(tmp_path) -> None:
     assert load_config(str(path)).scan.ble_inspection_allowed_by_default is False
     path.write_text("scan:\n  ble_inspection_allowed_by_default: true\n", encoding="utf-8")
     assert load_config(str(path)).scan.ble_inspection_allowed_by_default is True
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"udp_ports": [0]},
+        {"udp_ports": ["53"]},
+        {"udp_timeout_seconds": 0},
+        {"udp_retries": 9},
+        {"full_udp_workers": 0},
+    ],
+)
+def test_udp_scan_settings_are_checked(bad) -> None:
+    from src.config import AppConfig, PortScanConfig, validate_config
+
+    config = AppConfig()
+    config.port_scan = PortScanConfig(**bad)
+    with pytest.raises(ValueError, match="udp"):
+        validate_config(config)

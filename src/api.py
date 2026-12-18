@@ -148,6 +148,7 @@ from src.port_scanner import decode_open_ports
 from src.presence_calendar import as_naive_utc, device_presence
 from src.radio_diagnostics import import_radar_events
 from src.tracing import instrument_fastapi
+from src.udp_scanner import decode_udp_ports
 from src.web_dependencies import _DEVICE_NOT_FOUND, AuthUser, DbSession, NearbyIdentity, UiAuthUser, limiter
 from src.web_dependencies import get_db as get_db
 from src.web_port_scan import can_scan
@@ -161,6 +162,7 @@ _TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
 templates.env.filters["presence_decision"] = device_settings.decision
 templates.env.filters["open_ports"] = decode_open_ports
+templates.env.filters["udp_ports"] = decode_udp_ports
 templates.env.filters["can_scan"] = can_scan
 templates.env.filters["category_label"] = get_category_label
 templates.env.filters["category_icon"] = get_category_icon
@@ -630,6 +632,9 @@ def start_port_scan(
     session: DbSession,
     mac_address: Annotated[list[str] | None, Query(description="Devices to scan; all devices when left out.")] = None,
     full: Annotated[bool, Query(description="Scan all 65,535 TCP ports of the given devices.")] = False,
+    udp: Annotated[
+        bool, Query(description="Probe UDP ports (the shortlist, or all with full=true) instead of TCP.")
+    ] = False,
     mode: Annotated[
         Literal["replace", "merge"],
         Query(description="replace: the scan result replaces the stored ports; merge: keep the ports found earlier."),
@@ -648,11 +653,16 @@ def start_port_scan(
     devices = query.all()
     if mac_address and not devices:
         raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
-    return _queue_port_scan(session, devices, full, background_tasks, merge=mode == "merge")
+    return _queue_port_scan(session, devices, full, background_tasks, merge=mode == "merge", udp=udp)
 
 
 def _queue_port_scan(
-    session: Session, devices: list[Device], full: bool, background_tasks: BackgroundTasks, merge: bool = False
+    session: Session,
+    devices: list[Device],
+    full: bool,
+    background_tasks: BackgroundTasks,
+    merge: bool = False,
+    udp: bool = False,
 ) -> dict[str, Any]:
     """Reserve the one port-scan job for the devices with a usable IP address and start it after the response."""
     from src.config import load_config
@@ -666,11 +676,16 @@ def _queue_port_scan(
     if _engine is None:
         raise HTTPException(status_code=503, detail="Database not initialized")
     try:
-        status = _web_port_scan.reserve(len(targets), full=full)
+        status = _web_port_scan.reserve(len(targets), full=full, udp=udp)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if full:
-        background_tasks.add_task(_web_port_scan.run_full, _engine, targets, settings, config.scan.gap_seconds, merge)
+        background_tasks.add_task(
+            _web_port_scan.run_full, _engine, targets, settings, config.scan.gap_seconds, merge, udp
+        )
+        return status
+    if udp:  # UDP scans are not retried after a restart
+        background_tasks.add_task(_web_port_scan.run, _engine, targets, settings, config.scan.gap_seconds, merge, True)
         return status
     requested_at = datetime.now(UTC)
     for device in scannable:
@@ -1878,6 +1893,8 @@ BulkAction = Literal[
     "delete",
     "port_scan",
     "full_port_scan",
+    "udp_scan",
+    "full_udp_scan",
     "ble_inspection",
     "inspection_allow",
     "inspection_ask",
@@ -1995,7 +2012,12 @@ async def bulk_devices(
     if demo:
         raise HTTPException(403, "Port scans are disabled in the demo.")
     status = _queue_port_scan(
-        session, devices, body.action == "full_port_scan", background_tasks, merge=body.ports == "merge"
+        session,
+        devices,
+        body.action in ("full_port_scan", "full_udp_scan"),
+        background_tasks,
+        merge=body.ports == "merge",
+        udp=body.action in ("udp_scan", "full_udp_scan"),
     )
     return {"action": body.action, "count": status["total"], "skipped": len(devices) - status["total"], "job": status}
 

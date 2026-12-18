@@ -187,6 +187,22 @@ def test_port_scans_of_the_selection(client, monkeypatch) -> None:
     assert full_one.json()["total"] == 2  # the plain endpoint takes several devices too
 
 
+def test_bulk_udp_scans(client, monkeypatch) -> None:
+    from src.udp_scanner import UdpPort
+    from src.web_port_scan import WebPortScan
+
+    monkeypatch.setattr("src.api._web_port_scan", WebPortScan())
+    with patch("src.web_port_scan.scan_host_udp_ports", return_value=[UdpPort(161, "snmp")]) as scanner:
+        quick = bulk(client, action="udp_scan", macs=[TV, PHONE, BUDS]).json()
+        assert (quick["count"], quick["skipped"]) == (2, 1)
+        assert scanner.call_args.args[1] != list(range(1, 65536))
+        scanner.reset_mock()
+        full = bulk(client, action="full_udp_scan", macs=[TV]).json()
+    assert full["job"]["full"] and full["job"]["udp"]
+    assert scanner.call_args.args[1] == list(range(1, 65536))
+    assert [p["port"] for p in client.get(f"/api/v1/devices/{TV}").json()["open_udp_ports"]] == [161]
+
+
 def test_bulk_port_scan_can_merge_into_the_known_ports(client, monkeypatch, engine) -> None:
     from src.port_scanner import OpenPort
     from src.web_port_scan import WebPortScan

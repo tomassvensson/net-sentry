@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
 
+from src.udp_scanner import DEFAULT_UDP_PORTS
+
 logger = logging.getLogger(__name__)
 
 _DEFAULT_CONFIG_PATH = "config.yaml"
@@ -111,6 +113,12 @@ class PortScanConfig:
     host_workers: int = 4  # Concurrent hosts scanned during the port phase.
     full_scan_timeout_seconds: float = 0.4  # Per-port timeout for "full port scan" (all 65,535 ports).
     full_scan_workers: int = 256  # Concurrent probes for a full port scan; keep below the open-file limit.
+    # UDP: a shortlist of services that answer a request, probed with that request (see src/udp_scanner.py).
+    udp_ports: list[int] = field(default_factory=lambda: list(DEFAULT_UDP_PORTS))
+    udp_timeout_seconds: float = 1.0  # How long a silent port is waited for, per attempt.
+    udp_retries: int = 1  # Extra attempts for a silent port of the shortlist.
+    full_udp_timeout_seconds: float = 0.5  # Per-port timeout of the full UDP scan (all 65,535 ports).
+    full_udp_workers: int = 256
 
 
 @dataclass
@@ -580,6 +588,11 @@ def _parse_raw_config(raw: dict[str, Any]) -> AppConfig:
             host_workers=po.get("host_workers", config.port_scan.host_workers),
             full_scan_timeout_seconds=po.get("full_scan_timeout_seconds", config.port_scan.full_scan_timeout_seconds),
             full_scan_workers=po.get("full_scan_workers", config.port_scan.full_scan_workers),
+            udp_ports=po.get("udp_ports", config.port_scan.udp_ports),
+            udp_timeout_seconds=po.get("udp_timeout_seconds", config.port_scan.udp_timeout_seconds),
+            udp_retries=po.get("udp_retries", config.port_scan.udp_retries),
+            full_udp_timeout_seconds=po.get("full_udp_timeout_seconds", config.port_scan.full_udp_timeout_seconds),
+            full_udp_workers=po.get("full_udp_workers", config.port_scan.full_udp_workers),
         )
 
     if "home_assistant" in raw:
@@ -976,6 +989,14 @@ def validate_config(config: AppConfig) -> None:  # noqa: PLR0912, PLR0915  # leg
         raise ValueError("port_scan.host_workers must be between 1 and 128")
     if not 1 <= config.port_scan.full_scan_workers <= 1024:
         raise ValueError("port_scan.full_scan_workers must be between 1 and 1024")
+    if not 0 < config.port_scan.udp_timeout_seconds <= 10 or not 0 < config.port_scan.full_udp_timeout_seconds <= 10:
+        raise ValueError("port_scan.udp_timeout_seconds and full_udp_timeout_seconds must be above 0 and at most 10")
+    if not 0 <= config.port_scan.udp_retries <= 5:
+        raise ValueError("port_scan.udp_retries must be between 0 and 5")
+    if not 1 <= config.port_scan.full_udp_workers <= 1024:
+        raise ValueError("port_scan.full_udp_workers must be between 1 and 1024")
+    if any(type(port) is not int or not 1 <= port <= 65535 for port in config.port_scan.udp_ports):
+        raise ValueError("port_scan.udp_ports must be port numbers between 1 and 65535")
     if not 0 < config.port_scan.full_scan_timeout_seconds <= 10:
         raise ValueError("port_scan.full_scan_timeout_seconds must be above 0 and at most 10")
     if any(not isinstance(port, int) or port < 1 or port > 65535 for port in config.port_scan.ports):

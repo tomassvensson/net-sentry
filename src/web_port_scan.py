@@ -1,5 +1,6 @@
 """Bounded, on-demand port scans for devices already in the database."""
 
+from collections.abc import Sized
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address
@@ -17,7 +18,8 @@ from src.events.engine import evaluate_port_scan
 from src.events.facts import PortScanObservation
 from src.models import Device, VisibilityWindow
 from src.network_latency import ping_latency, record_ping
-from src.port_scanner import OpenPort, encode_open_ports, merge_open_ports, scan_host_ports
+from src.port_scanner import encode_open_ports, merge_open_ports, scan_host_ports
+from src.udp_scanner import UdpPort, encode_udp_ports, merge_udp_ports, scan_host_udp_ports
 
 FULL_TCP_PORTS = range(1, 65536)
 
@@ -39,7 +41,7 @@ class WebPortScan:
         self._status: dict[str, Any] = self._new_status("idle", 0)
 
     @staticmethod
-    def _new_status(state: str, total: int, full: bool = False) -> dict[str, Any]:
+    def _new_status(state: str, total: int, full: bool = False, udp: bool = False) -> dict[str, Any]:
         return {
             "state": state,
             "total": total,
@@ -47,6 +49,7 @@ class WebPortScan:
             "failed": 0,
             "deferred": 0,
             "full": full,
+            "udp": udp,
             "ports_total": len(FULL_TCP_PORTS) * total if full else 0,
             "ports_done": 0,
             "open_found": 0,
@@ -58,12 +61,12 @@ class WebPortScan:
         with self._lock:
             return self._status.copy()
 
-    def reserve(self, total: int, full: bool = False) -> dict[str, Any]:
+    def reserve(self, total: int, full: bool = False, udp: bool = False) -> dict[str, Any]:
         """Reserve the worker before returning the HTTP response."""
         with self._lock:
             if self._status["state"] == "running":
                 raise RuntimeError("A port scan is already running")
-            self._status = self._new_status("running", total, full)
+            self._status = self._new_status("running", total, full, udp)
             return self._status.copy()
 
     def cancel_reservation(self) -> None:
@@ -79,14 +82,20 @@ class WebPortScan:
         settings: PortScanConfig,
         gap_seconds: int = 300,
         merge: bool = False,
+        udp: bool = False,
     ) -> None:
         """Scan outside DB transactions, persisting each completed host separately.
 
         ``merge`` keeps the ports found earlier next to the new ones; otherwise the new result replaces them.
+        ``udp`` probes the UDP shortlist instead of the TCP ports.
         """
         try:
             with ThreadPoolExecutor(max_workers=max(1, min(settings.host_workers, 8))) as pool:
-                list(pool.map(lambda target: self._scan(engine, target, settings, gap_seconds, merge=merge), targets))
+                list(
+                    pool.map(
+                        lambda target: self._scan(engine, target, settings, gap_seconds, merge=merge, udp=udp), targets
+                    )
+                )
         finally:
             with self._lock:
                 self._status["state"] = "completed" if not self._status["failed"] else "failed"
@@ -98,16 +107,51 @@ class WebPortScan:
         settings: PortScanConfig,
         gap_seconds: int = 300,
         merge: bool = False,
+        udp: bool = False,
     ) -> None:
-        """Scan every TCP port of each device, one device after the other, reporting per-port progress."""
+        """Scan every TCP (or UDP) port of each device, one device after the other, reporting per-port progress."""
         try:
             for target in targets:
-                self._scan(engine, target, settings, gap_seconds, full=True, merge=merge)
+                self._scan(engine, target, settings, gap_seconds, full=True, merge=merge, udp=udp)
         finally:
             with self._lock:
                 self._status["state"] = "completed" if not self._status["failed"] else "failed"
 
-    def _full_progress(self, done: int, found: list[OpenPort]) -> None:
+    def _scan_udp(
+        self, engine: Engine, mac: str, address: str, settings: PortScanConfig, full: bool, merge: bool
+    ) -> int:
+        """Probe the UDP ports of one device and store them in their own column. Returns how many answered."""
+        if full:
+            ports = scan_host_udp_ports(
+                address,
+                list(FULL_TCP_PORTS),
+                timeout=settings.full_udp_timeout_seconds,
+                max_workers=min(settings.full_udp_workers, 1024),
+                retries=0,
+                on_progress=self._full_progress,
+            )
+        else:
+            ports = scan_host_udp_ports(
+                address,
+                settings.udp_ports,
+                timeout=settings.udp_timeout_seconds,
+                max_workers=min(settings.max_workers, 200),
+                retries=settings.udp_retries,
+            )
+        with get_session(engine) as session:
+            device = session.query(Device).filter_by(mac_address=mac, ip_address=address).first()
+            if device is None:
+                raise ValueError("Device address changed during scan")
+            kept = merge_udp_ports(device.open_udp_ports, ports) if merge else ports
+            device.open_udp_ports = encode_udp_ports(kept) if kept else ""
+            if full:
+                device.full_udp_scan_at = datetime.now(UTC)
+            else:
+                device.quick_udp_scan_at = datetime.now(UTC)
+            device.keep_activity_time()
+        return sum(1 for port in ports if isinstance(port, UdpPort) and port.state == "open")
+
+    def _full_progress(self, done: int, found: Sized) -> None:
         if done % 256 and done != len(FULL_TCP_PORTS):
             return  # Keep lock traffic low.
         with self._lock:
@@ -160,6 +204,7 @@ class WebPortScan:
         gap_seconds: int,
         full: bool = False,
         merge: bool = False,
+        udp: bool = False,
     ) -> None:
         mac, address = target
         failed = False
@@ -168,6 +213,9 @@ class WebPortScan:
         try:
             if not self._reachable(engine, mac, address, gap_seconds):
                 deferred = True
+                return
+            if udp:
+                found = self._scan_udp(engine, mac, address, settings, full, merge)
                 return
             if full:
                 ports = scan_host_ports(

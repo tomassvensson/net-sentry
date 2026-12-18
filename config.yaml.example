@@ -195,6 +195,14 @@ port_scan:
   # "Full port scan" button on the device page: all 65,535 TCP ports of one device.
   full_scan_timeout_seconds: 0.4
   full_scan_workers: 256
+  # UDP scan buttons (kept apart from the TCP ports): a shortlist of services that answer a request. A port that
+  # answers is open; one that stays silent is shown as open or filtered (UDP cannot tell the two apart).
+  udp_ports: [53, 67, 69, 123, 137, 161, 500, 1900, 3478, 3702, 4500, 5353, 5683, 51820]
+  udp_timeout_seconds: 1.0       # wait per attempt for a silent port
+  udp_retries: 1                 # extra attempts for a silent port of the shortlist
+  # "Full UDP scan": all 65,535 UDP ports of one device; only ports that answer are listed.
+  full_udp_timeout_seconds: 0.5
+  full_udp_workers: 256
 
 # ---------------------------------------------------------------------------
 # Device identification (see docs/device-identification.md)

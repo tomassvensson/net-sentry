@@ -196,6 +196,13 @@ def generate_dataset(seed: int = 42, count: int = 96, anchor: datetime = FIXED_A
                 "quick_port_scan_at": _stamp(anchor - timedelta(minutes=2 + i * 37 % 2900))
                 if ip and ports is not None
                 else None,
+                "open_udp_ports": (None, "", "5353/mdns,1900/ssdp", "53/dns,123/ntp,161/snmp,5353/mdns?")[i % 4]
+                if ip
+                else None,
+                "quick_udp_scan_at": _stamp(anchor - timedelta(minutes=30 + i * 11 % 900))
+                if ip and i % 4 in (2, 3)
+                else None,
+                "full_udp_scan_at": None,
                 "full_port_scan_at": _stamp(anchor - timedelta(minutes=1 if i % 8 == 1 else 1440 * (1 + i % 9)))
                 if ip and ports is not None and i % 4 == 1
                 else None,

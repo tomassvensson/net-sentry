@@ -12,6 +12,7 @@ from src.models import (
 )
 from src.oui_lookup import is_randomized_mac
 from src.port_scanner import decode_open_ports
+from src.udp_scanner import decode_udp_ports
 from src.wifi_metadata import load_metadata
 
 
@@ -63,6 +64,12 @@ def _serialize_device(device: Device) -> dict[str, Any]:
         ),
         "open_ports": [{"port": p.port, "service": p.service} for p in decode_open_ports(device.open_ports)],
         "ports_scanned": device.open_ports is not None,
+        "open_udp_ports": [
+            {"port": p.port, "service": p.service, "state": p.state} for p in decode_udp_ports(device.open_udp_ports)
+        ],
+        "udp_ports_scanned": device.open_udp_ports is not None,
+        "quick_udp_scan_at": device.quick_udp_scan_at.isoformat() if device.quick_udp_scan_at else None,
+        "full_udp_scan_at": device.full_udp_scan_at.isoformat() if device.full_udp_scan_at else None,
         "port_scan_pending": device.port_scan_requested_at is not None,
         "quick_port_scan_at": device.quick_port_scan_at.isoformat() if device.quick_port_scan_at else None,
         "full_port_scan_at": device.full_port_scan_at.isoformat() if device.full_port_scan_at else None,

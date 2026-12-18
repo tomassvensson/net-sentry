@@ -62,6 +62,10 @@ class Device(Base):
     # scanned. open_ports holds the newer result; an automatic rescan keeps ports it did not probe.
     quick_port_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     full_port_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # UDP ports apart from the TCP ones: "53/dns,123/ntp,5353/mdns?" (a ? marks a silent, open|filtered port).
+    open_udp_ports: Mapped[str | None] = mapped_column(Text, nullable=True)
+    quick_udp_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    full_udp_scan_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Subnet/VLAN label from ping_sweep config, e.g. "office", "IoT".
     network_segment: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # MAC address of the canonical device this record was merged into.
