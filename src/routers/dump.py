@@ -319,7 +319,7 @@ class Masker:
         value = _IPV4_RE.sub(self.ip, value)
         return _IPV6_RE.sub(self.ip, value)
 
-    def value(self, value: str, key: str) -> str:
+    def value(self, value: str, key: str) -> str:  # noqa: PLR0911  # legacy: one return per redaction rule
         """One string of a router's answer: kept only if known to be harmless."""
         if not value.strip():
             return value

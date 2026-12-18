@@ -31,7 +31,7 @@ _EXPORT_CSV_FIELDS = [
 ]
 
 
-def _run_cli_export() -> None:  # noqa: PLR0912
+def _run_cli_export() -> None:
     """Handle the ``--export`` CLI sub-command."""
     import argparse
 

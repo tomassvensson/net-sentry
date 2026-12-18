@@ -101,12 +101,14 @@ line-length = 120
 target-version = "py313"
 
 [tool.ruff.lint]
-# Existing `# noqa` comments for rules that are not enabled yet (bandit, blind-except, pylint refactor and
+# Existing `# noqa` comments for rules that are not enabled yet (bandit, blind-except and pylint
 # convention) document deliberate patterns; keep RUF100 from reporting them as unused.
-external = ["S", "BLE", "PLC", "PLR"]
+external = ["S", "BLE", "PLC"]
 select = [
     "E", "F", "W", "I", "N", "UP", "B", "A", "SIM", "TCH",
     "C4", "PIE", "PERF", "FURB", "ASYNC", "RET", "ERA", "ICN", "ISC", "RUF", "PT", "PLE", "PLW", "DTZ",
+    # Complexity gates (limits below); the other pylint refactor rules stay off.
+    "PLR0911", "PLR0912", "PLR0915",
 ]
 ignore = [
     "RUF001",  # The UI deliberately uses typographic characters (en dashes, arrows, umlauts) in strings.
@@ -117,12 +119,20 @@ ignore = [
     "PLW2901", # Re-assigning a loop variable to a stripped or normalised copy is a readable pattern here.
 ]
 
+[tool.ruff.lint.pylint]
+# Pylint's defaults are 12 branches, 50 statements and 6 returns. The code base has long
+# configuration and router-parsing functions, so the limits sit above the typical function and
+# stop it growing; the few functions above them carry a noqa. Test bodies may be long.
+max-branches = 20
+max-statements = 60
+max-returns = 8
+
 [tool.ruff.lint.isort]
 known-first-party = ["src"]
 known-third-party = ["alembic"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["DTZ"]  # Times are stored as naive UTC (see src/presence_calendar.py), and the tests build the same naive values.
+"tests/**" = ["DTZ", "PLR0915"]  # Times are stored as naive UTC (see src/presence_calendar.py), and the tests build the same naive values.
 "src/api.py" = ["B008"]  # FastAPI Depends() in default args is standard pattern
 
 [tool.mypy]

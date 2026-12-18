@@ -793,7 +793,7 @@ def _env_bool(name: str, legacy_name: str | None = None) -> bool | None:
     return value.lower() in ("1", "true", "yes", "on")
 
 
-def _apply_env_overrides(config: AppConfig) -> AppConfig:
+def _apply_env_overrides(config: AppConfig) -> AppConfig:  # noqa: PLR0912  # legacy: split when next touched
     """Apply environment variable overrides to configuration.
 
     Environment variables follow the pattern NET_SENTRY_<SECTION>_<KEY>.
@@ -886,7 +886,7 @@ def _apply_env_overrides(config: AppConfig) -> AppConfig:
     return config
 
 
-def validate_config(config: AppConfig) -> None:
+def validate_config(config: AppConfig) -> None:  # noqa: PLR0912, PLR0915  # legacy: split when next touched
     """Reject unsafe or unbounded runtime configuration."""
     if not 1 <= config.api.port <= 65535:
         raise ValueError("api.port must be between 1 and 65535")

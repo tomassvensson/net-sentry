@@ -36,7 +36,7 @@ def _counter(value: object) -> int | None:
     return number if 0 <= number <= 2**63 - 1 else None
 
 
-def fetch_asus_state(router: RouterConfig, label: str, parts: set[str]) -> RouterState:
+def fetch_asus_state(router: RouterConfig, label: str, parts: set[str]) -> RouterState:  # noqa: PLR0912, PLR0915  # legacy: split when next touched
     """Fetch supported readings in one short login session."""
     if not router.resolved_password():
         raise RouterError(f"{label}: router password is missing.")
