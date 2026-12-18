@@ -228,11 +228,11 @@
             </div>
         </div>
         <div class="controls">
-            <a class="btn" href="/radio" style="text-decoration:none;">Radio diagnostics</a>
-            <a class="btn" href="/nearby" style="text-decoration:none;">Nearby devices</a>
-            <a class="btn" href="/internet" style="text-decoration:none;">Internet</a>
-            <a class="btn" href="/statistics" style="text-decoration:none;">Statistics</a>
-            <a class="btn" href="/alerts" style="text-decoration:none;">Alerts</a>
+            <a class="btn" href="/radio" title="Press g, then r" style="text-decoration:none;"><u>R</u>adio diagnostics</a>
+            <a class="btn" href="/nearby" title="Press g, then n" style="text-decoration:none;"><u>N</u>earby devices</a>
+            <a class="btn" href="/internet" title="Press g, then i" style="text-decoration:none;"><u>I</u>nternet</a>
+            <a class="btn" href="/statistics" title="Press g, then s" style="text-decoration:none;"><u>S</u>tatistics</a>
+            <a class="btn" href="/alerts" title="Press g, then a" style="text-decoration:none;"><u>A</u>lerts</a>
             <button type="button" class="btn" data-port-scan="">Scan ports on all devices</button>
             <span class="refresh-indicator">Refreshing...</span>
             <button class="btn" id="device-refresh" type="button">
@@ -254,7 +254,7 @@
                 <span title="When this table was last loaded from the server, in your local time. This is not the time of the last scan.">Last refreshed: <time id="table-refreshed">…</time></span>
                 <span title="Estimate. The table refreshes every 30 seconds, but waits while you use it: until the pointer leaves it, or after a minute without activity.">Next refresh: <time id="table-next-refresh">…</time></span>
             </p>
-            <p class="status-hint">Keys: ↑ ↓ highlight a device, Space ticks it, Enter opens it, s sets its status. On other pages, u goes up a level.</p>
+            <p class="status-hint">Keys: ↑ ↓ highlight a device, Space or x ticks it, Enter opens it, s sets its status, Esc clears the highlight and ticks, / searches, r refreshes. g then an underlined letter opens that page (g d: devices); u goes up a level.</p>
         </div>
         {% include "device_filter.html" %}
         <div class="table-scroll" role="region" aria-label="Devices">

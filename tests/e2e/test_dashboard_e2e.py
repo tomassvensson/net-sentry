@@ -1496,6 +1496,45 @@ def test_the_table_is_used_with_the_arrow_keys_enter_and_s(page: Page, base_url:
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+def test_x_ticks_escape_clears_slash_searches_and_r_refreshes(page: Page, base_url: str) -> None:
+    for index, mac in enumerate(["02:E2:E0:00:00:4A", "02:E2:E0:00:00:4B"]):
+        _seed_presence(mac, f"Shortcut device {index}")
+    page.goto(f"{base_url}/?q=Shortcut+device")
+    page.keyboard.press("ArrowDown")
+    box = page.locator("#device-table-body tr.kbd-selected input[data-select]")
+    page.keyboard.press("x")
+    expect(box).to_be_checked()
+    expect(page.locator("#bulk-bar")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#device-table-body tr.kbd-selected")).to_have_count(0)
+    expect(page.locator("#device-table-body input[data-select]:checked")).to_have_count(0)
+    expect(page.locator("#bulk-bar")).to_be_hidden()
+    with page.expect_response("**/api/v1/devices-table*"):
+        page.keyboard.press("r")
+    page.keyboard.press("/")
+    expect(page.locator("input.filter-search")).to_be_focused()
+    page.keyboard.type("r")  # typing in the box is not a shortcut; / selected the old text, so it is replaced
+    expect(page.locator("input.filter-search")).to_have_value("r")
+    page.keyboard.press("Escape")
+    expect(page.locator("input.filter-search")).not_to_be_focused()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_g_then_a_letter_opens_a_page(page: Page, base_url: str) -> None:
+    page.goto(base_url)
+    for letter, path in (("n", "/nearby"), ("i", "/internet"), ("s", "/statistics"), ("a", "/alerts"), ("r", "/radio")):
+        page.keyboard.press("g")
+        page.keyboard.press(letter)
+        page.wait_for_url(f"**{path}")
+        page.keyboard.press("g")
+        page.keyboard.press("d")
+        page.wait_for_url(f"{base_url}/")
+    expect(page.locator("a[href='/nearby'] u")).to_have_text("N")
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_the_arrow_keys_hold_back_a_refresh_until_the_pointer_moves(page: Page, base_url: str) -> None:
     _seed_presence("02:E2:E0:00:00:3A", "Held back device")
     page.clock.install()

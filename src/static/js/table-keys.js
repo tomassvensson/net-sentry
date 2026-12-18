@@ -1,4 +1,4 @@
-/* Keyboard use of the device table: Up/Down highlight a device, Space ticks it for the bulk actions, Enter opens its
+/* Keyboard use of the device table: Up/Down highlight a device, Space or x ticks it for the bulk actions, Esc clears, Enter opens its
  * page, s opens its status picker.
  * While the arrow keys were the last input the table does not refresh, as when the pointer is over it (see dashboard.js). */
 (() => {
@@ -55,12 +55,21 @@
             document.dispatchEvent(new CustomEvent('ns-table-keyboard'));
             return;
         }
+        if (key === 'Escape' && !interactive(event.target)) {
+            const clear = /** @type {HTMLElement | null} */ (document.getElementById('bulk-clear'));
+            const ticked = Boolean(clear && !/** @type {HTMLElement} */ (clear.closest('#bulk-bar')).hidden);
+            if (!selectedMac && !ticked) return;
+            selectedMac = null;
+            mark();
+            if (ticked && clear) clear.click();
+            return;
+        }
         const row = current();
         if (!row || event.repeat) return;
         if (key === 'Enter' && !interactive(event.target)) {
             const link = /** @type {HTMLElement | null} */ (row.querySelector('a[href^="/devices/"]'));
             if (link) { event.preventDefault(); link.click(); }
-        } else if (key === ' ' && !interactive(event.target)) {
+        } else if ((key === ' ' || key === 'x') && !interactive(event.target)) {
             const box = /** @type {HTMLInputElement | null} */ (row.querySelector('input[data-select]'));
             if (box) { event.preventDefault(); box.click(); }  // a click, so the bulk bar counts it like a mouse tick
         } else if (key === 's' && !interactive(event.target)) {
