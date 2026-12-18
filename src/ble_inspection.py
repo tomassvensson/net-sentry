@@ -25,11 +25,35 @@ _FIELDS = {
 
 
 class InspectionError(Exception):
-    """A user-facing message without backend errors or peripheral data."""
+    """Inspection failure. Only fixed messages may cross the API boundary."""
+
+
+class AddressUnavailableError(InspectionError):
+    """The advertised address is no longer visible."""
+
+
+class AlreadyConnectedError(InspectionError):
+    """The device is in use."""
+
+
+class InspectionTimeoutError(InspectionError):
+    """The adapter did not complete the inspection in time."""
 
 
 class InspectionBusyError(InspectionError):
     """Another inspection is using the adapter."""
+
+
+def inspection_message(error: InspectionError) -> str:
+    if isinstance(error, AddressUnavailableError):
+        return "Address not seen nearby. Wake the device or check its latest Bluetooth address."
+    if isinstance(error, AlreadyConnectedError):
+        return "This device is already connected to this computer. Its connection was left alone."
+    if isinstance(error, InspectionTimeoutError):
+        return "Inspection timed out. Check that the device is awake and available."
+    if isinstance(error, InspectionBusyError):
+        return "A BLE inspection is already running. Try again when it finishes."
+    return "Bluetooth inspection failed."
 
 
 def inspection_allowed(device: Any, default: bool) -> bool:
@@ -109,16 +133,14 @@ async def inspect_device(mac: str) -> list[dict[str, Any]]:
         async with asyncio.timeout(30):
             target = await BleakScanner.find_device_by_address(mac, timeout=8)
             if target is None or target.address.upper() != mac.upper():
-                raise InspectionError("Address not seen nearby. Wake the device or check its latest Bluetooth address.")
+                raise AddressUnavailableError
             details = target.details if isinstance(target.details, dict) else {}
             if details.get("props", {}).get("Connected"):
-                raise InspectionError(
-                    "This device is already connected to this computer. Its connection was left alone."
-                )
+                raise AlreadyConnectedError
             async with BleakClient(target, pair=False, timeout=10) as client:
                 return await _services(client)
     except TimeoutError as exc:
-        raise InspectionError("Inspection timed out. Check that the device is awake and available.") from exc
+        raise InspectionTimeoutError from exc
     except (BleakError, OSError) as exc:
         raise InspectionError(
             "Bluetooth inspection failed. Check the adapter and whether the device accepts a connection."
@@ -177,7 +199,7 @@ class InspectionJob:
                         if item["value"] is not None
                     }
                 except InspectionError as exc:
-                    result["error"] = str(exc)
+                    result["error"] = inspection_message(exc)
                 except Exception:  # one device must not end the job; details stay out of the page
                     result["error"] = "Bluetooth inspection failed."
                 with self._lock:

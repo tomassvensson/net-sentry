@@ -101,3 +101,19 @@ async def test_busy_rejects_parallel_connections(adapter):
     with ble._busy, pytest.raises(ble.InspectionBusyError):
         await ble.inspect_device(MAC)
     scanner.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("error", "hint"),
+    [
+        (ble.AddressUnavailableError, "Address not seen nearby"),
+        (ble.AlreadyConnectedError, "already connected"),
+        (ble.InspectionTimeoutError, "timed out"),
+        (ble.InspectionBusyError, "already running"),
+        (ble.InspectionError, "Bluetooth inspection failed"),
+    ],
+)
+def test_inspection_message_uses_only_error_type(error, hint):
+    public = ble.inspection_message(error("private diagnostic"))
+    assert hint in public
+    assert "private diagnostic" not in public
