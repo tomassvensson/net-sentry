@@ -399,7 +399,7 @@ Alembic migrations. Run `alembic upgrade head` yourself after upgrading. See
 
 ### Pre-commit hooks
 
-Pre-commit hooks run ruff (lint and format), mypy, and bandit before each commit.
+Pre-commit hooks run ruff (lint and format), mypy, bandit, actionlint (workflows), shellcheck (shell scripts), hadolint (Dockerfile), yamllint, codespell and djlint (templates, lint only) before each commit. CI runs the same checks, plus `npm run check` for the browser JavaScript.
 
 ```bash
 # Install hooks (once per clone)
