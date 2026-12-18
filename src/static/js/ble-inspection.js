@@ -1,5 +1,6 @@
 (() => {
     'use strict';
+    const {el} = window.NetSentryDom;
     const panel = document.getElementById('ble-inspection');
     if (!panel) return;
     const form = /** @type {HTMLFormElement} */ (panel.querySelector('form'));
@@ -8,19 +9,6 @@
     const results = /** @type {HTMLElement} */ (panel.querySelector('[data-results]'));
 
     // Peripheral names and characteristic values are untrusted text.
-    /**
-     * @template {keyof HTMLElementTagNameMap} K
-     * @param {K} tag
-     * @param {string} [text]
-     * @param {string} [className]
-     * @returns {HTMLElementTagNameMap[K]}
-     */
-    function element(tag, text, className) {
-        const node = document.createElement(tag);
-        if (text !== undefined) node.textContent = text;
-        if (className) node.className = className;
-        return node;
-    }
 
     /**
      * @typedef {{name: string, uuid: string, properties: string[], value: string | null, status: string}} Characteristic
@@ -28,29 +16,29 @@
      */
     /** @param {GattService[]} services */
     function show(services) {
-        const readings = element('div', undefined, 'meta-grid');
+        const readings = el('div', 'meta-grid');
         const groups = document.createDocumentFragment();
         let count = 0;
         for (const service of services) {
-            const group = element('details');
-            const title = element('summary', service.name + ' · ' + service.characteristics.length);
-            title.append(element('small', service.uuid));
+            const group = el('details');
+            const title = el('summary', null, service.name + ' · ' + service.characteristics.length);
+            title.append(el('small', null, service.uuid));
             group.append(title);
-            const table = element('table', undefined, 'identity-table');
+            const table = el('table', 'identity-table');
             const header = table.createTHead().insertRow();
             for (const label of ['Characteristic', 'Properties', 'Result']) {
-                header.append(element('th', label));
+                header.append(el('th', null, label));
             }
             const body = table.createTBody();
             for (const item of service.characteristics) {
                 const row = body.insertRow();
                 const name = row.insertCell();
-                name.append(element('strong', item.name), element('small', item.uuid));
+                name.append(el('strong', null, item.name), el('small', null, item.uuid));
                 row.insertCell().textContent = item.properties.join(', ') || '—';
                 row.insertCell().textContent = item.value ?? item.status;
                 if (item.value !== null) {
-                    const field = element('div', undefined, 'meta-item');
-                    field.append(element('span', item.name, 'meta-label'), element('span', item.value));
+                    const field = el('div', 'meta-item');
+                    field.append(el('span', 'meta-label', item.name), el('span', null, item.value));
                     readings.append(field);
                     count++;
                 }
@@ -60,7 +48,7 @@
         }
         status.textContent = 'Disconnected. ' + services.length + ' services found. ' +
             (count ? 'Expand a service for details.' : 'No standard device or battery values were returned.');
-        const clear = element('button', 'Clear results', 'btn');
+        const clear = el('button', 'btn', 'Clear results');
         clear.type = 'button';
         clear.addEventListener('click', () => {
             results.replaceChildren();
