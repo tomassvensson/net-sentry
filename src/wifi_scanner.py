@@ -164,7 +164,7 @@ def _scan_linux_nmcli() -> list[WifiNetwork]:
             "--mode",
             "multiline",
             "--fields",
-            "SSID,BSSID,MODE,CHAN,SIGNAL,SECURITY",
+            "SSID,BSSID,MODE,CHAN,FREQ,BANDWIDTH,SIGNAL,SECURITY",
             "device",
             "wifi",
             "list",
@@ -287,7 +287,15 @@ def _build_nmcli_network(values: dict[str, str]) -> WifiNetwork | None:
         signal_dbm=signal_percent_to_dbm(signal_percent),
         radio_type="",
         channel=_safe_int(values.get("CHAN", "0")),
+        frequency_mhz=_leading_int(values.get("FREQ", "")),
+        width_mhz=_leading_int(values.get("BANDWIDTH", "")),
     )
+
+
+def _leading_int(text: str) -> int | None:
+    """Return the number at the start of "5180 MHz", or None when there is none."""
+    match = re.match(r"\s*(\d+)", text)
+    return int(match.group(1)) if match else None
 
 
 def _parse_iw_interfaces(output: str) -> list[str]:
