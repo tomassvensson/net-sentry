@@ -31,7 +31,7 @@
     function ordering() {
         const current = new URLSearchParams(location.search);
         const params = new URLSearchParams();
-        ['sort', 'order'].forEach(key => { if (current.get(key)) params.set(key, /** @type {string} */ (current.get(key))); });
+        current.forEach((value, key) => { if (key === 'sort' || key === 'order') params.append(key, value); });
         return params.toString();
     }
     /** @param {string | undefined} query */

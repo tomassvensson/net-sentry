@@ -1,4 +1,3 @@
-{% set sort = sort|default('recent') %}{% set order = order|default('desc') %}{% set loss_sort_order = loss_sort_order|default('desc') %}
 {% for item in devices %}
 <tr{% if item.hidden %} class="row-hidden"{% endif %}>
     <td class="select-col"><input type="checkbox" data-select value="{{ item.device.mac_address }}" data-row-id="{{ item.device.id }}" data-kind="{{ item.device.device_type }}"{% if (inspection_default() if item.device.inspection_allowed is none else item.device.inspection_allowed) %} data-allowed="1"{% endif %} aria-label="Select {{ item.device.device_name or item.device.ssid or item.device.hostname or item.device.mac_address }}"></td>
@@ -64,8 +63,8 @@
         <div class="pagination">
             {% for p in range(1, pages + 1) %}
             <button type="button" class="btn {% if p == page %}active{% endif %}"
-                    hx-get="/api/v1/devices-table?{{ filter_prefix }}page={{ p }}&amp;sort={{ sort }}&amp;order={{ order }}"
-                    hx-replace-url="/?{{ filter_prefix }}page={{ p }}&amp;sort={{ sort }}&amp;order={{ order }}"
+                    hx-get="/api/v1/devices-table?{{ filter_prefix }}page={{ p }}&amp;{{ ordering }}"
+                    hx-replace-url="/?{{ filter_prefix }}page={{ p }}&amp;{{ ordering }}"
                     hx-target="#device-table-body"
                     hx-swap="innerHTML">
                 {{ p }}

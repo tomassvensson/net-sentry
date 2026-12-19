@@ -26,33 +26,40 @@ _NOT_MERGED = Device.merged_into.is_(None)
 def _ping_loss_order(model: type[Device] | type[VisibilityWindow], order: str) -> tuple[Any, ...]:
     """Sort measured loss globally, with unknown outcomes last in both directions."""
     loss = 100.0 * (model.ping_attempts - model.ping_replies) / func.nullif(model.ping_attempts, 0)
-    return ((model.ping_attempts > 0).desc(), loss.asc() if order == "asc" else loss.desc(), model.id.asc())
+    return ((model.ping_attempts > 0).desc(), loss.asc() if order == "asc" else loss.desc())
 
 
-def _ip_sorted_page(session: Session, query: Any, page: int, order: str) -> list[int]:
-    """Device ids of one page in numeric address order: IPv4, then IPv6, then missing or invalid addresses.
+def sort_query(sorts: dict[str, str], key: str = "", initial: str = "asc") -> str:
+    """Encode validated keys in priority order, optionally applying a heading click."""
+    chosen = sorts.copy()
+    if key:
+        chosen[key] = ("desc" if chosen[key] == "asc" else "asc") if key in chosen else initial
+    return "&".join(f"sort={column}&order={direction}" for column, direction in chosen.items())
 
-    Sorted here because SQLite has no address type, and as text 192.0.2.10 comes before 192.0.2.2.
-    """
-    valid: list[tuple[int, int, int]] = []
-    unknown: list[int] = []
+
+def _ip_sorted_page(
+    session: Session, query: Any, page: int, order: str, before: list[Any], after: list[Any]
+) -> list[int]:
+    """Rank the keys before IP in SQL. A stable numeric IP sort keeps later keys within ties."""
     stored = addresses_by_mac(session)
-    devices = query.with_entities(Device.id, Device.mac_address, Device.ip_address).order_by(Device.id)
-    for device_id, mac, primary in devices:
+    rank = func.dense_rank().over(order_by=before)
+    devices = query.with_entities(Device.id, Device.mac_address, Device.ip_address, rank).order_by(*after)
+    ranked: list[tuple[int, int, int, int]] = []
+    for device_id, mac, primary, group in devices:
         try:
             address = ip_address(shown_addresses(primary, stored.get(mac, [])).first or "")
         except ValueError:
-            unknown.append(device_id)
+            ranked.append((group, 7, 0, device_id))  # missing after both IPv4 and IPv6
         else:
-            valid.append((address.version, int(address), device_id))
-    valid.sort(key=lambda item: item[1], reverse=order == "desc")
-    valid.sort(key=lambda item: item[0])  # stable: the families stay grouped in both directions
+            number = int(address)
+            ranked.append((group, address.version, number if order == "asc" else -number, device_id))
+    ranked.sort(key=lambda row: row[:3])
     start = (page - 1) * _DASHBOARD_PAGE_SIZE
-    return ([item[2] for item in valid] + unknown)[start : start + _DASHBOARD_PAGE_SIZE]
+    return [row[3] for row in ranked[start : start + _DASHBOARD_PAGE_SIZE]]
 
 
 def _dashboard_context(
-    session: Session, page: int, sort: str, order: str, device_filter: DeviceFilter | None = None, *, restore: str = ""
+    session: Session, page: int, sorts: dict[str, str], device_filter: DeviceFilter | None = None, *, restore: str = ""
 ) -> dict[str, Any]:
     """Share filtering, ordering and pagination between full-page and fragment rendering."""
     device_filter = device_filter or DeviceFilter()
@@ -66,17 +73,27 @@ def _dashboard_context(
     valid = len(row_ids) <= _DASHBOARD_PAGE_SIZE and all(
         value.isascii() and value.isdecimal() and len(value) <= 18 for value in row_ids
     )
-    if valid or sort == "ip":
-        ids = [int(value) for value in row_ids] if valid else _ip_sorted_page(session, query, page, order)
+    before_ip: list[Any] = []
+    ordering: list[Any] = []
+    if not sorts:
+        ordering.append(Device.updated_at.desc())
+    for key, direction in sorts.items():
+        if key == "ip":
+            before_ip, ordering = ordering, []
+        elif key == "ping_loss":
+            ordering.extend(_ping_loss_order(Device, direction))
+        else:
+            ordering.extend(_device_column_order(latest, key, direction))
+    ordering.append(Device.id.asc())  # break ties only after every selected column
+    if valid or "ip" in sorts:
+        ids = (
+            [int(value) for value in row_ids]
+            if valid
+            else _ip_sorted_page(session, query, page, sorts["ip"], before_ip, ordering)
+        )
         position = {device_id: index for index, device_id in enumerate(ids)}
         devices = sorted(query.filter(Device.id.in_(ids)).all(), key=lambda row: position[row[0].id])
     else:
-        if sort == "ping_loss":
-            ordering = _ping_loss_order(Device, order)
-        elif sort == "recent":
-            ordering = (Device.updated_at.desc(), Device.id.asc())
-        else:
-            ordering = _device_column_order(latest, sort, order)
         devices = query.order_by(*ordering).offset((page - 1) * _DASHBOARD_PAGE_SIZE).limit(_DASHBOARD_PAGE_SIZE).all()
     macs = [device.mac_address for device, _ in devices]
     stored = addresses_by_mac(session, macs)
@@ -107,9 +124,9 @@ def _dashboard_context(
         "device_filter": device_filter,
         # Prefix for the table's own links, so sorting and paging keep the filter.
         "filter_prefix": filter_query + "&" if filter_query else "",
-        "sort": sort,
-        "order": order,
-        "loss_sort_order": "asc" if sort == "ping_loss" and order == "desc" else "desc",
+        "sorts": sorts,
+        "sort_query": sort_query,
+        "ordering": sort_query(sorts) or "sort=recent&order=desc",
         "now": datetime.now(UTC),
         "watched_macs": {mac for (mac,) in session.query(PresenceWatch.mac_address).all()},
     }
@@ -194,7 +211,7 @@ def _device_column_order(latest: Any, sort: str, order: str) -> tuple[Any, ...]:
     }
     value = values[sort]
     direction = value.asc() if order == "asc" else value.desc()
-    ordering = [value.is_not(None).desc(), direction, Device.id.asc()]
+    ordering = [value.is_not(None).desc(), direction]
     if sort == "signal":
         # Milliseconds and dBm are different measurements, so keep their units grouped.
         ordering.insert(1, case((Device.device_type == "network", 0), else_=1).asc())

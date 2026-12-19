@@ -78,6 +78,7 @@ from src.dashboard_query import _NOT_MERGED as _NOT_MERGED
 from src.dashboard_query import _dashboard_context as _dashboard_context
 from src.dashboard_query import _devices_with_latest as _devices_with_latest
 from src.dashboard_query import _ping_loss_order as _ping_loss_order
+from src.dashboard_query import sort_query
 from src.database import get_session, init_database, purge_old_windows
 from src.device_addresses import addresses_by_mac
 from src.device_filter import DeviceFilter
@@ -1872,12 +1873,23 @@ def get_summary(
 # ---------------------------------------------------------------------------
 # Dashboard
 # ---------------------------------------------------------------------------
+def _dashboard_sorts(
+    sort: Annotated[list[DashboardSort] | None, Query()] = None,
+    order: Annotated[list[Literal["asc", "desc"]] | None, Query()] = None,
+) -> dict[str, str]:
+    """Pair repeated sort/order parameters, retaining the original single-column URLs."""
+    keys = sort or ["recent"]
+    directions = order or ["desc"] * len(keys)
+    if len(keys) != len(directions) or len(set(keys)) != len(keys) or ("recent" in keys and len(keys) > 1):
+        raise HTTPException(status_code=422, detail="Choose distinct sort columns with one direction each.")
+    return {} if keys == ["recent"] else dict(zip(keys, directions, strict=True))
+
+
 @app.get("/", response_class=HTMLResponse)
 def dashboard(
     request: Request,
+    sorts: Annotated[dict[str, str], Depends(_dashboard_sorts)],
     page: Annotated[int, Query(ge=1)] = 1,
-    sort: DashboardSort = "recent",
-    order: Literal["asc", "desc"] = "desc",
     session: DbSession = None,  # type: ignore[assignment]
     _user: UiAuthUser = None,
 ) -> StarletteResponse:
@@ -1893,7 +1905,7 @@ def dashboard(
     if not filter_requested(request.query_params):
         default = session.query(SavedFilter).filter_by(is_default=True).first()
         if default is not None and (query := DeviceFilter.from_query_string(default.query).query_string()):
-            ordering = "" if sort == "recent" and order == "desc" else f"&sort={sort}&order={order}"
+            ordering = "&" + sort_query(sorts) if sorts else ""
             return RedirectResponse(url=URL("/").replace(query=query + ordering), status_code=303)
     device_filter = DeviceFilter.from_params(request.query_params)
     saved = session.query(SavedFilter).order_by(func.lower(SavedFilter.name)).all()
@@ -1901,7 +1913,7 @@ def dashboard(
         request=request,
         name="dashboard.html",
         context={
-            **_dashboard_context(session, page, sort, order, device_filter),
+            **_dashboard_context(session, page, sorts, device_filter),
             "auth_enabled": is_auth_enabled(),
             "filter_options": filter_options(session),
             "saved_filters": saved,
@@ -1913,9 +1925,8 @@ def dashboard(
 @v1.get("/devices-table", response_class=HTMLResponse)
 def devices_table_fragment(
     request: Request,
+    sorts: Annotated[dict[str, str], Depends(_dashboard_sorts)],
     page: Annotated[int, Query(ge=1)] = 1,
-    sort: DashboardSort = "recent",
-    order: Literal["asc", "desc"] = "desc",
     session: DbSession = None,  # type: ignore[assignment]
     _user: UiAuthUser = None,
 ) -> HTMLResponse:
@@ -1935,8 +1946,7 @@ def devices_table_fragment(
         context=_dashboard_context(
             session,
             page,
-            sort,
-            order,
+            sorts,
             DeviceFilter.from_params(request.query_params),
             restore=request.query_params.get("restore", ""),
         ),
@@ -2207,7 +2217,7 @@ def device_detail_page(
         .filter_by(mac_address=mac_address)
         .order_by(
             *(
-                _ping_loss_order(VisibilityWindow, order)
+                (*_ping_loss_order(VisibilityWindow, order), VisibilityWindow.id.asc())
                 if sort == "ping_loss"
                 else (VisibilityWindow.last_seen.desc(),)
             )
@@ -2372,7 +2382,7 @@ def windows_table_fragment(
         .filter_by(mac_address=mac_address)
         .order_by(
             *(
-                _ping_loss_order(VisibilityWindow, order)
+                (*_ping_loss_order(VisibilityWindow, order), VisibilityWindow.id.asc())
                 if sort == "ping_loss"
                 else (VisibilityWindow.last_seen.desc(),)
             )

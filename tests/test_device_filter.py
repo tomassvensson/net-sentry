@@ -117,7 +117,7 @@ def test_filters(client, query, expected) -> None:
 def test_page_counts_links_and_ip_sort_keep_the_filter(client) -> None:
     page = client.get("/?status=media&sort=ip&order=asc")
     assert "Showing <b>2</b> of 5 devices" in page.text
-    assert 'href="/?status=media&amp;sort=name&amp;order=asc"' in page.text
+    assert 'href="/?status=media&amp;sort=ip&amp;order=asc&amp;sort=name&amp;order=asc"' in page.text
     assert 'data-refresh-url="/api/v1/devices-table?status=media&amp;page=1' in page.text
     assert page.text.index("Living room TV") < page.text.index("Kitchen speaker")  # 192.0.2.10 before .11
     assert "No devices match this filter." in client.get("/?q=nothing-like-this").text

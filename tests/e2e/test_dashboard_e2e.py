@@ -533,14 +533,34 @@ def test_every_main_heading_toggles_sort_direction(page: Page, base_url: str):
         "port_scan",
     ]
     for key in columns:
+        if key != columns[0]:
+            page.get_by_role("link", name="Reset sort").click()
         initial = "desc" if key in ("last_seen", "first_seen", "ping_loss") else "asc"
         for direction in (initial, "asc" if initial == "desc" else "desc"):
-            link = page.locator(f'thead a[href^="/?sort={key}&"]')
+            link = page.locator(f'thead th[data-column="{key}"] a')
             link.click()
             page.wait_for_load_state("domcontentloaded")
             assert parse_qs(urlparse(page.url).query) == {"sort": [key], "order": [direction]}
             sorted_heading = page.locator(f'th[aria-sort="{"ascending" if direction == "asc" else "descending"}"]')
             expect(sorted_heading).to_have_count(1)  # waits for the new page instead of racing it
+
+
+@pytest.mark.e2e
+def test_sort_priority_and_reset_keep_filters(page: Page, base_url: str):
+    page.goto(base_url + "/?type=network")
+    page.locator("th[data-column=category] a").click()
+    page.locator("th[data-column=name] a").click()
+    page.locator("th[data-column=category] a").click()
+    expect(page.locator("th[data-column=category] sup")).to_have_text("1")
+    expect(page.locator("th[data-column=name] sup")).to_have_text("2")
+    order = "sort=category&order=desc&sort=name&order=asc"
+    expect(page.locator("#device-table-body")).to_have_attribute("data-refresh-url", re.compile(order))
+    page.get_by_role("searchbox", name="Search").fill("desk")
+    page.get_by_role("searchbox", name="Search").press("Enter")
+    expect(page).to_have_url(re.compile("q=desk.*" + order))
+    page.get_by_role("link", name="Reset sort").click()
+    expect(page).to_have_url(base_url + "/?q=desk&type=network")
+    expect(page.locator("th sup")).to_have_count(0)
 
 
 @pytest.mark.e2e
@@ -1230,7 +1250,7 @@ def test_compact_columns(page: Page, base_url: str) -> None:
         session.add(Device(mac_address="02:E2:E1:00:00:04", device_type="network", ip_address=long_ip))
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{base_url}/?sort=last_seen&order=desc")
-    heading = "thead th:has(a[href*='sort={}&'])"
+    heading = "thead th[data-column='{}']"
     expect(page.get_by_role("link", name="Tags")).to_have_text("Tags")
     limits = {"status": 60, "type": 70, "ip": 165, "last_seen": 75, "first_seen": 75, "ping_loss": 80}
     for key, limit in limits.items():
@@ -2232,3 +2252,35 @@ def test_port_dialog_contrast(page: Page, base_url: str, scan_target: str, schem
         ratio = (high + 0.05) / (low + 0.05)
         assert ratio >= 4.5, (label, foreground, background, ratio)
     dialog.get_by_role("button", name="Cancel").click()
+
+
+@pytest.mark.e2e
+def test_vendor_then_name_then_newest_sighting(page: Page, base_url: str):
+    from datetime import UTC, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device, VisibilityWindow
+
+    now = datetime.now(UTC)
+    rows = [("Zeta", "Alpha", 0), ("Acme", "Beta", 1), ("Acme", "Alpha", 6), ("Acme", "Alpha", 2)]
+    macs = [f"02:E2:AC:00:00:{index:02}" for index in range(len(rows))]
+    with get_session(_engine) as session:
+        for mac, (vendor, name, age) in zip(macs, rows, strict=True):
+            session.add(
+                Device(mac_address=mac, device_type="network", vendor="SortingTest " + vendor, device_name=name)
+            )
+            at = now - timedelta(minutes=age)
+            session.add(VisibilityWindow(mac_address=mac, first_seen=at, last_seen=at))
+    try:
+        page.goto(base_url + "/?q=SortingTest")
+        for heading in ("Vendor", "Name", "Last Seen"):
+            page.get_by_role("link", name=heading, exact=True).click()
+        expect(page).to_have_url(
+            base_url + "/?q=SortingTest&sort=vendor&order=asc&sort=name&order=asc&sort=last_seen&order=desc"
+        )
+        expect(page.locator("#device-table-body code")).to_have_text([macs[3], macs[2], macs[1], macs[0]])
+    finally:
+        with get_session(_engine) as session:
+            session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()
+            session.query(Device).filter(Device.mac_address.in_(macs)).delete()

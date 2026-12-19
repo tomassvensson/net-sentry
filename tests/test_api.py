@@ -1025,3 +1025,37 @@ def test_ble_inspection_allowed_by_default(client, db_engine, monkeypatch):
         client.post(f"/api/v1/devices/{declined}/ble-inspection", headers=headers).status_code == 422
     )  # its own decision
     assert " checked" in client.get("/devices/" + fresh).text.split('id="ble-inspection"')[1].split("</form>")[0]
+
+
+def test_dashboard_sorts_break_ties_before_paging(client, db_engine):
+    import re
+
+    with get_session(db_engine) as session:
+        for index, (vendor, ip, name) in enumerate(
+            [
+                ("B", "192.0.2.1", "Delta"),
+                ("A", "192.0.2.10", "Echo"),
+                ("A", "192.0.2.2", "Bravo"),
+                ("A", "192.0.2.2", "Zulu"),
+                ("A", None, "Alpha"),
+            ]
+        ):
+            session.add(
+                Device(
+                    mac_address=f"02:00:00:00:00:{index:02}",
+                    device_type="network",
+                    device_name=name,
+                    ip_address=ip,
+                    vendor=vendor,
+                )
+            )
+    for prefix in ("/?", "/api/v1/devices-table?"):
+        for keys, expected in [
+            ("sort=vendor&order=asc&sort=ip&order=asc&sort=name&order=desc", "32140"),
+            ("sort=ping_loss&order=desc&sort=vendor&order=asc&sort=name&order=asc", "42130"),
+            ("sort=ip&order=desc&sort=name&order=desc", "13204"),
+        ]:
+            html = client.get(prefix + keys).text
+            assert re.findall(r"<code>02:00:00:00:00:0(\d)</code>", html) == list(expected)
+        assert client.get(prefix + "sort=name&sort=name").status_code == 422
+        assert client.get(prefix + "sort=ip&sort=name&order=asc").status_code == 422
