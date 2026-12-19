@@ -40,7 +40,7 @@
      *     widths: Record<string, number>, generations: Record<string, number>}}} RadioStats
      * @typedef {{hourly: {times: string[], devices: {name: string, bytes: number[]}[], other: number[]},
      *   heatmap: {days: number, values: number[][]}}} TrafficStats
-     * @typedef {{times: string[], offline: boolean[], coverage_percent: number | null, scans: number,
+     * @typedef {{times: string[], offline: boolean[], coverage_percent: number | null, scans: number, failed_cycles: number,
      *   duration: {mean: (number | null)[], max: (number | null)[]},
      *   found: {network: number[], wifi: number[], bluetooth: number[]}, failures: Record<string, number[]>,
      *   failed_scanners: {scanner: string, count: number, last: string, reason: string}[]}} ScannerStats
@@ -256,7 +256,9 @@
         tile('scans', data.scans.toLocaleString(), 'scan cycles recorded');
         tile('duration', durations.length ? formats.seconds(durations[Math.floor(durations.length / 2)]) : '–', 'median of the intervals');
         const failed = data.failed_scanners.reduce((sum, item) => sum + item.count, 0);
-        tile('failed', failed.toLocaleString(), failed ? `${data.failed_scanners.length} scanners` : 'none');
+        /** @param {number} count */
+        const share = count => data.scans ? (count / data.scans).toLocaleString(undefined, {style: 'percent', maximumFractionDigits: 2}) : '–';
+        tile('failed', failed.toLocaleString(), data.scans ? share(data.failed_cycles) + ' of cycles affected' : 'No cycles');
         render(host('duration'), {
             title: 'Scan duration', format: 'seconds', zero: true, times: data.times, shade: data.offline,
             series: [
@@ -287,7 +289,7 @@
             })),
             empty: 'No scanner failed in this period.',
         });
-        fillTable('failed', data.failed_scanners.map(item => [item.scanner, item.count.toLocaleString(), when(item.last), item.reason]),
+        fillTable('failed', data.failed_scanners.map(item => [item.scanner, item.count.toLocaleString(), share(item.count), when(item.last), item.reason]),
             'No scanner failed in this period.');
     }
 

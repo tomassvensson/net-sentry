@@ -148,10 +148,10 @@ from src.notifications import (
     serialize_notification,
 )
 from src.number_format import compact_loss, compact_number
-from src.oui_lookup import is_randomized_mac
+from src.oui_lookup import is_randomized_mac, mac_label
 from src.port_scanner import decode_open_ports
 from src.presence_calendar import as_naive_utc, device_presence
-from src.radio_diagnostics import import_radar_events
+from src.radio_diagnostics import capture_series, import_radar_events
 from src.service_probe import split_services
 from src.tracing import instrument_fastapi
 from src.udp_scanner import decode_udp_ports
@@ -177,6 +177,7 @@ templates.env.filters["category_icon"] = get_category_icon
 templates.env.filters["trust_status"] = get_trust_status
 templates.env.filters["identity_rows"] = identity_rows
 templates.env.filters["compact_number"] = compact_number
+templates.env.globals["mac_label"] = mac_label
 templates.env.globals["compact_loss"] = compact_loss
 
 
@@ -2206,7 +2207,7 @@ def device_detail_page(
         return templates.TemplateResponse(
             request=request,
             name="router_client.html",
-            context={"device": {"mac_address": mac_address, "name": name}},
+            context={"device": {"mac_address": mac_address, "name": mac_label(mac_address, name)}},
         )
     if device is None:
         return HTMLResponse(content="<h1>Device not found</h1>", status_code=404)
@@ -2703,14 +2704,39 @@ def statistics_page(request: Request, _user: UiAuthUser = None) -> HTMLResponse:
 
 
 @app.get("/radio", response_class=HTMLResponse)
-def radio_diagnostics_page(request: Request, session: DbSession, _user: UiAuthUser = None) -> HTMLResponse:
+def radio_diagnostics_page(
+    request: Request,
+    session: DbSession,
+    _user: UiAuthUser = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    through: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+) -> HTMLResponse:
     """Show observed capture indicators separately from router-reported radar events."""
-    captures = session.query(RadioCapture).order_by(RadioCapture.started_at.desc()).limit(25).all()
+    size = 25
+    through = through or session.query(func.max(RadioCapture.id)).scalar() or 0
+    query = session.query(RadioCapture).filter(RadioCapture.id <= through)
+    total = query.count()
+    pages = max(1, (total + size - 1) // size)
+    page = min(page, pages)
+    captures = (
+        query.order_by(RadioCapture.started_at.desc(), RadioCapture.id.desc())
+        .offset((page - 1) * size)
+        .limit(size)
+        .all()
+    )
     events = session.query(RadioEvent).order_by(RadioEvent.imported_at.desc(), RadioEvent.id.desc()).limit(100).all()
     return templates.TemplateResponse(
         request=request,
         name="radio.html",
-        context={"captures": captures, "events": events},
+        context={
+            "captures": captures,
+            "events": events,
+            "series": capture_series(captures),
+            "page": page,
+            "pages": pages,
+            "total": total,
+            "through": through,
+        },
     )
 
 

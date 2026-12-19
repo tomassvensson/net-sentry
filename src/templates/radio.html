@@ -7,6 +7,8 @@
     <title>Radio diagnostics — Net Sentry</title>
     <link rel="icon" href="data:,">
     {% include "page_assets.html" %}
+    <style>{{ static_text('css/history.css') }}</style>
+    <script src="/static/js/charts.js" defer></script>
     <style>
         :root { --bg:#1a1a2e; --surface:#16213e; --primary:#0f3460; --text:#eee; --dim:#aaa; --border:#2a2a4a; }
         [data-theme="light"] { --bg:#f5f5f5; --surface:#fff; --primary:#e5eaf2; --text:#222; --dim:#555; --border:#ddd; }
@@ -32,6 +34,16 @@
 <main>
     <section>
         <h2>Observed Wi-Fi capture quality</h2>
+        {% macro pager() %}
+        {% if total %}<nav style="display:flex;flex-wrap:wrap;gap:1rem;margin:1rem 0">
+            {% if page > 1 %}<a href="/radio">Latest</a><a href="/radio?page={{ page-1 }}&amp;through={{ through }}">← Newer</a>{% endif %}
+            <span>Page {{ page }} of {{ pages }} · {{ total }} captures</span>
+            {% if page < pages %}<a href="/radio?page={{ page+1 }}&amp;through={{ through }}">Older →</a><a href="/radio?page={{ pages }}&amp;through={{ through }}">Oldest</a>{% endif %}
+        </nav>{% endif %}
+        {% endmacro %}
+        {{ pager() }}
+        {% if captures %}<div class="history history-grid" id="capture-charts" data-series="{{ series|tojson|forceescape }}"></div>{% endif %}
+        <p class="hint"><strong>Observed retries</strong> is the share of captured Wi-Fi data and management frames marked as retransmissions. A sender usually retries when it misses an acknowledgment. Weak signals, interference and simultaneous transmissions can all cause retries. A retry may succeed.</p>
         <p class="hint">These are samples from the monitor adapter while it listens and hops channels. Retries and corrupt frames can indicate radio problems, but do not identify their cause or measure total packet loss. Frames missed by the adapter are not counted. Unsupported driver measurements stay unavailable.</p>
         <div class="scroll"><table class="capture">
             <thead><tr><th>Capture started</th><th>Adapter / status</th><th>Frames</th><th>Observed retries</th><th>Bad FCS flags</th><th>Mean signal</th><th>Mean noise</th><th>Mean SNR</th><th>Reported MHz</th></tr></thead>
@@ -45,7 +57,8 @@
                 <td>{{ c.frequencies_mhz or 'Not reported' }}</td>
             </tr>{% else %}<tr><td colspan="9">No monitor capture has completed yet.</td></tr>{% endfor %}</tbody>
         </table></div>
-        <p class="hint">One aggregate row is stored per capture; packet contents are not saved. Showing the latest 25 captures. Mean signal is across received frames, not a channel-wide noise measurement.</p>
+        {{ pager() }}
+        <p class="hint">One aggregate row is stored per capture; packet contents are not saved. Charts cover the captures on this page, oldest first. Mean signal is across received frames, not a channel-wide noise measurement.</p>
     </section>
     <section>
         <h2>Router-reported radar events</h2>

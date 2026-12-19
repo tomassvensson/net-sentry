@@ -2284,3 +2284,33 @@ def test_vendor_then_name_then_newest_sighting(page: Page, base_url: str):
         with get_session(_engine) as session:
             session.query(VisibilityWindow).filter(VisibilityWindow.mac_address.in_(macs)).delete()
             session.query(Device).filter(Device.mac_address.in_(macs)).delete()
+
+
+@pytest.mark.e2e
+def test_radio_charts_follow_capture_page(page: Page, base_url: str):
+    from datetime import UTC, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import RadioCapture
+    from src.radio_diagnostics import CaptureDiagnostics
+
+    now = datetime.now(UTC)
+    with get_session(_engine) as session:
+        for i in range(26):
+            sample = CaptureDiagnostics("demo-radio", now - timedelta(minutes=i)).summary
+            sample.frames = 100 + i
+            sample.data_management_frames = 100
+            sample.retry_frames = i
+            session.add(sample)
+    try:
+        page.goto(base_url + "/radio")
+        expect(page.locator(".capture tbody tr")).to_have_count(25)
+        expect(page.locator("#capture-charts .chart svg")).to_have_count(2)
+        expect(page.locator(".capture tbody tr").first).to_contain_text("0/100")
+        page.get_by_role("link", name="Older →").first.click()
+        expect(page.locator(".capture tbody tr").first).to_contain_text("25/100")
+        expect(page.locator("#capture-charts .chart svg")).to_have_count(2)
+    finally:
+        with get_session(_engine) as session:
+            session.query(RadioCapture).filter_by(interface="demo-radio").delete()

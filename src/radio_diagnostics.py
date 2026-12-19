@@ -11,6 +11,23 @@ from sqlalchemy.orm import Session
 from src.models import RadioCapture, RadioEvent
 
 
+def capture_series(captures: list[RadioCapture]) -> dict[str, list[Any]]:
+    """Use exactly the visible rows, oldest first. Missing driver readings stay missing."""
+    from src.presence_calendar import as_utc
+
+    rows = captures[::-1]
+    return {
+        "times": [as_utc(c.started_at).isoformat() for c in rows],
+        "frames": [c.frames for c in rows],
+        "frequencies": [len(c.frequencies_mhz.split(",")) if c.frequencies_mhz else None for c in rows],
+        "retry": [100 * c.retry_frames / c.data_management_frames if c.data_management_frames else None for c in rows],
+        "fcs": [100 * c.bad_fcs_frames / c.flags_reported_frames if c.flags_reported_frames else None for c in rows],
+        "signal": [c.signal_avg_dbm for c in rows],
+        "noise": [c.noise_avg_dbm for c in rows],
+        "snr": [c.snr_avg_db for c in rows],
+    }
+
+
 class CaptureDiagnostics:
     """Count observed flags, preserving absent driver measurements as unknown."""
 

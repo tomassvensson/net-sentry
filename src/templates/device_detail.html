@@ -388,8 +388,8 @@
         <ul class="similar-list">
             {% for match in similar_devices %}
             <li>
-                <a href="/devices/{{ match.mac_address }}">{{ match.name or match.mac_address }}</a>
-                <code>{{ match.mac_address }}</code>
+                <a href="/devices/{{ match.mac_address }}">{{ mac_label(match.mac_address, match.name) or match.mac_address }}</a>
+                {% if match.name and match.name != match.mac_address %}<code>{{ match.mac_address }}</code>{% endif %}
                 <span class="badge similar-{{ match.label.replace(' ', '-') }}">{{ match.label }}</span>
                 {% if similar_last_seen.get(match.mac_address) %}<span class="identity-detail">last seen {{ similar_last_seen[match.mac_address]|local_time('minute') }}</span>{% endif %}
                 <div class="identity-detail">{{ match.reasons|join('; ') }}</div>

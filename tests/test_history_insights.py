@@ -234,7 +234,7 @@ def test_scanner_health(session, engine) -> None:
     for minutes, duration, failures in (
         (50, 10.0, None),
         (40, 30.0, {"Bluetooth": "no adapter"}),
-        (5, 12.0, {"Bluetooth": "gone"}),
+        (5, 12.0, {"Bluetooth": "gone", "Wi-Fi": "offline"}),
     ):
         pings.record_scan(
             session, NOW_UTC - timedelta(minutes=minutes), duration, {"wifi": 3, "network": 9}, failures or {}
@@ -248,6 +248,7 @@ def test_scanner_health(session, engine) -> None:
     )
     assert data["failed_scanners"][0]["scanner"] == "Bluetooth" and data["failed_scanners"][0]["count"] == 2
     assert data["failed_scanners"][0]["reason"] == "gone"
+    assert data["failed_cycles"] == 2
     pings.record_scan(session, NOW_UTC - timedelta(days=91), 5.0, {}, {})
     session.flush()
     pings.purge_scans(session, NOW_UTC)

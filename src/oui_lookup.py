@@ -867,3 +867,19 @@ def is_multicast_mac(mac_address: str) -> bool:
 
     first_byte = int(normalized[:2], 16)
     return bool(first_byte & 0x01)
+
+
+def mac_label(mac: str, name: str | None = None, vendor: str | None = None) -> str | None:
+    """Prefer a name, otherwise qualify the MAC using stored or offline IEEE data."""
+    if name and name.strip() and name.strip().casefold() != mac.casefold():
+        return name
+    if not vendor or vendor.casefold() in {"unknown", "unknown vendor", "n/a", "-"}:
+        try:
+            prefix = get_oui_prefix(mac)
+        except ValueError:
+            return name
+        # The prefix of a private or multicast address is not a vendor assignment.
+        if int(prefix[:2], 16) & 3:
+            return name
+        vendor = _cached_lookup_by_prefix(prefix)
+    return f"{vendor} · {mac}" if vendor else name

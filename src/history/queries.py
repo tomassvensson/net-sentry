@@ -22,6 +22,7 @@ from src.models import (
     TrafficHour,
     WifiSample,
 )
+from src.oui_lookup import mac_label
 from src.presence_calendar import as_naive_utc, as_utc
 from src.routers.stations import wifi_generation
 
@@ -190,7 +191,7 @@ def _ethernet_history(session: Session, router: str, start: datetime, end: datet
             macs.update(link.get("client_macs", ()))
     named = (
         {
-            device.mac_address: table_name(device)
+            device.mac_address: mac_label(device.mac_address, device.label or table_name(device), device.vendor)
             for device in session.query(Device).filter(Device.mac_address.in_(macs))
         }
         if macs
@@ -204,7 +205,7 @@ def _ethernet_history(session: Session, router: str, start: datetime, end: datet
             "changed_at": changed.get(label),
             "stale": end - seen[label] > CURRENT_FOR,
             "clients": [
-                {"mac_address": mac, "name": named.get(mac), "known": mac in named}
+                {"mac_address": mac, "name": named.get(mac) or mac_label(mac), "known": mac in named}
                 for mac in link.get("client_macs", ())
             ]
             if end - seen[label] <= CURRENT_FOR and "client_macs" in link
@@ -216,10 +217,15 @@ def _ethernet_history(session: Session, router: str, start: datetime, end: datet
         "ports": ports,
         "changes": changes[-100:][::-1],
         "wired_clients": [
-            {"mac_address": mac, "name": named.get(mac), "known": mac in named, "node": node}
+            {"mac_address": mac, "name": named.get(mac) or mac_label(mac), "known": mac in named, "node": node}
             for mac, node in sorted(wired.items(), key=lambda item: (item[1] or "", named.get(item[0]) or item[0]))
         ],
     }
+
+
+def _client_name(mac: str, device: Device | None, hint: str | None = None) -> str | None:
+    name = (device.label or table_name(device)) if device else None
+    return mac_label(mac, name or hint, device.vendor if device else None)
 
 
 def _router_wifi(session: Session, router: str, end: datetime) -> list[dict[str, Any]]:
@@ -244,7 +250,7 @@ def _router_wifi(session: Session, router: str, end: datetime) -> list[dict[str,
     results = [
         {
             "mac_address": sample.mac_address,
-            "name": table_name(devices.get(sample.mac_address)),
+            "name": _client_name(sample.mac_address, devices.get(sample.mac_address)),
             "known": sample.mac_address in devices,
             "probe": probe.get(sample.mac_address),
             **wifi_reading(sample),
@@ -310,7 +316,7 @@ def traffic_history(session: Session, router: str, hours: int, now: datetime) ->
         down, up = totals[mac]
         if down or up:
             device = devices.get(mac)
-            name = table_name(device) or names.get(mac)
+            name = _client_name(mac, device, names.get(mac))
             entry = {"mac_address": mac, "name": name, "known": device is not None}
             listed.append({**entry, "down_bytes": down, "up_bytes": up})
     listed.sort(key=lambda item: (-item["down_bytes"] - item["up_bytes"], item["mac_address"]))
@@ -684,7 +690,7 @@ def priority_history(session: Session, router: str, hours: int, now: datetime) -
             device = devices.get(period.mac_address)
             lanes[key] = {
                 "mac_address": period.mac_address,
-                "name": table_name(device) or period.name,
+                "name": _client_name(period.mac_address, device, period.name),
                 "known": device is not None,
                 "kind": period.kind,
                 "now": False,

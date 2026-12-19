@@ -319,3 +319,14 @@ class TestMacVendorLookupEventLoop:
         finally:
             loop.close()
             asyncio.set_event_loop(None)
+
+
+def test_mac_label_uses_vendor_only_for_unnamed_devices(monkeypatch):
+    from src import oui_lookup
+
+    monkeypatch.setattr(oui_lookup, "_cached_lookup_by_prefix", lambda prefix: "Demo Vendor")
+    mac = "00:11:22:33:44:55"
+    assert oui_lookup.mac_label(mac, "Printer") == "Printer"
+    assert oui_lookup.mac_label(mac, mac) == f"Demo Vendor · {mac}"
+    assert oui_lookup.mac_label(mac, None, "Known") == f"Known · {mac}"
+    assert oui_lookup.mac_label("02:11:22:33:44:55") is None

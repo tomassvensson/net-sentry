@@ -26,6 +26,7 @@ from src.models import (
     VisibilityWindow,
     WifiSample,
 )
+from src.oui_lookup import mac_label
 from src.presence_calendar import as_naive_utc, as_utc, collector_coverage
 from src.routers.stations import wifi_generation
 
@@ -174,13 +175,17 @@ def _fold(grid: _Grid, values: Sequence[float], use: Iterable[bool], tz: tzinfo)
     ]
 
 
-def _names(session: Session, macs: Iterable[str]) -> dict[str, str]:
+def _names(session: Session, macs: Iterable[str], hints: dict[str, str] | None = None) -> dict[str, str]:
     wanted = list(set(macs))
     found: dict[str, str] = {}
     for start in range(0, len(wanted), 500):
-        rows = session.query(Device.mac_address, Device.device_name, Device.hostname, Device.ssid, Device.label)
-        for mac, name, host, ssid, label in rows.filter(Device.mac_address.in_(wanted[start : start + 500])):
-            found[mac] = label or name or host or ssid or mac
+        rows = session.query(
+            Device.mac_address, Device.device_name, Device.hostname, Device.ssid, Device.label, Device.vendor
+        )
+        for mac, name, host, ssid, label, vendor in rows.filter(Device.mac_address.in_(wanted[start : start + 500])):
+            found[mac] = mac_label(mac, label or name or host or ssid or (hints or {}).get(mac), vendor) or mac
+    for mac in set(wanted) - found.keys():
+        found[mac] = mac_label(mac, (hints or {}).get(mac)) or mac
     return found
 
 
@@ -390,10 +395,12 @@ def traffic(session: Session, hours: int, now: datetime, tz: tzinfo) -> dict[str
     first = max(0, grid.index(since))
     in_range = {mac: sum(values[first:]) for mac, values in per_device.items()}
     top = [mac for mac, amount in sorted(in_range.items(), key=lambda item: -item[1]) if amount][:_TOP_TALKERS]
-    names = _names(session, top)
-    for name_row in session.query(TrafficCounter.subject, TrafficCounter.name).filter(TrafficCounter.subject.in_(top)):
-        if names.get(name_row.subject, name_row.subject) == name_row.subject and name_row.name:
-            names[name_row.subject] = name_row.name
+    hints = {
+        row.subject: row.name
+        for row in session.query(TrafficCounter.subject, TrafficCounter.name).filter(TrafficCounter.subject.in_(top))
+        if row.name
+    }
+    names = _names(session, top, hints)
     rest = [max(0, total[i] - sum(per_device[mac][i] for mac in top)) for i in range(first, len(grid.seconds))]
     measured = [bool(value) or has_total[i] for i, value in enumerate(total)]
     return {
@@ -480,13 +487,14 @@ def scanner(session: Session, hours: int, now: datetime) -> dict[str, Any]:
     found: dict[str, list[list[int]]] = {key: [[] for _ in grid.seconds] for key in ("wifi", "bluetooth", "network")}
     failures: dict[str, list[int]] = defaultdict(lambda: [0] * len(grid.seconds))
     reasons: dict[str, tuple[datetime, str, int]] = {}
-    scans = 0
+    scans = failed_cycles = 0
     rows = session.query(ScanSample).filter(ScanSample.at >= start, ScanSample.at <= end).order_by(ScanSample.at)
     for row in rows:
         index = grid.index(row.at)
         if not 0 <= index < len(grid.seconds):
             continue
         scans += 1
+        failed_cycles += int(bool(row.failures))
         durations[index].append(row.duration_seconds)
         for key in found:
             found[key][index].append(getattr(row, key))
@@ -499,6 +507,7 @@ def scanner(session: Session, hours: int, now: datetime) -> dict[str, Any]:
         "times": grid.times,
         "offline": [not on for on in watched],
         "scans": scans,
+        "failed_cycles": failed_cycles,
         "coverage_percent": round(100 * covered / len(watched), 1) if watched else None,
         "duration": {
             "mean": [round(sum(d) / len(d), 1) if d else None for d in durations],
