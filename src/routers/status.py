@@ -470,7 +470,7 @@ class RouterPoller:
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
-        self._refused: dict[str, tuple[float, str]] = {}
+        self._refused: dict[str, float] = {}
         self._read_at: dict[tuple[str, str], float] = {}
         self._asus_previous: dict[str, tuple[float, RouterState]] = {}
 
@@ -484,27 +484,35 @@ class RouterPoller:
         for router in routers:
             label = router.label if router.label not in labels else f"{router.label} at {router.url}"
             labels.add(label)
-            if router.type == "fritzbox":
-                states.append(self._poll_one(router, label, parts))
-            elif router.type == "asuswrt" and (supported := parts & ASUS_PARTS):
+            supported = parts
+            if router.type == "asuswrt":
+                supported = parts & ASUS_PARTS
+                if not supported:
+                    continue
                 key = (router.url, "asuswrt")
                 now = self._clock()
-                if key not in self._read_at or now - self._read_at[key] >= ASUS_POLL_SECONDS:
-                    self._read_at[key] = now
-                    states.append(self._poll_one(router, label, supported))
+                if key in self._read_at and now - self._read_at[key] < ASUS_POLL_SECONDS:
+                    continue
+            elif router.type != "fritzbox":
+                continue
+            state = self._poll_one(router, label, supported)
+            if state is not None:
+                states.append(state)
+                if router.type == "asuswrt":
+                    self._read_at[(router.url, "asuswrt")] = self._clock()
         return states
 
-    def _poll_one(self, router: RouterConfig, label: str, parts: set[str]) -> RouterState:
+    def _poll_one(self, router: RouterConfig, label: str, parts: set[str]) -> RouterState | None:
         # A corrected password is tried at once.
         password = router.resolved_password()
         if router.type == "asuswrt" and not password:
             return RouterState(router=label, error=f"{label}: router password is missing.")
         secret = "\0".join((router.url, router.username, password))
         key = hashlib.sha256(secret.encode()).hexdigest()
-        if (refused := self._refused.get(key)) and self._clock() < refused[0]:
-            # "reachable": the box answered, it just does not let us in.
-            return RouterState(router=label, error=refused[1])
         now = self._clock()
+        if now < self._refused.get(key, 0):
+            # A skipped poll is neither another failed attempt nor a recovery.
+            return None
         due = {part for part in parts if self._is_due(key, part, now)}
         try:
             if router.type == "asuswrt":
@@ -518,7 +526,7 @@ class RouterPoller:
             message = str(exc)
             answered = "login failed" in message or "UPnP error" in message
             if answered:
-                self._refused[key] = (self._clock() + LOGIN_BACKOFF_SECONDS, message)
+                self._refused[key] = self._clock() + LOGIN_BACKOFF_SECONDS
             return RouterState(router=label, reachable=answered, error=message)
         self._refused.pop(key, None)
         self._read_at.update({(key, part): now for part in due})

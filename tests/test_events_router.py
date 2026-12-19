@@ -705,10 +705,11 @@ def test_refused_login_is_not_repeated_every_cycle(fake_box) -> None:
     fake_box.login_ok = False
     now = [0.0]
     poller = RouterPoller(clock=lambda: now[0])
-    for minute in range(30):
+    [state] = poller.poll([fake_box.router], {status.DEVICE})
+    assert state.error and state.reachable
+    for minute in range(1, 30):
         now[0] = minute * 60
-        state = poller.poll([fake_box.router], {status.DEVICE})[0]
-        assert state.error and state.reachable
+        assert poller.poll([fake_box.router], {status.DEVICE}) == []
     assert len(fake_box.actions) == 1
     now[0] = 31 * 60
     poller.poll([fake_box.router], {status.DEVICE})

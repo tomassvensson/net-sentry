@@ -72,6 +72,31 @@ function wanlink_ipaddr() { return '192.0.2.2';}"""
     assert current["online"]
 
 
+def test_captcha_counts_only_actual_attempts_then_recovers(monkeypatch):
+    router = RouterConfig(type="asuswrt", url="https://router.example", password="fixture")
+    now = [0]
+    attempts = []
+
+    def fetch(_router, label, _parts):
+        attempts.append(now[0])
+        if len(attempts) <= 2:
+            raise status.RouterError("login failed (CAPTCHA)")
+        return status.RouterState(router=label)
+
+    monkeypatch.setattr(asus_status, "fetch_asus_state", fetch)
+    poller = status.RouterPoller(clock=lambda: now[0])
+    for minute in range(61):
+        now[0] = minute * 60
+        states = poller.poll([router], {status.LINE})
+        if minute in (0, 30):
+            assert len(states) == 1 and states[0].error == "login failed (CAPTCHA)"
+        elif minute == 60:
+            assert len(states) == 1 and states[0].error is None
+        else:
+            assert states == []
+    assert attempts == [0, 1800, 3600]
+
+
 def test_missing_asus_password_never_attempts_login(monkeypatch):
     def unexpected_login(*_args):
         raise AssertionError("Login should be skipped.")
