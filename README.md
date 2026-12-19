@@ -594,6 +594,8 @@ A host that answers a ping sweep or SNMP without an ARP entry gets a MAC made up
 
 The table's **Type** column shows an icon, and **ST** is the status; hover either for the full text.
 
+On the device page, run **Identify services** and expand **Reply preview** under **What it said** for a text response. The database stores up to 2 KiB of each reply, including unredacted headers and any cookies. Earlier scans have no previews. Binary responses may only have a summary.
+
 In the device table, signal and ping loss have one decimal below 20 and none from 20 up (`-85 dBm`, `60 ms`, `15.3 ms`); halves round away from zero. Loss reads `0%` or `100%` only if exactly none or all replies were missing, otherwise `<0.1%` or `>99%` at the edges. Hovering shows the more precise value, and sorting uses it.
 
 Web request errors include the local date/time, the operation, HTTP method and API path, and HTTP status when available. Query strings and submitted form data are omitted. Progress-poll failures keep their initial failure time until recovery; refresh errors clear after a successful retry. Notes/photo failures remain visible long enough to copy for troubleshooting.

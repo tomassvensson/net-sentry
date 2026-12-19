@@ -23,6 +23,7 @@ from src.udp_scanner import describe_udp_reply, udp_reply, udp_service
 logger = logging.getLogger(__name__)
 
 MAX_BANNER = 200
+MAX_REPLY = 2048
 _PASSIVE_WAIT = 1.2  # how long a service gets to speak first
 _MORE_WAIT = 0.15  # after the first bytes, how long to wait for the rest
 TLS_PORTS = frozenset({443, 465, 636, 853, 989, 990, 992, 993, 995, 2376, 4443, 5001, 5986, 6443, 8006, 8443, 9443})
@@ -44,6 +45,7 @@ class ServiceInfo:
     tls: dict[str, Any] | None = None
     by_port: str | None = None  # the usual service of the port number, as a hint when nothing was recognised
     extra: list[str] = field(default_factory=list)
+    reply: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         """JSON-ready form, without empty fields."""
@@ -55,6 +57,18 @@ def clean(data: bytes, limit: int = MAX_BANNER) -> str | None:
     text = re.sub(r"[^\x20-\x7e]+", " ", data.decode("latin-1")).strip()
     text = re.sub(r"\s+", " ", text)
     return text[:limit] or None
+
+
+def _reply_preview(data: bytes) -> str | None:
+    """Keep a bounded text sample. For binary HTTP bodies retain just the headers."""
+    sample = data[:MAX_REPLY].replace(b"\r\n", b"\n")
+    head, separator, body = sample.partition(b"\n\n")
+    if sample.startswith((b"HTTP/", b"RTSP/")) and separator and re.search(rb"[\x00-\x08\x0b-\x1f]", body):
+        sample = head + b"\n\n[binary body omitted]"
+    text = sample.decode("utf-8", "replace").rstrip()
+    if not text or any(not c.isprintable() and c not in "\n\t" for c in text):
+        return None
+    return text + ("\n[truncated]" if len(data) > MAX_REPLY else "")
 
 
 def _read(sock: socket.socket, wait: float, limit: int = 8192) -> bytes:
@@ -220,6 +234,7 @@ def _probe_tls(ip_address: str, port: int, timeout: float) -> ServiceInfo | None
     except (OSError, ssl.SSLError):
         return None
     info = classify(answer, port) or classify_by_port_tls(port)
+    info.reply = _reply_preview(answer)
     info.port = port
     info.tls = tls
     if info.service == "http":
@@ -246,7 +261,9 @@ def _probe_plain(ip_address: str, port: int, timeout: float) -> ServiceInfo | No
             if heard:
                 if heard[:1] in (b"\x15", b"\x16") and heard[1:2] == b"\x03":
                     return ServiceInfo(port)  # a TLS alert or hello: the service wants TLS
-                return classify(heard, port) or ServiceInfo(port, "", None, clean(heard))
+                info = classify(heard, port) or ServiceInfo(port, "", None, clean(heard))
+                info.reply = _reply_preview(heard)
+                return info
     except OSError:
         return None
     return ServiceInfo(port)
@@ -401,7 +418,7 @@ def probe_udp(ip_address: str, port: int, timeout: float = 2.0) -> ServiceInfo:
         usual = udp_service(port)
         return ServiceInfo(port, by_port=usual if usual != str(port) else None)
     service, product, banner = describe_udp_reply(port, reply)
-    return ServiceInfo(port, service, product, banner)
+    return ServiceInfo(port, service, product, banner, reply=_reply_preview(reply))
 
 
 UDP_PREFIX = "udp/"

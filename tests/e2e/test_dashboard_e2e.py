@@ -410,6 +410,7 @@ def test_identify_services_button_reads_the_open_ports_and_shows_the_result(
         device.service_info = {
             "22": {"port": 22, "service": "ssh", "product": "OpenSSH_9.2", "banner": "SSH-2.0-OpenSSH_9.2"},
             "8080": {"port": 8080, "by_port": "http-alt"},
+            "8189": {"service": "http", "reply": "HTTP/1.1 200 OK\n\n<h1>homenet</h1>"},
         }
     sent: list[str] = []
 
@@ -426,6 +427,9 @@ def test_identify_services_button_reads_the_open_ports_and_shows_the_result(
     table = page.get_by_role("table", name="What answers on the open ports")
     expect(table).to_contain_text("OpenSSH_9.2")
     expect(table).to_contain_text("http-alt?")
+    expect(table.get_by_role("link")).to_have_attribute("href", "http://192.0.2.77:8189/")
+    table.get_by_text("Reply preview").click()
+    expect(table.locator("pre")).to_contain_text("<h1>homenet</h1>")
     page.get_by_role("button", name="Identify services").click()
     expect(page.locator("#port-scan-status")).to_contain_text("Identifying services")
     assert "identify=true" in sent[0] and "mode=" not in sent[0]  # nothing to merge, so no question

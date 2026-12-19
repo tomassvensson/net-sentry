@@ -365,3 +365,20 @@ def test_a_truncated_smb_reply_is_not_smb_instead_of_raising() -> None:
 
 def test_tls_rejects_legacy_protocol_versions() -> None:
     assert _tls_context().minimum_version >= ssl.TLSVersion.TLSv1_2
+
+
+def test_http_reply_preview_keeps_headers_and_json(serve) -> None:
+    reply = (
+        b"HTTP/1.1 200 OK\r\nSet-Cookie: session=secret\r\nContent-Type: application/json\r\n\r\n"
+        b'{"version":1.0,"zone":"homenet"}'
+    )
+    found = probe_port("127.0.0.1", serve(answer(reply), None), 1.0)
+    assert found.reply == reply.decode().replace("\r\n", "\n")
+
+
+def test_udp_reply_preview_limits_text_and_skips_binary(monkeypatch) -> None:
+    replies = {1900: b"HTTP/1.1 200 OK\r\n" + b"x" * 3000, 53: b"\x00\x01"}
+    monkeypatch.setattr("src.service_probe.udp_reply", lambda ip, port, timeout: replies[port])
+    preview = probe_udp("192.0.2.1", 1900).reply
+    assert preview and preview.endswith("[truncated]") and len(preview) < 2100
+    assert probe_udp("192.0.2.1", 53).reply is None

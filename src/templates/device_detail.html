@@ -444,17 +444,31 @@
                 {% endfor %}
             {% endif %}
         </p>
+        {% macro service_reply(s) %}
+            {{ s.banner or ('no answer' if not s.service and not s.reply else '–') }}
+            {% if s.reply %}
+                <details>
+                    <summary style="cursor:pointer;text-decoration:underline;font-weight:600;">Reply preview</summary>
+                    <pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:18rem;overflow:auto;max-width:60ch;">{{ s.reply|e }}</pre>
+                </details>
+            {% endif %}
+        {% endmacro %}
         {% set tcp_rows = device.service_info|tcp_services %}
         {% if tcp_rows %}
+        <p class="status-hint">Open Reply preview under What it said to see up to 2 KiB of text, including sensitive headers. Run Identify services again for older results. Binary or silent services may have no preview.</p>
         <div class="table-scroll" style="margin-bottom:0.8rem;"><table class="history-table" aria-label="What answers on the open ports">
             <thead><tr><th scope="col">Port</th><th scope="col">Service</th><th scope="col">Product</th><th scope="col">What it said</th><th scope="col">Certificate</th></tr></thead>
             <tbody>
             {% for number, s in tcp_rows %}
                 <tr>
-                    <td>{{ number }}</td>
+                    <td>
+                        {% if s.service in ['http', 'https'] and device.ip_address|can_scan and 1 <= number <= 65535 %}
+                            <a href="{{ s.service }}://{{ device.ip_address }}:{{ number }}/" target="_blank" rel="noopener noreferrer">{{ number }}</a>
+                        {% else %}{{ number }}{% endif %}
+                    </td>
                     <td>{% if s.service %}{{ s.service }}{% elif s.by_port %}<span title="Nothing recognised: the usual service of this port number" style="opacity:0.7;">{{ s.by_port }}?</span>{% else %}–{% endif %}</td>
                     <td>{{ s.product or '–' }}</td>
-                    <td style="white-space:normal;overflow-wrap:anywhere;">{{ s.banner or ('no answer' if not s.service else '–') }}</td>
+                    <td style="white-space:normal;overflow-wrap:anywhere;">{{ service_reply(s) }}</td>
                     <td style="white-space:normal;">{% if s.tls %}{{ s.tls.version }}{% if s.tls.subject %}, {{ s.tls.subject }}{% endif %}{% if s.tls.self_signed %}, self-signed{% elif s.tls.issuer %}, by {{ s.tls.issuer }}{% endif %}{% if s.tls.expires %}, expires {{ s.tls.expires[:10] }}{% endif %}{% else %}–{% endif %}</td>
                 </tr>
             {% endfor %}
@@ -486,6 +500,7 @@
         </p>
         {% set udp_rows = device.service_info|udp_services %}
         {% if udp_rows %}
+        <p class="status-hint">Open Reply preview for text responses. Run Identify services again for older results. Binary or silent services may have no preview.</p>
         <div class="table-scroll" style="margin-bottom:0.8rem;"><table class="history-table" aria-label="What answers on the UDP ports">
             <thead><tr><th scope="col">Port</th><th scope="col">Service</th><th scope="col">Product</th><th scope="col">What it said</th></tr></thead>
             <tbody>
@@ -494,7 +509,7 @@
                     <td>{{ number }}</td>
                     <td>{% if s.service %}{{ s.service }}{% elif s.by_port %}<span title="No answer: the usual service of this port number" style="opacity:0.7;">{{ s.by_port }}?</span>{% else %}–{% endif %}</td>
                     <td style="white-space:normal;overflow-wrap:anywhere;">{{ s.product or '–' }}</td>
-                    <td style="white-space:normal;overflow-wrap:anywhere;">{{ s.banner or ('no answer' if not s.service else '–') }}</td>
+                    <td style="white-space:normal;overflow-wrap:anywhere;">{{ service_reply(s) }}</td>
                 </tr>
             {% endfor %}
             </tbody>
