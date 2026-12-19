@@ -2064,6 +2064,10 @@ def test_bluetooth_lookalikes_chain_and_merge(page: Page, base_url: str) -> None
     page.on("dialog", lambda dialog: dialog.accept())
     try:
         page.goto(f"{base_url}/devices/{macs[-1]}")
+        expect(page.get_by_role("heading", name="Open TCP ports")).to_have_count(0)
+        expect(page.get_by_role("heading", name="UDP ports")).to_have_count(0)
+        expect(page.locator("[data-port-scan]")).to_have_count(0)
+        expect(page.locator(".container > .card").last.locator("h2")).to_have_text("Notes & Photo")
         section = page.locator("#lookalikes")
         expect(section.get_by_role("heading", name="Same name and vendor")).to_be_visible()
         expect(section.locator(".chain")).to_have_count(1)

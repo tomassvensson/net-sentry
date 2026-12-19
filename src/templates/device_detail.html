@@ -420,6 +420,7 @@
     </div>
     {% endif %}
 
+    {% if device.device_type != 'bluetooth' %}
     <div class="card">
         <h2>Open TCP ports</h2>
         {% set quick_at = device.quick_port_scan_at %}{% set full_at = device.full_port_scan_at %}
@@ -518,6 +519,36 @@
         <p style="font-size:0.8rem;margin-bottom:0.6rem;">UDP has no handshake: a port that answers a request is open, a closed one usually makes the device report “port unreachable”, and a silent one is either open or blocked. A full scan lists only ports that answered, because a firewall or a rate limit makes every port silent.</p>
         {% if device.ip_address|can_scan %}<div style="display:flex;gap:0.5rem;flex-wrap:wrap;">{% if device.open_udp_ports %}<button type="button" class="btn" data-port-scan="{{ device.mac_address }}" data-identify="1" title="Ask each UDP port that answered what it is: SNMP description, NTP stratum, NetBIOS name, SSDP server, mDNS services, ...">Identify services</button>{% endif %}<button type="button" class="btn" data-port-scan="{{ device.mac_address }}" data-udp="1"{% if device.open_udp_ports %} data-known="1"{% endif %} title="Probe the configured UDP ports (DNS, NTP, SNMP, SSDP, mDNS, …)">Scan UDP ports</button><button type="button" class="btn" data-port-scan="{{ device.mac_address }}" data-udp="1" data-full="1"{% if device.open_udp_ports %} data-known="1"{% endif %} title="Probe all 65,535 UDP ports; takes minutes">Full UDP scan</button></div>{% endif %}
     </div>
+    {% endif %}
+
+    <!-- Visibility windows card -->
+    {% if has_history %}
+    <div class="card" id="history">{% include "device_history.html" %}</div>
+    {% endif %}
+    <div class="card">
+        <h2>Visibility Windows ({{ total_windows }} total)</h2>
+        <div class="export-links">
+            <a class="btn" href="/api/v1/export/windows.csv?mac_address={{ device.mac_address }}">⬇ CSV</a>
+            <a class="btn" href="/devices/{{ device.mac_address }}/timeline">📅 Presence calendar &amp; timeline</a>
+        </div>
+        <table>
+            <thead>
+                <tr>
+                    <th>First Seen</th>
+                    <th>Last Seen</th>
+                    <th>Duration</th>
+                    <th>Signal (avg)</th>
+                    <th>Signal (min)</th>
+                    <th>Signal (max)</th>
+                    <th>Scan Count</th>
+                    {% if show_ping_stats %}<th>Ping replies</th><th aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == 'ping_loss' else 'none' }}"><a href="/devices/{{ device.mac_address }}?sort=ping_loss&amp;order={{ loss_sort_order }}">Ping loss{% if sort == 'ping_loss' %} {{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>{% endif %}
+                </tr>
+            </thead>
+            <tbody id="windows-table-body">
+                {% include "windows_table.html" %}
+            </tbody>
+        </table>
+    </div>
 
     <!-- Label / Notes / Photo card -->
     <div class="card">
@@ -554,35 +585,6 @@
                 </form>
             </div>
         </div>
-    </div>
-
-    <!-- Visibility windows card -->
-    {% if has_history %}
-    <div class="card" id="history">{% include "device_history.html" %}</div>
-    {% endif %}
-    <div class="card">
-        <h2>Visibility Windows ({{ total_windows }} total)</h2>
-        <div class="export-links">
-            <a class="btn" href="/api/v1/export/windows.csv?mac_address={{ device.mac_address }}">⬇ CSV</a>
-            <a class="btn" href="/devices/{{ device.mac_address }}/timeline">📅 Presence calendar &amp; timeline</a>
-        </div>
-        <table>
-            <thead>
-                <tr>
-                    <th>First Seen</th>
-                    <th>Last Seen</th>
-                    <th>Duration</th>
-                    <th>Signal (avg)</th>
-                    <th>Signal (min)</th>
-                    <th>Signal (max)</th>
-                    <th>Scan Count</th>
-                    {% if show_ping_stats %}<th>Ping replies</th><th aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == 'ping_loss' else 'none' }}"><a href="/devices/{{ device.mac_address }}?sort=ping_loss&amp;order={{ loss_sort_order }}">Ping loss{% if sort == 'ping_loss' %} {{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>{% endif %}
-                </tr>
-            </thead>
-            <tbody id="windows-table-body">
-                {% include "windows_table.html" %}
-            </tbody>
-        </table>
     </div>
 </div>
 
@@ -744,7 +746,7 @@
         }
     });
 </script>
-<script src="/static/js/port-scan.js" defer></script>
+{% if device.device_type != 'bluetooth' %}<script src="/static/js/port-scan.js" defer></script>{% endif %}
 <script src="/static/js/lookalikes.js" defer></script>
 </body>
 </html>
