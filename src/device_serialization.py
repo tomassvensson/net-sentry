@@ -82,6 +82,7 @@ def _serialize_device(device: Device) -> dict[str, Any]:
         "full_port_scan_at": device.full_port_scan_at.isoformat() if device.full_port_scan_at else None,
         "category": device.category,
         "is_whitelisted": device.is_whitelisted,
+        "tags": device.tags,
         "trust_status": get_trust_status(device.trust_status).key,
         "reconnect_count": device.reconnect_count,
         "label": device.label,

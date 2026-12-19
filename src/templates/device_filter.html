@@ -3,7 +3,7 @@
     <form id="device-filter" class="filter-form" method="get" action="/" role="search" data-has-default="{{ '1' if saved_filters|selectattr('is_default')|list else '' }}">
         {% if sort != 'recent' or order != 'desc' %}<input type="hidden" name="sort" value="{{ sort }}"><input type="hidden" name="order" value="{{ order }}">{% endif %}
         <input type="search" name="q" value="{{ f.q }}" class="filter-search" placeholder="Search name, MAC, IP, vendor…" aria-label="Search" title="Every word must match the name, MAC, an IP address, vendor, model, OS guess or Bluetooth advertisement (e.g. Tile, 0xFEED). Start a word with - to exclude it.">
-        {% for key, label in [('status', 'Status'), ('type', 'Type'), ('category', 'Category')] %}
+        {% for key, label in [('status', 'Tags'), ('type', 'Type'), ('category', 'Category')] %}
         {% set chosen = f[key] %}
         <details class="filter-pick" data-filter-pick>
             <summary class="btn{% if chosen %} filter-on{% endif %}">{{ label }}{% if chosen %} <span class="filter-count">{{ chosen|length }}</span>{% endif %}</summary>

@@ -1,4 +1,4 @@
-/* Device table: click a status icon to pick a new status from a list; the choice saves at once.
+/* Device table: click an icon to edit tags; the choice saves at once.
  * The menu lives outside the table body, so the 30-second table refresh does not destroy it. */
 (() => {
     'use strict';
@@ -49,9 +49,9 @@
     /** @param {HTMLElement} anchor */
     function open(anchor) {
         mac = anchor.dataset.statusMac;
-        title.textContent = 'Status of ' + (anchor.dataset.statusName || mac);
+        title.textContent = 'Tags for ' + (anchor.dataset.statusName || mac);
         say('');
-        items().forEach(item => item.setAttribute('aria-checked', String(item.dataset.statusOption === anchor.dataset.status)));
+        items().forEach(item => item.setAttribute('aria-checked', String((anchor.dataset.status || '').split(',').includes(item.dataset.statusOption || ''))));
         body.querySelectorAll('button[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
         anchor.setAttribute('aria-expanded', 'true');
         menu.hidden = false;
@@ -73,14 +73,23 @@
 
     /**
      * @param {HTMLElement} anchor
-     * @param {{trust_status: string, tone: string, icon: string, label: string, description: string}} result
+     * @param {{trust_status: string, tone: string, tags: string[], labels: string[]}} result
      */
     function show(anchor, result) {
-        anchor.dataset.status = result.trust_status;
+        anchor.dataset.status = result.tags.join(',');
         anchor.className = 'trust-icon trust-' + result.trust_status + ' trust-tone-' + result.tone;
-        anchor.textContent = result.icon;
-        anchor.title = result.label + ': ' + result.description + '. Click to change.';
-        anchor.setAttribute('aria-label', 'Status: ' + result.label + '. Change status');
+        anchor.replaceChildren();
+        for (const tag of result.tags) {
+            const icon = menu.querySelector('[data-status-option="' + tag + '"] .trust-icon');
+            if (icon) {
+                const span = document.createElement('span');
+                span.textContent = icon.textContent;
+                anchor.append(span);
+            }
+        }
+        const labels = result.labels.join(', ');
+        anchor.title = labels + '. Click to edit tags.';
+        anchor.setAttribute('aria-label', 'Tags: ' + labels + '. Edit tags');
     }
 
     /** @param {HTMLElement} item */
@@ -89,17 +98,22 @@
         const key = mac;
         const fd = new FormData();
         fd.append('status', /** @type {string} */ (item.dataset.statusOption));
+        fd.append('selected', String(item.getAttribute('aria-checked') !== 'true'));
         saving = true;
         say('Saving…');
         try {
             const result = await NetSentryRequests.fetchJson(
-                'Save device status', '/api/v1/devices/' + encodeURIComponent(key) + '/status', {method: 'PATCH', body: fd});
+                'Save device tags', '/api/v1/devices/' + encodeURIComponent(key) + '/status', {method: 'PATCH', body: fd});
             const anchor = anchorFor(key);
             if (anchor) show(anchor, result);
-            if (mac === key) close(true);
+            if (mac === key) {
+                items().forEach(option => option.setAttribute('aria-checked', String(result.tags.includes(option.dataset.statusOption))));
+                say('');
+                if (anchor) place(anchor);
+            }
         } catch (error) {
             console.error(error);
-            if (mac === key) say(/** @type {Error} */ (error).message || 'Could not save the status.');
+            if (mac === key) say(/** @type {Error} */ (error).message || 'Could not save tags.');
         } finally {
             saving = false;
         }

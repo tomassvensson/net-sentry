@@ -231,7 +231,7 @@ def check_guests(alerting: Alerting, facts: CycleFacts) -> None:
             if not learned or (state is not None and alerting.since(state["seen"]) < away):
                 continue
             device = alerting.device(guest.mac)
-            if device is not None and device.trust_status in statuses:
+            if device is not None and statuses.intersection(device.tags):
                 continue
             name = alerting.title_name(guest.mac)
             if name == guest.mac and guest.name:

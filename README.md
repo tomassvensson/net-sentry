@@ -39,7 +39,7 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 | **OUI vendor lookup** | Maps MAC OUI prefix to manufacturer name |
 | **Device identification** | Names, OS and model for devices with private (randomized) MACs: router client lists (FRITZ!Box, ASUS/ZenWiFi), DHCP requests, router DNS, mDNS, LLMNR, NetBIOS, WS-Discovery, open ports and ping TTL; see [device identification](docs/device-identification.md) |
 | **Synthetic development data** | Hardware-free UI demo and collector replay; see [synthetic examples](examples/synthetic/README.md) |
-| **Device table filters** | Search and filter the table (status, type, category, last seen, ports, address, notifications); save filters by name and pick one to open the table with |
+| **Device table filters** | Search and filter the table (tags, type, category, last seen, ports, address, notifications); save filters by name and pick one to open the table with |
 | **Bluetooth look-alikes** | Records with the same name and vendor, chains of rotating addresses with their signal, and merging them into one device; advertised services and message types kept |
 | **Statistics** | Devices around over time, weekly heatmaps, signal vs ping and loss, worst connections, Wi-Fi roaming, busiest devices and scanner health |
 | **Bulk actions** | Select devices in the table to hide them until they appear again, delete them with their history, or scan ports or Bluetooth info together |
@@ -562,7 +562,7 @@ For a full architecture description see [docs/architecture.md](docs/architecture
 
 The dashboard shows cached open TCP ports and offers **Scan ports** for each device with a usable IPv4 address, plus **Scan ports on all devices**. Device detail pages show the same results and scan control. Manual scans run in the background using `port_scan.ports`, `timeout_seconds`, and worker settings, even when automatic scanning is disabled. One manual job runs at a time; the UI reports progress and refreshes results when finished. Bluetooth-only devices and other devices without a usable IP address cannot be port scanned. “None found” means no configured TCP ports accepted a connection; service labels are inferred from port numbers.
 
-Before a scan replaces ports that are already on record, the dialog asks whether to **merge** (keep the known ports and add the new ones) or **replace** them (`mode=merge|replace` in the API); a full scan carries its warning in the same dialog. **Scan UDP ports** probes the `port_scan.udp_ports` shortlist with a request each, **Full UDP scan** all 65,535 UDP ports; results are kept apart from the TCP ports. A UDP port that answers is open, one that stays silent is shown as open or filtered. **Identify services** connects to each open TCP port (and asks the UDP ports that answered), reads the banner or sends the smallest request that suits it (`GET /`, a TLS handshake, an SMB2 negotiate) and shows service, product, version, page title and TLS certificate; it never logs in. Keyboard: Up/Down highlight a device, Space or x tick it, Enter opens it, s sets its status, Esc clears, / searches, r refreshes, g then n, i, s, a, r or d opens a page, and u goes up a level.
+Before a scan replaces ports that are already on record, the dialog asks whether to **merge** (keep the known ports and add the new ones) or **replace** them (`mode=merge|replace` in the API); a full scan carries its warning in the same dialog. **Scan UDP ports** probes the `port_scan.udp_ports` shortlist with a request each, **Full UDP scan** all 65,535 UDP ports; results are kept apart from the TCP ports. A UDP port that answers is open, one that stays silent is shown as open or filtered. **Identify services** connects to each open TCP port (and asks the UDP ports that answered), reads the banner or sends the smallest request that suits it (`GET /`, a TLS handshake, an SMB2 negotiate) and shows service, product, version, page title and TLS certificate; it never logs in. Keyboard: Up/Down highlight a device, Space or x tick it, Enter opens it, s edits its tags, Esc clears, / searches, r refreshes, g then n, i, s, a, r or d opens a page, and u goes up a level.
 
 BLE sightings retain received signal strength (RSSI in dBm) from advertisements. The dashboard Signal column shows the latest available reading, and visibility windows retain minimum and maximum readings. The Windows classic Bluetooth device-list scan does not supply RSSI; those devices show no signal unless also observed through BLE. RSSI varies with obstacles, orientation, and transmit power and is not a calibrated distance measurement.
 
@@ -586,13 +586,13 @@ Wi-Fi details retain bounded header evidence: observed frame types, BSSIDs, requ
 
 All main-table headings toggle ascending/descending sorting over the complete device list. Text sorts ignore case, times sort by the underlying timestamp, scan counts use answered pings or sightings, and open ports sort by their count. Missing measurements stay last. The Signal sort groups ping times and dBm readings by unit, and Port scan sorts by availability/pending status. Pagination and both refresh modes retain the selected column and direction.
 
-Above the device table, **Last refreshed** shows the local date and time the listed rows were loaded from the server (not the last scan), and **Next refresh** estimates the next automatic update. The estimate moves back while the table is in use, and waits for an open status menu to close. A failed refresh, or returning to the rows as they were left with Back, keeps the earlier time.
+Above the device table, **Last refreshed** shows the local date and time the listed rows were loaded from the server (not the last scan), and **Next refresh** estimates the next automatic update. The estimate moves back while the table is in use, and waits for an open tag menu to close. A failed refresh, or returning to the rows as they were left with Back, keeps the earlier time.
 
 The **IP address** column shows a device's current IPv4 addresses and its most useful current IPv6 address (routable before link-local, stable before temporary), with `+N more` for the rest. Every address seen is stored per device (the 32 most recent are kept) and listed on the device page. Pings and port scans use one address, IPv4 where there is one. The column sorts numerically by the first address shown: IPv4, then IPv6, then none.
 
 A host that answers a ping sweep or SNMP without an ARP entry gets a MAC made up from its IP. When ARP, mDNS or SSDP later shows the real MAC for that IP, the made-up record is folded into the real device: hidden from the table, with its history kept and linked from the device page. This is skipped if the record was last seen over a day earlier, the host names differ, two MACs claim the IP, or one MAC answers for more than eight addresses (proxy ARP). Records that are seen by themselves again reappear. Devices with several real MACs (Wi-Fi and Ethernet, changing private addresses) are only suggested as similar, never folded automatically.
 
-The table's **Type** column shows an icon, and **ST** is the status; hover either for the full text.
+Click the icons under **Tags** in the device table or use **Tags** on the device page. Each selection saves immediately. Select **Not set** to clear all tags. Removing the last tag also restores **Not set**. Existing statuses become the first tag. Sorting uses the first tag, while filters and alert rules match any selected tag.
 
 On the device page, run **Identify services** and expand **Reply preview** under **What it said** for a text response. The database stores up to 2 KiB of each reply, including unredacted headers and any cookies. Earlier scans have no previews. Binary responses may only have a summary.
 
@@ -621,7 +621,7 @@ The **Alerts** page (button above the device table) has a switch for each event,
 | Unknown device joins the LAN | an unrecognised MAC is new in ARP, IPv6 neighbour, mDNS or SSDP results, or returns | LAN scanners |
 | Possible ARP spoofing | the gateway MAC changes, or two MACs claim one IP at once or alternately | `scan.arp_enabled` |
 | Possible evil twin | your SSID comes from an unknown BSSID, or with weaker encryption | Wi-Fi scanning |
-| Suspicious device visible | a device with the chosen status becomes visible | a status set in the table |
+| Suspicious device visible | a device with a matching tag becomes visible | tags set in the table |
 | Unknown nearby device lingers | a recently discovered nearby device stays or keeps returning | Windows nearby discovery |
 | Nearby device leaves | discovery misses a device for the chosen time | Windows nearby discovery |
 | Scanner keeps failing | an enabled scanner fails several times in a row or goes silent | – |
@@ -636,7 +636,7 @@ The **Alerts** page (button above the device table) has a switch for each event,
 | Router restarted or updated | uptime drops or the firmware changes | FRITZ!Box |
 | Mesh repeater offline | a mesh slave has no connected link | FRITZ!Box mesh |
 | Device joins the guest network | a guest host becomes active | FRITZ!Box |
-| Server, NAS or printer offline | a device of that status or category is missed | LAN scanners |
+| Server, NAS or printer offline | a device with that tag or category is missed | LAN scanners |
 | Daily digest | low-priority alerts arrive as one message a day | – |
 
 Alerts are evaluated by the collector after each scan and delivered by the web server, so both must run. While **New open port** is on and automatic port scanning is enabled, devices are scanned again every 24 hours (configurable); such a rescan keeps ports it does not probe and changes nothing if no port answers. The FRITZ!Box is asked once per scan, and only what the enabled alerts need (see docs/routers.md for access). After a refused login it is left alone for 30 minutes. A failed alert push is retried for 10 minutes. These alerts are hints: ARP spoofing can look like a replaced router, and an evil twin that copies BSSID and encryption exactly is not detectable this way.

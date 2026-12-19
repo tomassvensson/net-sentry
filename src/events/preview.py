@@ -101,7 +101,7 @@ def _wifi(
                     mac_address=mac,
                     device_type="wifi_ap",
                     ssid=device.ssid,
-                    trust_status=device.trust_status,
+                    tags=device.tags,
                     authentication=device.authentication,
                     encryption=device.encryption,
                 )

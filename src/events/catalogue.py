@@ -213,7 +213,7 @@ SPECS: tuple[EventSpec, ...] = (
         (
             _statuses(
                 "statuses",
-                "Statuses that count as unknown",
+                "Tags that count as unknown",
                 ["not_set", "private_mac", "unknown", "suspicious", "intruder", "blocked"],
             ),
             Option("returning", "flag", "Also when such a device returns", False),
@@ -265,18 +265,18 @@ SPECS: tuple[EventSpec, ...] = (
     EventSpec(
         SUSPICIOUS_VISIBLE,
         "Suspicious device visible",
-        "A device with one of these statuses becomes visible.",
+        "A device with one of these tags becomes visible.",
         (
             _statuses(
                 "statuses",
-                "Statuses",
+                "Tags",
                 ["suspicious", "tracker", "rogue_ap", "intruder", "compromised", "quarantine", "blocked"],
             ),
             Option("away_minutes", "number", "Again after it was not seen for (minutes)", 30),
         ),
         priority=5,
         cooldown_minutes=15,
-        note="Statuses are set in the device table; nearby devices have none.",
+        note="Tags are set in the device table; nearby devices have none.",
     ),
     EventSpec(
         NEARBY_LINGERS,
@@ -335,7 +335,7 @@ SPECS: tuple[EventSpec, ...] = (
         (
             Option("gateway", "flag", "The router (default gateway)", True),
             Option("watched", "flag", "Devices with presence notifications", True),
-            _statuses("statuses", "Also devices with these statuses", []),
+            _statuses("statuses", "Also devices with these tags", []),
             Option("window", "number", "Judge the last (pings)", 20, low=5, high=100),
             Option("loss_increase", "number", "Loss rises by at least (percentage points)", 25, low=1, high=100),
             Option("latency_factor", "number", "Latency is at least (times the usual)", 3, low=2, high=100),
@@ -467,7 +467,7 @@ SPECS: tuple[EventSpec, ...] = (
         "A device connects to the router's guest network.",
         (
             Option("away_minutes", "number", "Again after it was gone for (minutes)", 60),
-            _statuses("ignore_statuses", "Not for devices with these statuses", []),
+            _statuses("ignore_statuses", "Not for devices with these tags", []),
         ),
         cooldown_minutes=10,
         group="internet",
@@ -486,7 +486,7 @@ SPECS: tuple[EventSpec, ...] = (
         "Server, NAS or printer offline",
         "An important device disappears, without setting up notifications for each one.",
         (
-            _statuses("statuses", "Devices with these statuses", ["server", "printer"]),
+            _statuses("statuses", "Devices with these tags", ["server", "printer"]),
             Option("nas", "flag", "Devices in the category NAS", True),
             Option("printers", "flag", "Devices in the category Printer", True),
             Option("offline_minutes", "number", "After being missed for (minutes)", 15, low=1, high=1440),

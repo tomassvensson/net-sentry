@@ -244,3 +244,26 @@ def test_timeline_page_has_calendar_and_prominent_back_button(client):
     assert 'class="back-btn"' in client.get(f"/devices/{MAC}").text
     assert client.get("/static/js/presence-calendar.js").status_code == 200
     assert client.get("/static/css/nav.css").status_code == 200
+
+
+def test_device_tags_preserve_existing_status_and_filter_on_additional_tags(client):
+    assert _patch_status(client, MAC, "family").json()["tags"] == ["family"]
+
+    def select(tag, selected=True):
+        response = client.patch(
+            f"/api/v1/devices/{MAC}/status",
+            data={"status": tag, "selected": selected},
+            headers={"X-CSRFToken": client.cookies["csrftoken"]},
+        )
+        assert response.status_code == 200
+        return response.json()["tags"]
+
+    assert select("cluster_1") == select("cluster_1") == ["family", "cluster_1"]
+    assert client.get(f"/api/v1/devices/{MAC}").json()["tags"] == ["family", "cluster_1"]
+    assert f'data-status-mac="{MAC}"' in client.get("/api/v1/devices-table?status=cluster_1").text
+    assert f'data-status-mac="{MAC}"' not in client.get("/api/v1/devices-table?status=not_set").text
+    assert select("family", False) == ["cluster_1"]
+    assert select("cluster_1", False) == ["not_set"]
+    assert select("known") == ["known"]
+    assert select("office") == ["known", "office"]
+    assert select("not_set") == ["not_set"]

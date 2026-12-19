@@ -910,13 +910,13 @@ def test_status_can_be_changed_from_the_device_table(page: Page, base_url: str) 
     menu = page.locator("#status-menu")
     icon.click()
     expect(menu).to_be_visible()
-    expect(page.locator("#status-menu-title")).to_have_text("Status of Picker laptop")
-    expect(menu.get_by_role("menuitemradio", name="Not set")).to_have_attribute("aria-checked", "true")
-    expect(menu.get_by_role("menuitemradio")).to_have_count(60)
+    expect(page.locator("#status-menu-title")).to_have_text("Tags for Picker laptop")
+    expect(menu.get_by_role("menuitemcheckbox", name="Not set")).to_have_attribute("aria-checked", "true")
+    expect(menu.get_by_role("menuitemcheckbox")).to_have_count(60)
     box = menu.bounding_box()
     assert box and box["y"] >= 0 and box["y"] + box["height"] <= page.viewport_size["height"]  # the list scrolls
     page.keyboard.press("End")
-    expect(menu.get_by_role("menuitemradio", name="Blocked")).to_be_focused()
+    expect(menu.get_by_role("menuitemcheckbox", name="Blocked")).to_be_focused()
     page.keyboard.press("Escape")  # closing leaves the status unchanged
     expect(menu).to_be_hidden()
     expect(icon).to_be_focused()
@@ -927,12 +927,22 @@ def test_status_can_be_changed_from_the_device_table(page: Page, base_url: str) 
     menu.locator("#status-menu-close").click()
     expect(menu).to_be_hidden()
     icon.click()
-    menu.get_by_role("menuitemradio", name="Cluster 2").click()
-    expect(menu).to_be_hidden()
+    menu.get_by_role("menuitemcheckbox", name="Cluster 2").click()
+    expect(menu).to_be_visible()
     expect(icon).to_have_class(re.compile(r"\btrust-cluster_2\b.*\btrust-tone-group\b"))
-    expect(icon).to_have_attribute("aria-label", "Status: Cluster 2. Change status")
+    expect(icon).to_have_attribute("aria-label", "Tags: Cluster 2. Edit tags")
+    menu.get_by_role("menuitemcheckbox", name="Family", exact=True).click()
+    expect(icon).to_have_attribute("data-status", "cluster_2,family")
     page.reload()
-    expect(page.locator(f"button.trust-icon[data-status-mac='{mac}']")).to_have_attribute("data-status", "cluster_2")
+    expect(icon).to_have_attribute("data-status", "cluster_2,family")
+    page.goto(f"{base_url}/devices/{mac}")
+    expect(page.locator("#status-family")).to_be_checked()
+    expect(page.locator("#status-cluster_2")).to_be_checked()
+    page.locator("label[for='status-family']").click()
+    expect(page.locator("#status-message")).to_have_text("Saved: Cluster 2.")
+    page.locator("label[for='status-cluster_2']").click()
+    expect(page.locator("#status-message")).to_have_text("Saved: Not set.")
+    expect(page.locator("#status-not_set")).to_be_checked()
 
 
 @pytest.mark.e2e
@@ -1221,7 +1231,7 @@ def test_compact_columns(page: Page, base_url: str) -> None:
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{base_url}/?sort=last_seen&order=desc")
     heading = "thead th:has(a[href*='sort={}&'])"
-    expect(page.get_by_role("link", name="ST: status")).to_have_text("ST")
+    expect(page.get_by_role("link", name="Tags")).to_have_text("Tags")
     limits = {"status": 60, "type": 70, "ip": 165, "last_seen": 75, "first_seen": 75, "ping_loss": 80}
     for key, limit in limits.items():
         assert page.locator(heading.format(key)).bounding_box()["width"] <= limit, key
@@ -1857,7 +1867,7 @@ def test_filter_save_and_open_with_default(page: Page, base_url: str) -> None:
         page.get_by_role("searchbox", name="Search").fill("filter test")
         page.keyboard.press("Enter")
         expect(page.locator(".filter-result")).to_contain_text("Showing 3 of")
-        page.locator("summary", has_text="Status").click()
+        page.locator("summary", has_text="Tags").click()
         page.get_by_role("checkbox", name="Family").check()
         page.locator(".filter-result").click()  # closing the list applies it
         expect(page.locator(".filter-result")).to_contain_text("Showing 2 of")

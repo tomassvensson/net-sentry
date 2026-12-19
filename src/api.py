@@ -1077,21 +1077,30 @@ def update_device_notes(
 def update_device_status(
     request: Request,
     mac_address: str,
-    status: Annotated[TrustStatusKey, Form(description="Operator assessment of the device.")],
+    status: Annotated[TrustStatusKey, Form(description="Device tag.")],
+    selected: Annotated[bool | None, Form(description="Add or remove this tag. Omit to replace all tags.")] = None,
     session: DbSession = None,  # type: ignore[assignment]
     _user: AuthUser = None,
 ) -> dict[str, Any]:
-    """Set the operator's trust status for a device (shown as an icon in the device table)."""
+    """Update device tags. Selecting Not set resets the entire selection."""
     device = session.query(Device).filter_by(mac_address=mac_address).first()
     if device is None:
         raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
-    device.trust_status = status
+    if selected is None or status == "not_set":
+        device.tags = [status]
+    elif selected:
+        device.tags = [*device.tags, status]
+    else:
+        device.tags = [tag for tag in device.tags if tag != status]
+    tags = device.tags
     device.keep_activity_time()
     session.commit()
-    info = get_trust_status(status)
+    info = get_trust_status(tags[0])
     return {
         "mac_address": mac_address,
         "trust_status": info.key,
+        "tags": tags,
+        "labels": [get_trust_status(tag).label for tag in tags],
         "label": info.label,
         "icon": info.icon,
         "description": info.description,
@@ -1501,7 +1510,7 @@ def list_access_points(
                 "vendor": device.vendor,
                 "channel": device.channel,
                 "security": LEVEL_NAMES[level] if level is not None else None,
-                "status": get_trust_status(device.trust_status).label if device.trust_status != "not_set" else None,
+                "status": ", ".join(get_trust_status(key).label for key in device.tags if key != "not_set") or None,
                 "last_seen": _utc_value(seen).isoformat() if seen else None,
             }
         )

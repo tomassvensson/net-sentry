@@ -85,6 +85,7 @@
         }
         .btn:hover { opacity: 0.85; }
         .trust-icon { color: var(--text); display: inline-flex; align-items: center; justify-content: center; width: 1.25rem; height: 1.1rem; border-radius: 4px; font-size: 0.75rem; line-height: 1; text-decoration: none; border: 1px solid transparent; vertical-align: middle; }
+        button.trust-icon[data-status*=","] { width: auto; height: auto; max-width: 5rem; flex-wrap: wrap; padding: 0.1rem; gap: 0.15rem; }
         button.trust-icon { font-family: inherit; padding: 0; cursor: pointer; }
         button.trust-icon:focus-visible { outline: 2px solid #ffd54f; outline-offset: 1px; }
         .trust-tone-unset { background: transparent; color: var(--text-dim); border-color: var(--text-dim); border-style: dashed; }
@@ -103,6 +104,7 @@
         @media (min-width: 760px) { .status-menu-items { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
         @media (min-width: 1100px) { .status-menu-items { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
         .status-menu-item { display: flex; align-items: center; gap: 0.45rem; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 4px; color: var(--text); font: inherit; font-size: 0.8rem; padding: 0.25rem 0.4rem; cursor: pointer; white-space: nowrap; }
+        .status-menu-item[aria-checked="true"]::after { content: "✓"; margin-left: auto; }
         .status-menu-item:hover, .status-menu-item:focus-visible { border-color: var(--text-dim); outline: none; }
         .status-menu-item[aria-checked="true"] { font-weight: 700; border-color: var(--border); }
         .status-menu-item .trust-icon { flex: none; }
@@ -254,7 +256,7 @@
                 <span title="When this table was last loaded from the server, in your local time. This is not the time of the last scan.">Last refreshed: <time id="table-refreshed">…</time></span>
                 <span title="Estimate. The table refreshes every 30 seconds, but waits while you use it: until the pointer leaves it, or after a minute without activity.">Next refresh: <time id="table-next-refresh">…</time></span>
             </p>
-            <p class="status-hint">Keys: ↑ ↓ highlight a device, Space or x ticks it, Enter opens it, s sets its status, Esc clears the highlight and ticks, / searches, r refreshes. g then an underlined letter opens that page (g d: devices); u goes up a level.</p>
+            <p class="status-hint">Keys: ↑ ↓ highlight a device, Space or x ticks it, Enter opens it, s edits its tags, Esc clears the highlight and ticks, / searches, r refreshes. g then an underlined letter opens that page (g d: devices); u goes up a level.</p>
         </div>
         {% include "device_filter.html" %}
         <div class="table-scroll" role="region" aria-label="Devices">
@@ -263,7 +265,7 @@
                 <tr>
                     <th class="select-col" scope="col"><input type="checkbox" id="select-page" aria-label="Select all devices on this page" title="Select all devices on this page (Shift-click a row's box to select a range)"></th>
                     {% for key, label, description, initial_order in [
-                        ('status', 'ST', 'Status: sort by your device status (click an icon to change it)', 'desc'),
+                        ('status', 'Tags', 'Sort by first tag. Click an icon to edit tags', 'desc'),
                         ('mac', 'MAC Address', 'Sort by MAC address', 'asc'),
                         ('ip', 'IP address', 'Sort numerically by the first address shown: IPv4, otherwise IPv6. The device page lists all addresses', 'asc'),
                         ('type', 'Type', 'Sort by device type', 'asc'),
@@ -279,7 +281,7 @@
                         ('port_scan', 'Port scan', 'Sort by scan availability and pending requests', 'asc')
                     ] %}
                     {% set next_order = ('desc' if order == 'asc' else 'asc') if sort == key else initial_order %}
-                    <th{% if key == 'signal' %} class="device-signal"{% elif key in ('status', 'ip', 'type', 'last_seen', 'first_seen', 'ping_loss') %} class="narrow"{% endif %} scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == key else 'none' }}"><a class="sort-link" href="/?{{ filter_prefix }}sort={{ key }}&amp;order={{ next_order }}" title="{{ description }}"{% if key == 'status' %} aria-label="ST: status"{% endif %}>{{ label }}{% if sort == key %}&nbsp;{{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>
+                    <th{% if key == 'signal' %} class="device-signal"{% elif key in ('status', 'ip', 'type', 'last_seen', 'first_seen', 'ping_loss') %} class="narrow"{% endif %} scope="col" aria-sort="{{ ('ascending' if order == 'asc' else 'descending') if sort == key else 'none' }}"><a class="sort-link" href="/?{{ filter_prefix }}sort={{ key }}&amp;order={{ next_order }}" title="{{ description }}"{% if key == 'status' %} aria-label="Tags"{% endif %}>{{ label }}{% if sort == key %}&nbsp;{{ '▲' if order == 'asc' else '▼' }}{% endif %}</a></th>
                     {% endfor %}
                 </tr>
             </thead>
@@ -298,11 +300,11 @@
             <button type="button" id="port-scan-status-close" title="Dismiss message" aria-label="Dismiss message">×</button>
         </div>
     </div>
-    <div class="status-menu" id="status-menu" role="dialog" aria-label="Change device status" hidden>
-        <div class="status-menu-head"><span id="status-menu-title">Status</span><button type="button" class="status-menu-close" id="status-menu-close" title="Close without changing (Esc)" aria-label="Close">✕</button></div>
+    <div class="status-menu" id="status-menu" role="dialog" aria-label="Edit device tags" hidden>
+        <div class="status-menu-head"><span id="status-menu-title">Tags</span><button type="button" class="status-menu-close" id="status-menu-close" title="Close (Esc)" aria-label="Close">✕</button></div>
         <div class="status-menu-items" role="menu" aria-labelledby="status-menu-title">
             {% for option in TRUST_STATUSES %}
-            <button type="button" class="status-menu-item" role="menuitemradio" aria-checked="false" data-status-option="{{ option.key }}" title="{{ option.description }}"><span class="trust-icon trust-{{ option.key }} trust-tone-{{ option.tone }}" aria-hidden="true">{{ option.icon }}</span><span>{{ option.label }}</span></button>
+            <button type="button" class="status-menu-item" role="menuitemcheckbox" aria-checked="false" data-status-option="{{ option.key }}" title="{{ option.description }}"><span class="trust-icon trust-{{ option.key }} trust-tone-{{ option.tone }}" aria-hidden="true">{{ option.icon }}</span><span>{{ option.label }}</span></button>
             {% endfor %}
         </div>
         <p class="status-menu-message" id="status-menu-message" role="status" aria-live="polite" hidden></p>

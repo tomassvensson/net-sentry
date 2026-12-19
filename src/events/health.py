@@ -83,7 +83,7 @@ def check_ping(alerting: Alerting, facts: CycleFacts) -> None:
     if options["watched"]:
         chosen.update(mac for (mac,) in alerting.session.query(PresenceWatch.mac_address))
     if options["statuses"]:
-        rows = alerting.session.query(Device.mac_address).filter(Device.trust_status.in_(options["statuses"]))
+        rows = alerting.session.query(Device.mac_address).filter(Device.has_any_tag(options["statuses"]))
         chosen.update(mac for (mac,) in rows)
     for mac in chosen - done:
         if (dev := measured.get(mac)) and mac not in made_up_macs(dev.ip_address):
@@ -151,8 +151,8 @@ def check_important_offline(alerting: Alerting, facts: CycleFacts) -> None:
         alerting.session.query(Device)
         .filter(
             Device.merged_into.is_(None),
-            Device.trust_status.in_(options["statuses"]) | Device.category.in_(categories),
-            Device.trust_status.not_in(("spare", "repair", "retired")),  # expected to be off
+            Device.has_any_tag(options["statuses"]) | Device.category.in_(categories),
+            ~Device.has_any_tag(("spare", "repair", "retired")),  # expected to be off
         )
         .all()
     )

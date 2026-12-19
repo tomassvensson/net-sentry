@@ -175,19 +175,19 @@
 
 <div class="container">
     <!-- Operator assessment -->
-    {% set trust = device.trust_status|trust_status %}
+    {% set tags = device.tags|default([device.trust_status]) %}
     <div class="card" id="status">
-        <h2>Status</h2>
+        <h2>Tags</h2>
         <fieldset class="status-options" id="status-options" aria-describedby="status-hint">
-            <legend class="meta-label" style="position:absolute;left:-9999px;">Device status</legend>
+            <legend class="meta-label" style="position:absolute;left:-9999px;">Device tags</legend>
             {% for option in TRUST_STATUSES %}
             <div class="status-option trust-{{ option.key }} trust-tone-{{ option.tone }}">
-                <input type="radio" name="trust_status" id="status-{{ option.key }}" value="{{ option.key }}" {% if option.key == trust.key %}checked{% endif %}>
+                <input type="checkbox" name="trust_status" id="status-{{ option.key }}" value="{{ option.key }}" {% if option.key in tags %}checked{% endif %}>
                 <label for="status-{{ option.key }}" title="{{ option.description }}"><span aria-hidden="true">{{ option.icon }}</span>{{ option.label }}</label>
             </div>
             {% endfor %}
         </fieldset>
-        <p class="status-hint" id="status-hint">Shown as an icon in the device table. Changes save immediately. <span id="status-message" role="status" aria-live="polite"></span></p>
+        <p class="status-hint" id="status-hint">Choose any number of tags. Changes save immediately. Select Not set to clear all tags. <span id="status-message" role="status" aria-live="polite"></span></p>
     </div>
 
     {% if device.merged_into %}
@@ -613,10 +613,10 @@
             if (response.ok) this.innerHTML = await response.text();
         });
 
-        // Trust status: save as soon as an option is picked; revert on failure.
+        // Tags: save as soon as an option is picked; revert on failure.
         const statusOptions = document.getElementById('status-options');
         if (statusOptions) {
-            let savedStatus = statusOptions.querySelector('input:checked')?.value || 'not_set';
+            let savedTags = Array.from(statusOptions.querySelectorAll('input:checked'), input => input.value);
             statusOptions.addEventListener('change', async function(event) {
                 const input = event.target;
                 if (input.name !== 'trust_status') return;
@@ -624,16 +624,20 @@
                 const message = document.getElementById('status-message');
                 const fd = new FormData();
                 fd.append('status', input.value);
+                fd.append('selected', String(input.checked));
+                statusOptions.disabled = true;
                 message.textContent = 'Saving…'; message.style.color = 'var(--text-dim)';
                 try {
-                    const result = await NetSentryRequests.fetchJson('Save device status', '/api/v1/devices/' + encodeURIComponent(mac) + '/status', {method: 'PATCH', body: fd});
-                    savedStatus = result.trust_status;
-                    message.textContent = 'Saved: ' + result.label + '.'; message.style.color = 'var(--success)';
+                    const result = await NetSentryRequests.fetchJson('Save device tags', '/api/v1/devices/' + encodeURIComponent(mac) + '/status', {method: 'PATCH', body: fd});
+                    savedTags = result.tags;
+                    message.textContent = 'Saved: ' + result.labels.join(', ') + '.'; message.style.color = 'var(--success)';
                 } catch (e) {
                     console.error(e);
-                    const previous = document.getElementById('status-' + savedStatus);
-                    if (previous) previous.checked = true;
                     message.textContent = e.message; message.style.color = 'var(--accent)';
+                } finally {
+                    statusOptions.querySelectorAll('input').forEach(box => { box.checked = savedTags.includes(box.value); });
+                    statusOptions.disabled = false;
+                    input.focus({preventScroll: true});
                 }
             });
         }

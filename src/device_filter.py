@@ -112,7 +112,7 @@ class DeviceFilter:
         if self.q:
             parts.append(f"“{self.q}”")
         if self.status:
-            parts.append("status " + ", ".join(labels.get(key, key) for key in self.status))
+            parts.append("tags " + ", ".join(labels.get(key, key) for key in self.status))
         if self.type:
             parts.append("type " + ", ".join(self.type))
         if self.category:
@@ -136,7 +136,7 @@ class DeviceFilter:
             matches = _text_match(word[1:] if negate else word)
             query = query.filter(~matches if negate else matches)
         if self.status:
-            query = query.filter(Device.trust_status.in_(self.status))
+            query = query.filter(Device.has_any_tag(self.status))
         if self.type:
             query = query.filter(Device.device_type.in_(self.type))
         if self.category:

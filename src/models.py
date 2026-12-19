@@ -1,11 +1,15 @@
 """SQLAlchemy database models for device visibility tracking."""
 
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.sql.elements import ColumnElement
+
+from src.device_status import DEFAULT_TRUST_STATUS, TRUST_STATUS_KEYS
 
 
 class Base(DeclarativeBase):
@@ -53,6 +57,9 @@ class Device(Base):
     is_whitelisted: Mapped[bool] = mapped_column(default=False, nullable=False)
     # Operator assessment shown as an icon in the device table: see src/device_status.py.
     trust_status: Mapped[str] = mapped_column(String(20), default="not_set", server_default="not_set", nullable=False)
+    # The first tag remains in trust_status for sorting and legacy clients.
+    # Delimit additional keys on both sides for exact matches on SQLite and PostgreSQL.
+    extra_tags: Mapped[str] = mapped_column(Text, default="", server_default="", nullable=False)
     reconnect_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     # Comma-separated "port/service" pairs, e.g. "22/ssh,80/http,443/https".
     # Populated by the optional port scanner; None means not yet scanned.
@@ -99,6 +106,27 @@ class Device(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+    @property
+    def tags(self) -> list[str]:
+        extra = self.extra_tags.strip(",").split(",") if self.extra_tags else []
+        return [self.trust_status or DEFAULT_TRUST_STATUS, *extra]
+
+    @tags.setter
+    def tags(self, keys: Iterable[str]) -> None:
+        selected = list(dict.fromkeys(key for key in keys if key != DEFAULT_TRUST_STATUS))
+        if any(key not in TRUST_STATUS_KEYS for key in selected):
+            raise ValueError("Unknown device tag")
+        self.trust_status = selected[0] if selected else DEFAULT_TRUST_STATUS
+        self.extra_tags = "," + ",".join(selected[1:]) + "," if len(selected) > 1 else ""
+
+    @classmethod
+    def has_any_tag(cls, keys: Iterable[str]) -> ColumnElement[bool]:
+        wanted = tuple(keys)
+        match: ColumnElement[bool] = cls.trust_status.in_(wanted)
+        for key in wanted:
+            match = match | cls.extra_tags.contains(f",{key},", autoescape=True)
+        return match
 
     def keep_activity_time(self) -> None:
         """Keep ``updated_at`` for this flush: operator edits and manual port scans are not device activity.

@@ -174,8 +174,7 @@ def fold_made_up_records(session: Session, owners: dict[str, str], now: datetime
 
 def _carry_over_settings(session: Session, record: Device, target: Device) -> None:
     """What the operator set on the made-up record applies to the real device, unless it has its own."""
-    if target.trust_status in (None, "not_set"):
-        target.trust_status = record.trust_status
+    target.tags = [*target.tags, *record.tags]
     target.label = target.label or record.label
     target.notes = target.notes or record.notes
     watch = session.query(PresenceWatch).filter_by(mac_address=record.mac_address).first()

@@ -13,8 +13,8 @@ from src.models import Device, VisibilityWindow
 from src.notifications import clock_marker
 
 LEVEL_NAMES = ("open", "WEP", "WPA or OWE", "WPA2", "WPA3")
-_NOT_LEARNED = ("suspicious", "rogue_ap", "intruder", "compromised", "quarantine", "blocked")
-_RECOGNISED = ("known", "trusted", "personal", "family", "business", "office", "network")
+_NOT_LEARNED = {"suspicious", "rogue_ap", "intruder", "compromised", "quarantine", "blocked"}
+_RECOGNISED = {"known", "trusted", "personal", "family", "business", "office", "network"}
 _LEARN_FROM = timedelta(days=30)
 _OPEN_WORDS = ("OPEN", "OFFEN", "ABIERTA", "ABIERTO")
 
@@ -64,7 +64,7 @@ def _learn(alerting: Alerting, ssid: str, chosen: set[str], seen: dict[str, set[
     rows = (
         alerting.session.query(Device, func.max(VisibilityWindow.last_seen))
         .join(VisibilityWindow, VisibilityWindow.mac_address == Device.mac_address)
-        .filter(Device.ssid == ssid, Device.device_type == "wifi_ap", Device.trust_status.not_in(_NOT_LEARNED))
+        .filter(Device.ssid == ssid, Device.device_type == "wifi_ap", ~Device.has_any_tag(_NOT_LEARNED))
         .group_by(Device.id)
         .having(func.max(VisibilityWindow.last_seen) >= cutoff)
         .all()
@@ -77,7 +77,7 @@ def _learn(alerting: Alerting, ssid: str, chosen: set[str], seen: dict[str, set[
         if chosen and mac not in chosen:
             continue
         device = alerting.device(mac)
-        if device is None or device.trust_status not in _NOT_LEARNED:
+        if device is None or _NOT_LEARNED.isdisjoint(device.tags):
             # This scan beats the stored row, which keeps only the last of several sightings.
             found = [level for level in levels if level is not None]
             learned[mac] = max(found) if found else learned.get(mac)
@@ -98,8 +98,8 @@ def _check_name(alerting: Alerting, ssid: str, chosen: set[str], seen: dict[str,
     shown = safe(ssid, 40)
     for mac, levels in seen.items():
         device = alerting.device(mac)
-        status = device.trust_status if device else "not_set"
-        trusted = status not in _NOT_LEARNED and (mac in (chosen or set(usual)) or status in _RECOGNISED)
+        tags = device.tags if device else ["not_set"]
+        trusted = _NOT_LEARNED.isdisjoint(tags) and (mac in (chosen or set(usual)) or not _RECOGNISED.isdisjoint(tags))
         found = [level for level in levels if level is not None]
         level = min(found) if found else None
         if not trusted:

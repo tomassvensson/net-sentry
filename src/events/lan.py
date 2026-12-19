@@ -74,7 +74,7 @@ def check_unknown_joins(alerting: Alerting, facts: CycleFacts) -> None:
         device = alerting.device(mac)
         if device is None or device.merged_into or device.is_whitelisted:
             continue
-        if device.trust_status in options["statuses"]:
+        if set(device.tags).intersection(options["statuses"]):
             arrived.append((mac, ip, new))
     if len(arrived) == 1:
         mac, ip, new = arrived[0]
@@ -82,7 +82,7 @@ def check_unknown_joins(alerting: Alerting, facts: CycleFacts) -> None:
         vendor = safe(getattr(alerting.device(mac), "vendor", None))
         message = (
             f"{alerting.who(mac)}{f', {vendor},' if vendor else ''} at {safe(ip)}, "
-            f"seen {clock_marker(alerting.now)}. Set a status in the device table if you recognise it."
+            f"seen {clock_marker(alerting.now)}. Choose a tag in the device table if you recognise it."
         )
         alerting.alert(mac, title, message, mac=mac)
     elif arrived:
@@ -180,7 +180,7 @@ def check_suspicious_visible(alerting: Alerting, facts: CycleFacts) -> None:
     options = alerting.options
     marked = (
         alerting.session.query(Device)
-        .filter(Device.trust_status.in_(options["statuses"]), Device.merged_into.is_(None))
+        .filter(Device.has_any_tag(options["statuses"]), Device.merged_into.is_(None))
         .all()
     )
     macs = {device.mac_address for device in marked}
@@ -210,7 +210,7 @@ def check_suspicious_visible(alerting: Alerting, facts: CycleFacts) -> None:
                 continue
             note = f" It had not been seen for {format_duration(observed)}."
         where = safe(by_mac[mac].ip_address)
-        status = by_mac[mac].trust_status.replace("_", " ")
+        status = next(tag for tag in by_mac[mac].tags if tag in options["statuses"]).replace("_", " ")
         alerting.alert(
             mac,
             f"{status.capitalize()} device visible: {alerting.title_name(mac)}",
