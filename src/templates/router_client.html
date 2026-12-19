@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ device.name or device.mac_address }} — Net Sentry</title>
+    <link rel="icon" href="data:,">
+    {% include "page_assets.html" %}
+    {% include "nearby_styles.html" %}
+    <script src="/static/js/request-errors.js" defer></script>
+    {% include "history_assets.html" %}
+</head>
+<body>
+{% include "demo_banner.html" %}
+<header>
+    <a class="back-btn" href="/internet#traffic">← Back to traffic</a>
+    <h1>{{ device.name or device.mac_address }}</h1>
+    <button class="theme-toggle" data-theme-toggle type="button" style="margin-left:auto">🌓</button>
+</header>
+<main>
+    <p>{% if device.name %}<code>{{ device.mac_address }}</code> · {% endif %}The router recorded traffic for this address. Net Sentry has no device record for it yet.</p>
+    {% include "device_history.html" %}
+</main>
+</body>
+</html>

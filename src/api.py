@@ -103,6 +103,7 @@ from src.events.engine import ROUTER_PARTS
 from src.events.store import forget, general_setting, resolve, save_event, save_general
 from src.events.wifi import LEVEL_NAMES, security_level
 from src.history import queries as history
+from src.history.record import TOTAL as TRAFFIC_TOTAL
 from src.identity import describe as identity_rows
 from src.models import (
     Device,
@@ -115,6 +116,8 @@ from src.models import (
     RadioCapture,
     RadioEvent,
     SavedFilter,
+    TrafficCounter,
+    TrafficHour,
     VisibilityWindow,
 )
 from src.nearby_notifications import ANY_DEVICE, create_nearby_test, display_name, is_muted
@@ -2168,6 +2171,24 @@ def device_detail_page(
         Rendered HTML device detail page.
     """
     device = session.query(Device).filter_by(mac_address=mac_address).first()
+    if (
+        device is None
+        and mac_address != TRAFFIC_TOTAL
+        and session.query(TrafficHour.subject).filter_by(subject=mac_address).first()
+    ):
+        # A router may count traffic for a client the scanner has never observed.
+        name = (
+            session.query(TrafficCounter.name)
+            .filter(TrafficCounter.subject == mac_address, TrafficCounter.name.isnot(None))
+            .order_by(TrafficCounter.at.desc())
+            .limit(1)
+            .scalar()
+        )
+        return templates.TemplateResponse(
+            request=request,
+            name="router_client.html",
+            context={"device": {"mac_address": mac_address, "name": name}},
+        )
     if device is None:
         return HTMLResponse(content="<h1>Device not found</h1>", status_code=404)
 

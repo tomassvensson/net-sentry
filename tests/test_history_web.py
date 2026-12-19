@@ -133,3 +133,19 @@ def test_ap_label_only_for_multiple_recent_access_points(client, engine):
     with get_session(engine) as session:
         session.add(WifiSample(router=BOX, mac_address=MASTER, at=now, via="Demo loft"))
     assert 'class="wifi-ap">Demo hub</span>' in client.get("/").text
+
+
+def test_router_only_device_page_does_not_create_a_device(client, engine) -> None:
+    from src.models import TrafficCounter, TrafficHour
+
+    with get_session(engine) as session:
+        session.add(TrafficHour(router=BOX, subject=CLIENT, hour=NOW, down_bytes=10, up_bytes=5))
+        session.add(
+            TrafficCounter(router=BOX, subject=CLIENT, at=NOW, down_bytes=10, up_bytes=5, name="Laptop <b>test</b>")
+        )
+    page = client.get(f"/devices/{CLIENT}")
+    assert page.status_code == 200
+    assert "Laptop &lt;b&gt;test&lt;/b&gt;" in page.text
+    assert f'data-mac="{CLIENT}"' in page.text
+    assert client.get(f"/api/v1/devices/{CLIENT}").status_code == 404
+    assert client.get(f"/devices/{LINK_MAC}").status_code == 404

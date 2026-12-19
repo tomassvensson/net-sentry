@@ -96,12 +96,13 @@
         /** @type {HTMLElement} */ (box.querySelector('b')).textContent = value;
         /** @type {HTMLElement} */ (box.querySelector('small')).textContent = detail;
     }
-    /** @param {DeviceRef} device */
-    function link(device) {
+    /** @param {DeviceRef} device @param {number} [trafficHours] */
+    function link(device, trafficHours) {
         const name = device.name || device.mac_address;
-        if (!device.known) return el('span', '', name);
+        if (!device.known && !trafficHours) return el('span', '', name);
         const anchor = el('a', '', name);
         anchor.href = '/devices/' + encodeURIComponent(device.mac_address);
+        if (trafficHours && !device.known) anchor.search = '?hours=' + trafficHours;
         return anchor;
     }
     /** @param {ParentNode} root @param {string} name @param {(string | Node)[][]} rows @param {string} empty */
@@ -175,16 +176,56 @@
         }), 'Nothing happened on the line in this period.');
     }
 
+    /** @param {HTMLElement} root @param {TrafficData['devices']} devices @param {number} hours */
+    function trafficTable(root, devices, hours) {
+        const {formats} = window.NetSentryCharts;
+        const all = devices.reduce((total, device) => total + device.down_bytes + device.up_bytes, 0);
+        const rows = devices.map(device => {
+            const {down_bytes: down, up_bytes: up, mac_address: mac} = device;
+            const ratio = down ? 100 * up / down : null;
+            const share = all ? 100 * (down + up) / all : null;
+            return {
+                mac,
+                values: [device.name || mac, mac, down, up, ratio, share],
+                cells: [link(device, hours), mac, formats.bytes(down), formats.bytes(up),
+                    ratio === null ? '–' : formats.percent(ratio), share === null ? '–' : formats.percent(share)],
+            };
+        });
+        // Only the body is replaced on refresh, so the active heading keeps the chosen order.
+        const headers = /** @type {NodeListOf<HTMLTableCellElement>} */ (root.querySelectorAll('[data-table="traffic"] th'));
+        /** @param {HTMLTableCellElement} header */
+        function draw(header) {
+            const column = header.cellIndex;
+            const direction = header.getAttribute('aria-sort') === 'ascending' ? 1 : -1;
+            rows.sort((a, b) => {
+                const x = a.values[column], y = b.values[column];
+                if (x === null || y === null) return Number(x === null) - Number(y === null);
+                const order = typeof x === 'number' && typeof y === 'number'
+                    ? x - y : String(x).localeCompare(String(y), undefined, {numeric: true, sensitivity: 'base'});
+                return direction * order || a.mac.localeCompare(b.mac);
+            });
+            fillTable(root, 'traffic', rows.map(row => row.cells), 'No traffic recorded in this period.');
+        }
+        headers.forEach(header => {
+            if (header.hasAttribute('aria-sort')) draw(header);
+            const button = header.querySelector('button');
+            if (!button) return;
+            button.onclick = () => {
+                const current = header.getAttribute('aria-sort');
+                const ascending = current ? current === 'descending' : header.cellIndex < 2;
+                headers.forEach(other => other.removeAttribute('aria-sort'));
+                header.setAttribute('aria-sort', ascending ? 'ascending' : 'descending');
+                draw(header);
+            };
+        });
+    }
+
     /** @param {HTMLElement} root @param {TrafficData} traffic @param {number} hours */
     function showTraffic(root, traffic, hours) {
         const {render, formats} = window.NetSentryCharts;
         const sums = buckets(traffic.hourly, hours);
         render(/** @type {HTMLElement} */ (root.querySelector('[data-chart="traffic"]')), {title: 'Internet traffic', kind: 'bar', format: 'bytes', times: sums.times, series: pair(sums.down, sums.up)});
-        const all = traffic.devices.reduce((total, device) => total + device.down_bytes + device.up_bytes, 0);
-        fillTable(root, 'traffic', traffic.devices.map(device => [
-            link(device), device.mac_address, formats.bytes(device.down_bytes), formats.bytes(device.up_bytes),
-            formats.percent(100 * (device.down_bytes + device.up_bytes) / all),
-        ]), 'No traffic recorded in this period.');
+        trafficTable(root, traffic.devices, hours);
         const names = {router_counters: "The router's own total", devices_sum: 'Sum of the devices', measured: 'Measured throughput × time'};
         fillTable(root, 'check', Object.entries(names).map(([key, label]) => {
             const value = traffic.check[key];
@@ -430,6 +471,8 @@
         const router = /** @type {HTMLSelectElement} */ (root.querySelector('[data-router]'));  // only on the Internet page
         const status = /** @type {HTMLElement} */ (root.querySelector('[data-status]'));
         const device = root.dataset.mac;
+        const period = new URLSearchParams(location.search).get('hours');
+        if (device && period && Array.from(range.options).some(option => option.value === period)) range.value = period;
         let request = 0;
         const load = async () => {
             const mine = ++request;

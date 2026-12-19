@@ -105,7 +105,19 @@
 
         <h2 id="traffic">Traffic</h2>
         <div class="history-grid"><div class="chart wide" data-chart="traffic"></div></div>
-        <div class="history-scroll" data-fritzbox-only><table class="history-table" data-table="traffic"><thead><tr><th>Name</th><th>MAC</th><th>Download</th><th>Upload</th><th>Share</th></tr></thead><tbody></tbody></table></div>
+        <div class="history-scroll" data-fritzbox-only>
+            <table class="history-table" data-table="traffic">
+                <thead><tr>
+                    <th scope="col"><button type="button">Name</button></th>
+                    <th scope="col"><button type="button">MAC</button></th>
+                    <th scope="col"><button type="button">Download</button></th>
+                    <th scope="col"><button type="button">Upload</button></th>
+                    <th scope="col"><button type="button" title="Upload as a percentage of download. A dash means no download.">Up / down (%)</button></th>
+                    <th scope="col" aria-sort="descending"><button type="button" title="Share of all devices’ combined traffic">Share</button></th>
+                </tr></thead>
+                <tbody></tbody>
+            </table>
+        </div>
         <h2>Do the router's counters agree?</h2>
         <p class="history-note" data-fritzbox-only>Three independent ways of counting the same traffic. The last is an estimate, from samples taken at each scan.</p>
         <div class="history-scroll"><table class="history-table" data-table="check"><thead><tr><th>Counted by</th><th>Download</th><th>Upload</th></tr></thead><tbody></tbody></table></div>
