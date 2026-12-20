@@ -8,7 +8,7 @@
     <script src="/static/js/request-errors.js" defer></script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ device.device_name or device.mac_address }} — Net Sentry</title>
-    <link rel="icon" href="data:,">
+    <link rel="icon" type="image/svg+xml" href="/static/radar.svg">
     {% include "page_assets.html" %}
     {% if has_history %}{% include "history_assets.html" %}{% endif %}
     <style>
