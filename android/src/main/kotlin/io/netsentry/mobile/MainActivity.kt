@@ -124,6 +124,7 @@ private fun Dashboard(s: Screen, updates: Updates, select: (Radio, Boolean) -> U
                     contentPadding = PaddingValues(8.dp)) { Text(radio.title) }
             }
         }
+        ToolsBar(s)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 14.dp)) {
             item {
@@ -180,7 +181,7 @@ private fun Dashboard(s: Screen, updates: Updates, select: (Radio, Boolean) -> U
                 }
             }
             items(visible, key = { "${s.demo}-${s.radio}-${it.address}" }) { entry ->
-                SignalCard(entry, tint, s.radio, entry.recent(now),
+                SignalCard(entry, tint, s.radio, entry.recent(now), !s.demo && !scanning,
                     star = { edit(entry.address, entry.alias, !entry.favorite) },
                     rename = { editing = entry })
             }
@@ -230,7 +231,7 @@ private fun Dashboard(s: Screen, updates: Updates, select: (Radio, Boolean) -> U
 private fun date(time: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(time))
 
 @Composable
-private fun SignalCard(row: Reading, tint: Color, radio: Radio, recent: Boolean, star: () -> Unit, rename: () -> Unit) {
+private fun SignalCard(row: Reading, tint: Color, radio: Radio, recent: Boolean, tools: Boolean, star: () -> Unit, rename: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val identity = remember(row, radio) { Directory.identify(row, radio) }
     Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp))
@@ -270,12 +271,16 @@ private fun SignalCard(row: Reading, tint: Color, radio: Radio, recent: Boolean,
             color = if (recent) tint else Mist)
         if (expanded) {
             HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Mist.copy(alpha = .2f))
+            if (tools && radio == Radio.LAN) NetworkTools(row)
             TextButton(onClick = rename) { Text(if (row.alias == null) "Add local name" else "Edit local name") }
             Text("Name  ·  ${row.alias ?: row.name ?: row.hostname ?: "Unknown"}", color = Light)
             if (row.alias != null && row.name != null) Text("Advertised as ${row.name}", color = Mist)
             row.hostname?.let { Text("Hostname  ·  $it", color = Mist) }
             Text("Type  ·  ${identity.type}", color = Light)
             Text("Category  ·  ${identity.category}", color = Light)
+            val platform = Regex("(?i)Android|Windows|Linux|Darwin|macOS|iOS|FreeBSD|OpenWrt|RouterOS")
+                .find(row.detail)?.value
+            if (platform != null) Text("Reported platform  ·  $platform", color = Light)
             Text("Vendor  ·  " + (identity.vendor?.let { "$it (${identity.vendorSource})" } ?: "Unknown"), color = Light)
             if (radio == Radio.LAN) Text("IP  ·  ${row.address}", color = Light)
             Text("MAC  ·  " + (identity.mac ?: "Unavailable"), color = Light)

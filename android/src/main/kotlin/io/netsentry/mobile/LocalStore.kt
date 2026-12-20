@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** Accessed only from the single database worker. */
-class LocalStore(context: Context) : SQLiteOpenHelper(context, "sentry.db", null, 3) {
+class LocalStore(context: Context) : SQLiteOpenHelper(context, inventoryFile(context), null, 3) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE readings (
             radio TEXT NOT NULL, address TEXT NOT NULL, name TEXT, detail TEXT NOT NULL,
