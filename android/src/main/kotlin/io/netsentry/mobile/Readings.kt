@@ -54,6 +54,20 @@ class Readings(initial: Collection<Reading> = emptyList()) {
         return updated
     }
 
+    fun annotate(ip: String, kind: String, value: String): Reading? {
+        val old = byAddress[ip] ?: return null
+        val parts = old.detail.split("  •  ").filterNot { it.startsWith("$kind · ") }
+        val text = value.lines().joinToString(" · ").take(350)
+        val mac = if (kind == "NetBIOS") normalizeMac(value.lines().last()) else null
+        val name = if (kind == "NetBIOS" || kind == "SNMP") value.lines().first().trim().takeIf {
+            it.isNotBlank() && normalizeMac(it) == null
+        } else null
+        val updated = old.copy(detail = (parts + "$kind · $text").joinToString("  •  "),
+            name = old.name ?: name, mac = old.mac ?: mac)
+        byAddress[ip] = updated
+        return updated
+    }
+
     fun personalize(address: String, alias: String?, favorite: Boolean): Reading? {
         val old = byAddress[address] ?: return null
         val updated = old.copy(alias = alias?.trim()?.takeIf { it.isNotEmpty() }, favorite = favorite)

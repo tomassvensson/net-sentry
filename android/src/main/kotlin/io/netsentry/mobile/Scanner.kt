@@ -85,6 +85,17 @@ class Scanner(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun annotate(ip: String, kind: String, value: String) {
+        if (current != Radio.LAN || ui.value.demo || ui.value.busy) return
+        val list = saved.getValue(current)
+        val row = list.annotate(ip, kind, value) ?: return
+        ui.update { it.copy(rows = list.sorted()) }
+        worker.execute {
+            if (runCatching { db.save(Radio.LAN, listOf(row)) }.isFailure)
+                ui.update { it.copy(storageError = true) }
+        }
+    }
+
     fun clear() {
         val radio = current
         if (ui.value.demo || ui.value.busy || ui.value.seconds > 0) return

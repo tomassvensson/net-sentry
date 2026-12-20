@@ -50,7 +50,7 @@ class Ping(private val network: Network, private val source: Inet4Address) {
     }
 
     // Android's datagram ping socket supplies the identifier and checksum.
-    private fun echo(target: InetAddress): Long? {
+    fun echo(target: InetAddress): Long? {
         val fd = Os.socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP)
         try {
             network.bindSocket(fd)

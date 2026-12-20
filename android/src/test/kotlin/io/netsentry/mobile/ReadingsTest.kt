@@ -151,6 +151,35 @@ class ReadingsTest {
         assertEquals(4, Radio.entries.map { deviceIcon("Unknown", it) }.distinct().size)
     }
 
+    @Test fun diagnosticEvidence() {
+        val bytes = wakePacket("02:11:22:33:44:55")
+        assertEquals(102, bytes.size)
+        assertTrue(bytes.take(6).all { it.toInt() == -1 })
+        assertTrue(bytes.slice(6..11) == bytes.takeLast(6))
+        val row = Reading("192.0.2.1", "Doorbell", "5 GHz · Ch 36", 1, 1, 1, emptyList())
+        assertTrue(cameraEvidence(row))
+        assertEquals(2, channelCounts(listOf(row, row)).single().second)
+        assertTrue(portReport(listOf(23, 80), true).contains("Telnet"))
+        assertTrue(portReport(listOf(554), false).contains("RTSP"))
+        assertEquals("Widget", serviceHints(null, mapOf("md" to "Widget".toByteArray())).model)
+    }
+
+    @Test fun nodeReply() {
+        val data = ByteArray(48)
+        data[2] = 0x80.toByte()
+        data[14] = 33
+        data[23] = 1
+        "OFFICE".padEnd(15).toByteArray().copyInto(data, 24)
+        byteArrayOf(2,1,2,3,4,5).copyInto(data,42)
+        val text = nodeStatus(data, byteArrayOf(0,0))
+        val list = Readings()
+        list.pingReply("192.0.2.1", 10, 1)
+        val row = list.annotate("192.0.2.1","NetBIOS",text)!!
+        assertEquals("OFFICE", row.name)
+        assertEquals("02:01:02:03:04:05", row.mac)
+        assertEquals(1L, row.count)
+    }
+
     @Test fun graphScaleClamps() {
         assertEquals(0f, strength(-120))
         assertEquals(.5f, strength(-65))
