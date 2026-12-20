@@ -1,10 +1,10 @@
-# Net Sentry for Android 0.9
+# Net Sentry for Android 0.10
 
 An independent Kotlin and Jetpack Compose app for Android 9 and newer. It does not need a Net Sentry server or account. Android network permissions allow local Bonjour discovery and access to the configured gateway. The app does not upload readings.
 
 ## On the phone
 
-Install the debug APK on your test phone. Install 0.9 over 0.2 through 0.8 with the same signing key to keep your saved sightings. Uninstalling clears them.
+Install the debug APK on your test phone. Install 0.10 over 0.2 through 0.9 with the same signing key to keep your saved sightings. Uninstalling clears them.
 
 - Choose **Wi-Fi** and **Scan Wi-Fi**. Allow precise location while using the app and turn on Location. Android may limit scan frequency. Net Sentry only adds results timestamped during the scan. Each address represents a Wi-Fi access point (BSSID). Client stations and raw monitor-mode frames are outside the scope of this scanner.
 - Choose **BLE** to listen for advertisements for 15 seconds. Android 12 and newer use Nearby devices permission. Older Android versions need location. BLE does not require pairing. Some beacons may be filtered. A rotating address can create several rows for one physical device.
@@ -18,6 +18,16 @@ Install the debug APK on your test phone. Install 0.9 over 0.2 through 0.8 with 
 - Tap the star to mark a favorite. Expand a row to give it a local name. Both are saved per radio and address. Demo edits disappear when you leave the demo.
 - Wi-Fi results include the band, channel and security type when available. Security labels are inferred from advertised capabilities.
 - **Try demo** uses generated readings. **Exit demo** returns to the saved list. The demo never starts a scan or writes readings to the database.
+
+## Diagnostics in 0.10
+
+The header shows the running version. Updates displays Android’s last installation time, the last check and up to six observed installations starting with this release. Downloading an APK does not count as installation.
+
+Open the Network button below the tabs to switch named local inventories manually. Default retains earlier data. On Wi-Fi this panel charts channels seen in five minutes. On LAN it lists possible cameras and offers DNS and IPv4 traceroute. Traceroute depends on the system ping command and intermediate devices may not respond.
+
+Expand a saved LAN device and choose Device diagnostics on a network you manage. It offers continuous ping, DNS, NetBIOS, SSDP, read-only SNMP v2c, Wake-on-LAN and TCP connection checks on 13 common ports. Community strings are sent unencrypted and are not saved. Wake requires a known MAC and support from the target. Router and camera findings are clues from observations, not proof of exposure or a complete camera inventory.
+
+On desktop open Network tools. The collector already supports separate database URLs. For a named SQLite inventory set NET_SENTRY_INVENTORY to a short name before launching the collector. Clear it to return to the original database. This selects a separate database on startup and does not change the live service or its network.
 
 ## Identifying devices
 
@@ -37,7 +47,7 @@ Open **Android APK** in the dashboard on the collector computer. Choose **Create
 
 ## In-app updates
 
-Use the QR download to install 0.9 once if the app has no update checker. On the dashboard computer, open **Android APK** and select **Enable updates**. While enabled, anyone on the allowed LAN can download the APK and its SHA-256 checksum over HTTP on port 8785. This setting persists across service restarts. Stop the QR link and disable updates separately.
+Use the QR download to install 0.10 once if the app has no update checker. On the dashboard computer, open **Android APK** and select **Enable updates**. While enabled, anyone on the allowed LAN can download the APK and its SHA-256 checksum over HTTP on port 8785. This setting persists across service restarts. Stop the QR link and disable updates separately.
 
 For a personal debug build, set `netSentry.updateHost` in the ignored `android/local.properties` to the collector’s private IPv4 address. The debug APK contains this address, so keep that APK private. Release builds and checkouts without this setting have no embedded server. An explicit phone setting, including **Forget dashboard**, overrides the build default.
 
