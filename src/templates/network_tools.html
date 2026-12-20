@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Local network diagnostics, channel use and camera and router review.">
+    <title>Network tools · Net Sentry</title>
+    <link rel="icon" href="/static/radar.svg">
+    <style>
+        body { font:16px/1.5 system-ui; color:#eaf2fb; background:#0b1421; margin:2rem auto; max-width:64rem; padding:0 1rem }
+        a,h2 { color:#60e0c0 } section { background:#162638; padding:1.2rem; border-radius:1rem; margin-bottom:1rem }
+        input,select,button { font:inherit; border:0; border-radius:.4rem; padding:.55rem; margin:.2rem; max-width:95% }
+        button { cursor:pointer; background:#60e0c0 } pre { white-space:pre-wrap; overflow-wrap:anywhere }
+        .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(25rem,100%),1fr)); gap:1rem }
+        canvas { width:100%; height:100px } h2 { margin-top:0 } p { color:#c2d5e7 }
+    </style>
+</head>
+<body>
+    <a href="/">← Net Sentry</a>
+    <h1>Network tools</h1>
+    <section>
+        <h2>Connection test</h2>
+        <select id="device" aria-label="Saved device">
+            <option value="">Enter a host below</option>
+            {% for id, name in choices %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
+        </select>
+        <input id="host" aria-label="Hostname or IP" placeholder="Hostname or IPv4">
+        <div>
+            <button type="button" data-tool="ping">Continuous ping</button>
+            <button type="button" data-tool="dns">DNS lookup</button>
+            <button type="button" data-tool="route">Traceroute</button>
+            <button type="button" data-tool="wake">Wake selected device</button>
+            <button type="button" id="stop" disabled>Stop</button>
+        </div>
+        <pre id="result" role="status">Choose a saved device or enter a host.</pre>
+        <canvas id="chart" width="960" height="100" hidden aria-label="Last 60 replies, red marks lost replies"></canvas>
+    </section>
+    <div class="grid">
+        <section>
+            <h2>Wi-Fi channels</h2>
+            <p>Access points observed in the last 15 minutes. Counts do not measure airtime.</p>
+            {% for channel,n in channels %}
+                <div>{{ channel }} · {{ n }}</div>
+                <progress value="{{ n }}" max="{{ channels[0][1] }}"></progress>
+            {% else %}
+                <p>No recent channel samples.</p>
+            {% endfor %}
+        </section>
+        <section>
+            <h2>Possible cameras</h2>
+            <p>Inventory clues only. A streaming port can belong to another device. Offline cameras may be missed.</p>
+            {% for item in cameras %}<div>{{ item }}</div>{% else %}<p>No matching clues.</p>{% endfor %}
+        </section>
+    </div>
+    <section>
+        <h2>Router security review</h2>
+        {% for item in routers + radios %}<div>{{ item }}</div>{% else %}<p>No router evidence available.</p>{% endfor %}
+        <p>Based on recorded LAN ports and reported Wi-Fi settings. Confirm firmware updates, admin HTTPS, remote management and WPS on your router. Internet exposure is untested.</p>
+    </section>
+    <script nonce="{{ request.state.csp_nonce }}">
+        const el = id => document.getElementById(id);
+        const tools = document.querySelectorAll('[data-tool]');
+        const chart = el('chart');
+        let controller;
+        el('device').onchange = () => { el('host').disabled = !!el('device').value; };
+        el('stop').onclick = () => controller?.abort();
+        window.addEventListener('pagehide', () => controller?.abort());
+        async function run(tool) {
+            controller = new AbortController();
+            const signal = controller.signal;
+            const params = new URLSearchParams({tool});
+            if (el('device').value) params.set('device', el('device').value);
+            else params.set('host', el('host').value);
+            const csrf = document.cookie.split('; ').find(c => c.startsWith('csrftoken='));
+            tools.forEach(b => b.disabled = true);
+            el('stop').disabled = false;
+            chart.hidden = true;
+            el('result').textContent = 'Working…';
+            let count = 0, lost = 0;
+            const samples = [];
+            try {
+                while (!signal.aborted) {
+                    const response = await fetch('/api/v1/network-tool?' + params, {
+                        method:'POST', headers:{'X-CSRFToken':csrf?.slice(10) || ''}, signal
+                    });
+                    const data = await response.json();
+                    if (!response.ok) throw new Error(data.detail || 'Request failed');
+                    if (tool !== 'ping') {
+                        el('result').textContent = data.text;
+                        break;
+                    }
+                    count++;
+                    if (data.ms === null) lost++;
+                    samples.push(data.ms);
+                    if (samples.length > 60) samples.shift();
+                    chart.hidden = false;
+                    const ctx = chart.getContext('2d');
+                    ctx.clearRect(0,0,960,100);
+                    const top = Math.max(1,...samples);
+                    samples.forEach((v,i) => {
+                        ctx.fillStyle = v === null ? '#ff826c' : '#60e0c0';
+                        ctx.fillRect(i*16,100,12,v === null ? -8 : -Math.max(3,100*v/top));
+                    });
+                    el('result').textContent = (data.ms === null ? 'Timeout' : data.ms+' ms')+
+                        ' · '+lost+'/'+count+' lost ('+(100*lost/count).toFixed(1)+'%) · peak '+top+' ms';
+                    await new Promise(resolve => setTimeout(resolve,1000));
+                }
+            } catch (e) {
+                if (!signal.aborted) el('result').textContent = e.message;
+            } finally {
+                if (signal.aborted) el('result').textContent += ' · stopped';
+                tools.forEach(b => b.disabled = false);
+                el('stop').disabled = true;
+            }
+        }
+        tools.forEach(b => b.onclick = () => run(b.dataset.tool));
+    </script>
+</body>
+</html>

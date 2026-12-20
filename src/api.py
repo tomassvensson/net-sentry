@@ -61,7 +61,7 @@ from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response as StarletteResponse
 from starlette.types import ASGIApp
 
-from src import android_share, device_settings, filter_routes, history_routes
+from src import android_share, device_settings, filter_routes, history_routes, network_tools
 from src.auth import (
     ACCESS_COOKIE_NAME,
     authenticate_user,
@@ -1891,6 +1891,29 @@ def _dashboard_sorts(
     if len(keys) != len(directions) or len(set(keys)) != len(keys) or ("recent" in keys and len(keys) > 1):
         raise HTTPException(status_code=422, detail="Choose distinct sort columns with one direction each.")
     return {} if keys == ["recent"] else dict(zip(keys, directions, strict=True))
+
+
+@app.get("/network-tools", response_class=HTMLResponse)
+def network_tools_page(request: Request, session: DbSession, _user: UiAuthUser) -> HTMLResponse:
+    return templates.TemplateResponse(request=request, name="network_tools.html", context=network_tools.review(session))
+
+
+@v1.post("/network-tool")
+@limiter.limit("90/minute")
+def run_network_tool(
+    request: Request,
+    session: DbSession,
+    _user: AuthUser,
+    tool: Literal["dns", "ping", "wake", "route"],
+    host: str = "",
+    device: int | None = None,
+) -> dict[str, Any]:
+    if not request.client or request.client.host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(403, "Run diagnostics from the collector computer")
+    try:
+        return network_tools.diagnose(session, tool, host, device)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(400, "Check the address, network connection or system tool availability.") from exc
 
 
 @app.get("/android", response_class=HTMLResponse)
