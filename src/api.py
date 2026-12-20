@@ -61,7 +61,7 @@ from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response as StarletteResponse
 from starlette.types import ASGIApp
 
-from src import device_settings, filter_routes, history_routes
+from src import android_share, device_settings, filter_routes, history_routes
 from src.auth import (
     ACCESS_COOKIE_NAME,
     authenticate_user,
@@ -467,6 +467,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     app.state.engine = _engine
     logger.info("API server started, database initialized")
 
+    if await asyncio.to_thread(android_share.update_flag().is_file):
+        try:
+            await android_share.share.set_updates(True)
+        except OSError:
+            logger.warning("Android update listener unavailable", exc_info=True)
+
     # Start background data-retention/vacuum job and the notification evaluator
     task = asyncio.create_task(_retention_task())
     notifier = asyncio.create_task(_notification_task() if NOTIFICATIONS_ENABLED else asyncio.sleep(0))
@@ -474,6 +480,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     try:
         yield
     finally:
+        await android_share.share.close()
         for background in (task, notifier):
             background.cancel()
             with suppress(asyncio.CancelledError):
@@ -1884,6 +1891,46 @@ def _dashboard_sorts(
     if len(keys) != len(directions) or len(set(keys)) != len(keys) or ("recent" in keys and len(keys) > 1):
         raise HTTPException(status_code=422, detail="Choose distinct sort columns with one direction each.")
     return {} if keys == ["recent"] else dict(zip(keys, directions, strict=True))
+
+
+@app.get("/android", response_class=HTMLResponse)
+def android_page(request: Request, _user: UiAuthUser = None) -> HTMLResponse:
+    """Offer the local build and a temporary wireless transfer."""
+    return templates.TemplateResponse(
+        request=request,
+        name="android.html",
+        context={"available": android_share.APK.is_file(), "feed": android_share.share},
+    )
+
+
+@app.get("/android/NetSentry.apk", response_class=FileResponse)
+def android_download(_user: UiAuthUser = None) -> FileResponse:
+    """Download only the published Android package."""
+    if not android_share.APK.is_file():
+        raise HTTPException(404, "No Android build published")
+    return FileResponse(
+        android_share.APK,
+        media_type=android_share.MIME,
+        filename="NetSentry.apk",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@v1.post("/android-share")
+async def share_android(request: Request, _user: AuthUser = None) -> dict[str, str]:
+    """Rotate the download link or stop the APK listener."""
+    if not request.client or request.client.host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(403, "Open the dashboard on the collector computer.")
+    if request.query_params.get("stop") == "1":
+        await android_share.share.stop_qr()
+        return {}
+    try:
+        if request.query_params.get("updates") in {"on", "off"}:
+            await android_share.share.set_updates(request.query_params["updates"] == "on")
+            return {"host": android_share.share.host if android_share.share.updates else ""}
+        return await android_share.share.start()
+    except OSError as exc:
+        raise HTTPException(503, "Check the APK, private network connection and port 8785.") from exc
 
 
 @app.get("/", response_class=HTMLResponse)

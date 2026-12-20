@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="description" content="Install Net Sentry for Android and manage local app updates.">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Android download · Net Sentry</title>
+    <style>
+        body { margin: 0; background: #0b1421; color: #eaf2fb; font: 16px/1.5 system-ui, sans-serif; }
+        main { margin: 5vh auto; max-width: 32rem; padding: 1.5rem; }
+        a { color: #60e0c0; overflow-wrap: anywhere; }
+        section { background: #162638; padding: 1.4rem; border-radius: 1rem; margin-top: 1.5rem; }
+        h1, h2 { line-height: 1.2; margin-bottom: .5rem; }
+        h2 { font-size: 1.2rem; margin-top: 0; }
+        p { color: #c1d1e2; }
+        button { border: 0; padding: .8rem 1rem; border-radius: .6rem; font: inherit; font-weight: 600; cursor: pointer; background: #60e0c0; color: #0b1421; }
+        #stop { background: #c1d1e2; }
+        img { width: min(100%, 20rem); margin: 1rem auto; display: block; image-rendering: pixelated; }
+    </style>
+</head>
+<body>
+    <main>
+        <a href="/">← Net Sentry dashboard</a>
+        <h1>Net Sentry for Android</h1>
+        {% if available %}
+            <a href="/android/NetSentry.apk" download>Download the latest local APK</a>
+            <section>
+                <h2>Send to your phone</h2>
+                <p>Connect your phone to the same trusted home network. Scan the code with your camera, then open the downloaded APK to update the app.</p>
+                <button id="start" type="button">Create QR code</button>
+                <button id="stop" type="button">Stop QR link</button>
+                <div id="result" hidden>
+                    <img id="qr" alt="Scan to download Net Sentry">
+                    <a id="link">Open phone download</a>
+                </div>
+                <p role="status" id="status">Anyone on the network with the link can download the APK over HTTP for 30 minutes. Creating another code replaces the previous link.</p>
+            </section>
+            <section>
+                <h2>In-app updates</h2>
+                <p>Enable on a trusted network only. Anyone on the LAN can download the APK and checksum over HTTP while enabled, even after the QR code expires.</p>
+                <button id="feed" type="button" data-enabled="{{ 'on' if feed.updates else 'off' }}">{{ 'Disable updates' if feed.updates else 'Enable updates' }}</button>
+                <p id="address" role="status">{% if feed.updates %}In the app, open Updates and enter {{ feed.host }} once. Choose Save &amp; check.{% endif %}</p>
+            </section>
+            <script nonce="{{ request.state.csp_nonce }}">
+                const start = document.getElementById('start');
+                const stopButton = document.getElementById('stop');
+                const result = document.getElementById('result');
+                const message = document.getElementById('status');
+                let expiry;
+                async function changeShare(stop) {
+                    start.disabled = stopButton.disabled = true;
+                    const csrf = document.cookie.split('; ').find(c => c.startsWith('csrftoken='));
+                    try {
+                        const response = await fetch('/api/v1/android-share' + (stop ? '?stop=1' : ''), {
+                            method: 'POST', headers: {'X-CSRFToken': csrf?.slice(10) || ''}
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.detail || 'Sharing failed');
+                        clearTimeout(expiry);
+                        result.hidden = stop;
+                        if (stop) {
+                            message.textContent = 'QR link stopped.';
+                            return;
+                        }
+                        document.getElementById('qr').src = data.qr;
+                        document.getElementById('link').href = data.url;
+                        message.textContent = 'Link expires at ' + new Date(Date.now() + 1800000).toLocaleTimeString();
+                        expiry = setTimeout(() => {
+                            result.hidden = true;
+                            message.textContent = 'Link expired. Create a new code to share again.';
+                        }, 1800000);
+                    } catch (error) {
+                        result.hidden = true;
+                        message.textContent = error.message;
+                    } finally {
+                        start.disabled = stopButton.disabled = false;
+                    }
+                }
+                const feed = document.getElementById('feed');
+                const address = document.getElementById('address');
+                feed.onclick = async () => {
+                    feed.disabled = true;
+                    const mode = feed.dataset.enabled === 'on' ? 'off' : 'on';
+                    const csrf = document.cookie.split('; ').find(c => c.startsWith('csrftoken='));
+                    try {
+                        const response = await fetch('/api/v1/android-share?updates=' + mode, {
+                            method: 'POST', headers: {'X-CSRFToken': csrf?.slice(10) || ''}
+                        });
+                        const data = await response.json();
+                        if (!response.ok) throw new Error(data.detail || 'Update switch failed');
+                        feed.dataset.enabled = mode;
+                        feed.textContent = data.host ? 'Disable updates' : 'Enable updates';
+                        address.textContent = data.host ? 'In the app, open Updates and enter ' + data.host +
+                            ' once. Choose Save & check.' : 'Updates off.';
+                    } catch (error) {
+                        address.textContent = error.message;
+                    } finally { feed.disabled = false; }
+                };
+                start.onclick = () => changeShare(false);
+                stopButton.onclick = () => changeShare(true);
+            </script>
+        {% else %}
+            <p>No build is available. Publish NetSentry.apk in the collector's android folder first.</p>
+        {% endif %}
+    </main>
+</body>
+</html>
