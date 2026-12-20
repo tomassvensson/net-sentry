@@ -1,10 +1,10 @@
-# Net Sentry for Android 0.8
+# Net Sentry for Android 0.9
 
 An independent Kotlin and Jetpack Compose app for Android 9 and newer. It does not need a Net Sentry server or account. Android network permissions allow local Bonjour discovery and access to the configured gateway. The app does not upload readings.
 
 ## On the phone
 
-Install the debug APK on your test phone. Install 0.8 over 0.2 through 0.7 with the same signing key to keep your saved sightings. Uninstalling clears them.
+Install the debug APK on your test phone. Install 0.9 over 0.2 through 0.8 with the same signing key to keep your saved sightings. Uninstalling clears them.
 
 - Choose **Wi-Fi** and **Scan Wi-Fi**. Allow precise location while using the app and turn on Location. Android may limit scan frequency. Net Sentry only adds results timestamped during the scan. Each address represents a Wi-Fi access point (BSSID). Client stations and raw monitor-mode frames are outside the scope of this scanner.
 - Choose **BLE** to listen for advertisements for 15 seconds. Android 12 and newer use Nearby devices permission. Older Android versions need location. BLE does not require pairing. Some beacons may be filtered. A rotating address can create several rows for one physical device.
@@ -37,7 +37,7 @@ Open **Android APK** in the dashboard on the collector computer. Choose **Create
 
 ## In-app updates
 
-Use the QR download to install 0.8 once if the app has no update checker. On the dashboard computer, open **Android APK** and select **Enable updates**. While enabled, anyone on the allowed LAN can download the APK and its SHA-256 checksum over HTTP on port 8785. This setting persists across service restarts. Stop the QR link and disable updates separately.
+Use the QR download to install 0.9 once if the app has no update checker. On the dashboard computer, open **Android APK** and select **Enable updates**. While enabled, anyone on the allowed LAN can download the APK and its SHA-256 checksum over HTTP on port 8785. This setting persists across service restarts. Stop the QR link and disable updates separately.
 
 For a personal debug build, set `netSentry.updateHost` in the ignored `android/local.properties` to the collector’s private IPv4 address. The debug APK contains this address, so keep that APK private. Release builds and checkouts without this setting have no embedded server. An explicit phone setting, including **Forget dashboard**, overrides the build default.
 

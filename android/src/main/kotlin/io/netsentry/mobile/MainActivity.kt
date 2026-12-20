@@ -239,6 +239,7 @@ private fun SignalCard(row: Reading, tint: Color, radio: Radio, recent: Boolean,
             IconButton(onClick = star) {
                 Text(if (row.favorite) "★" else "☆", color = if (row.favorite) Color(0xFFFFCD66) else Mist, fontSize = 24.sp)
             }
+            Text(deviceIcon(identity.category, radio), fontSize = 17.sp, modifier = Modifier.padding(end = 6.dp))
             Text(identity.title,
                 modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = Light, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)

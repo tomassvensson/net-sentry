@@ -5,6 +5,29 @@ import java.io.InputStream
 data class Identity(val type: String, val category: String, val vendor: String?, val mac: String?,
                     val title: String, val vendorSource: String?)
 
+fun deviceIcon(category: String, radio: Radio): String = when (category) {
+    "Router/Gateway" -> "🌐"
+    "Access Point" -> "📡"
+    "NAS" -> "🗄️"
+    "Printer" -> "🖨️"
+    "Computer" -> "💻"
+    "Mobile Phone", "Tablet" -> "📱"
+    "IoT Device", "Appliance" -> "🔌"
+    "TV/Media", "Audio / video" -> "📺"
+    "Gaming" -> "🎮"
+    "Wearable" -> "⌚"
+    "Camera" -> "📷"
+    "Speaker" -> "🔊"
+    "Virtual Machine" -> "🧩"
+    "Peripheral" -> "⌨️"
+    else -> when (radio) {
+        Radio.LAN -> "🔗"
+        Radio.WIFI -> "📡"
+        Radio.BLE -> "📶"
+        Radio.CLASSIC -> "🎧"
+    }
+}
+
 private val macPattern = Regex("[0-9A-F]{12}")
 
 fun normalizeMac(value: String?): String? {

@@ -145,6 +145,12 @@ class ReadingsTest {
         assertEquals(row.mac, list.sorted().single().mac)
     }
 
+    @Test fun categoryIconsAndRadioFallbacks() {
+        assertEquals("🖨️", deviceIcon("Printer", Radio.LAN))
+        assertEquals("📱", deviceIcon("Mobile Phone", Radio.CLASSIC))
+        assertEquals(4, Radio.entries.map { deviceIcon("Unknown", it) }.distinct().size)
+    }
+
     @Test fun graphScaleClamps() {
         assertEquals(0f, strength(-120))
         assertEquals(.5f, strength(-65))
