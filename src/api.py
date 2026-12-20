@@ -1851,7 +1851,7 @@ def get_summary(
     rows = (
         session.query(Device.device_type, func.count(Device.id)).filter(_NOT_MERGED).group_by(Device.device_type).all()
     )
-    type_counts: dict[str, int] = dict(rows)
+    type_counts = {row[0]: row[1] for row in rows}
 
     # Active windows (seen in last 10 minutes)
     cutoff = datetime.now(UTC)

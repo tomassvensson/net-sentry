@@ -229,7 +229,7 @@ def _canonical_macs(session: Session, groups: list[tuple[str, ...]]) -> dict[tup
     known: dict[str, str | None] = {}
     if every:
         query = session.query(Device.mac_address, Device.merged_into).filter(Device.mac_address.in_(every))
-        known = dict(query)
+        known = {row[0]: row[1] for row in query}
     result = {}
     for macs in groups:
         mac = next((candidate for candidate in macs if candidate in known), macs[0])

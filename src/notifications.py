@@ -24,7 +24,14 @@ from sqlalchemy.orm import Session
 
 from src.models import CollectorRun, Device, NearbyWatch, Notification, PresenceWatch, VisibilityWindow
 from src.notification_channels import NTFY, TOAST, decode_channels, encode_channels
-from src.presence_calendar import as_naive_utc, as_utc, observation_coverage, observed_time, run_tolerance
+from src.presence_calendar import (
+    as_naive_utc,
+    as_utc,
+    collector_intervals,
+    observation_coverage,
+    observed_time,
+    run_tolerance,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +126,7 @@ def initialise_watch(session: Session, watch: PresenceWatch, now: datetime | Non
     now = as_utc(now or datetime.now(UTC))
     device = session.query(Device).filter_by(mac_address=watch.mac_address).first()
     last = _last_seen(session, watch.mac_address, now, device)
-    runs = session.query(CollectorRun.started_at, CollectorRun.last_heartbeat_at, CollectorRun.interval_seconds).all()
+    runs = collector_intervals(session)
     coverage = observation_coverage(runs, now)
     watch.last_seen_at = as_naive_utc(last) if last else None
     watch.leave_notified = last is None or (

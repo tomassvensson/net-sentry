@@ -45,7 +45,10 @@ async def _discover(bus: Any, interface: str) -> list[dict[str, Any]]:
     from dbus_fast import Variant
 
     path = await _call(bus, ROOT, NM, "GetDeviceByIpIface", "s", [interface])
-    start = int(time.clock_gettime(time.CLOCK_BOOTTIME))
+    boot_clock = vars(time).get("CLOCK_BOOTTIME")
+    if boot_clock is None or not hasattr(time, "clock_gettime"):
+        raise RuntimeError("NetworkManager peer timestamps require the Linux boot clock.")
+    start = int(time.clock_gettime(boot_clock))
     # NetworkManager expires this request even if the collector is interrupted.
     await _call(bus, path, P2P, "StartFind", "a{sv}", [{"timeout": Variant("i", DURATION)}])
     await asyncio.sleep(DURATION)

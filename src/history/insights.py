@@ -17,7 +17,6 @@ from src.history.queries import step_seconds
 from src.history.record import TOTAL
 from src.models import (
     AccessPointSample,
-    CollectorRun,
     Device,
     PingSample,
     ScanSample,
@@ -27,7 +26,7 @@ from src.models import (
     WifiSample,
 )
 from src.oui_lookup import mac_label
-from src.presence_calendar import as_naive_utc, as_utc, collector_coverage
+from src.presence_calendar import as_naive_utc, as_utc, collector_coverage, collector_intervals
 from src.routers.stations import wifi_generation
 
 # Device types grouped as the charts show them.
@@ -90,9 +89,8 @@ def _window(hours: int, now: datetime) -> tuple[datetime, datetime]:
 
 def _watched(session: Session, grid: _Grid, now: datetime) -> list[bool]:
     """Whether the collector ran during each bucket."""
-    runs = session.query(CollectorRun.started_at, CollectorRun.last_heartbeat_at, CollectorRun.interval_seconds)
     covered = [False] * len(grid.seconds)
-    for since, until in collector_coverage(runs.filter(CollectorRun.last_heartbeat_at >= grid.start), now):
+    for since, until in collector_coverage(collector_intervals(session, grid.start), now):
         for index in grid.span(as_naive_utc(since), as_naive_utc(until)):
             covered[index] = True
     return covered

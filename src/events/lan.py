@@ -8,10 +8,10 @@ from sqlalchemy import func
 from src.device_dedup import is_live, made_up_macs
 from src.events.facts import CycleFacts
 from src.events.store import Alerting, safe
-from src.models import CollectorRun, Device, DeviceAddress, VisibilityWindow
+from src.models import Device, DeviceAddress, VisibilityWindow
 from src.network_discovery import MAX_ADDRESSES_ONE_DEVICE
 from src.notifications import clock_marker, format_duration
-from src.presence_calendar import as_naive_utc, as_utc, observation_coverage, observed_time
+from src.presence_calendar import as_naive_utc, as_utc, collector_intervals, observation_coverage, observed_time
 
 _LISTED = 8
 
@@ -19,11 +19,7 @@ _LISTED = 8
 def _observed_since(alerting: Alerting, stamp: str) -> timedelta:
     """Time since ``stamp`` during which the collector was running."""
     start = datetime.fromisoformat(stamp)
-    runs = (
-        alerting.session.query(CollectorRun.started_at, CollectorRun.last_heartbeat_at, CollectorRun.interval_seconds)
-        .filter(CollectorRun.last_heartbeat_at >= start - timedelta(days=1))
-        .all()
-    )
+    runs = collector_intervals(alerting.session, start - timedelta(days=1))
     return observed_time(observation_coverage(runs, as_utc(alerting.now)), start, alerting.now)
 
 

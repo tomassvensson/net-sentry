@@ -47,6 +47,14 @@ def as_naive_utc(value: datetime) -> datetime:
     return _naive(value)
 
 
+def collector_intervals(session: Session, since: datetime | None = None) -> Iterable[tuple[datetime, datetime, int]]:
+    """Provide plain tuples across SQLAlchemy versions for coverage calculations."""
+    query = session.query(CollectorRun.started_at, CollectorRun.last_heartbeat_at, CollectorRun.interval_seconds)
+    if since is not None:
+        query = query.filter(CollectorRun.last_heartbeat_at >= since)
+    return ((start, beat, interval) for start, beat, interval in query)
+
+
 def collector_coverage(
     runs: Iterable[tuple[datetime, datetime, int]], now: datetime
 ) -> list[tuple[datetime, datetime]]:
@@ -206,5 +214,4 @@ def device_presence(session: Session, mac_address: str, start: datetime, end: da
         .all()
     )
     # Every run matters for "tracking since"; the table holds one row per collector start, so it stays small.
-    runs = session.query(CollectorRun.started_at, CollectorRun.last_heartbeat_at, CollectorRun.interval_seconds).all()
-    return classify_presence(windows, runs, start, end, now)
+    return classify_presence(((first, last) for first, last in windows), collector_intervals(session), start, end, now)
