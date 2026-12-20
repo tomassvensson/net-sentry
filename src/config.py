@@ -852,6 +852,12 @@ def _apply_env_overrides(config: AppConfig) -> AppConfig:  # noqa: PLR0912  # le
         config.notifications.public_url = public_url
     if db_url := os.environ.get("DATABASE_URL"):
         config.database.url = db_url
+    if inventory := os.environ.get("NET_SENTRY_INVENTORY"):
+        if not inventory.isascii() or not inventory.replace("-", "").replace("_", "").isalnum() or len(inventory) > 40:
+            raise ValueError("Use a short inventory name with letters, digits, hyphens or underscores.")
+        if not config.database.url.startswith("sqlite:///") or "?" in config.database.url:
+            raise ValueError("Named inventories require a SQLite file. For PostgreSQL use a separate DATABASE_URL.")
+        config.database.url += f".{inventory}.db"
 
     if jwt_secret := _secret_value(
         "NET_SENTRY_JWT_SECRET",
