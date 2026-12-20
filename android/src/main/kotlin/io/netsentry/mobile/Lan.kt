@@ -68,7 +68,9 @@ class Lan(private val manager: NsdManager, private val network: Network,
                     if (service != null && address != null) {
                         resolved++
                         val hints = serviceHints(service.serviceName, service.attributes)
-                        found(address, hints, "$label · ${service.port}")
+                        val evidence = listOfNotNull("$label · ${service.port}", hints.model?.let { "Model $it" },
+                            hints.os?.let { "OS $it" })
+                        found(address, hints, evidence.joinToString(" · "))
                     } else failures++
                     next()
                 }

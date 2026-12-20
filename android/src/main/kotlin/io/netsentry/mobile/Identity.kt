@@ -37,7 +37,7 @@ fun normalizeMac(value: String?): String? {
     return digits.chunked(2).joinToString(":")
 }
 
-data class ServiceHints(val name: String?, val mac: String?, val vendor: String?)
+data class ServiceHints(val name: String?, val mac: String?, val vendor: String?, val model: String? = null, val os: String? = null)
 
 fun serviceHints(instance: String?, attributes: Map<String, ByteArray?>): ServiceHints {
     val data = attributes.mapKeys { it.key.lowercase() }
@@ -51,7 +51,8 @@ fun serviceHints(instance: String?, attributes: Map<String, ByteArray?>): Servic
     val name = text("fn", "friendlyname", "name") ?: instance?.let {
         (if (normalizeMac(prefix) != null) it.substringAfter('@') else it).trim().takeIf(String::isNotEmpty)
     }
-    return ServiceHints(name, mac, text("manufacturer", "mfg", "vendor"))
+    return ServiceHints(name, mac, text("manufacturer", "mfg", "vendor"),
+        text("model", "md", "ty", "product", "am"), text("os", "osvers", "platform"))
 }
 
 /** Loaded on the database worker before the first list is published. */
