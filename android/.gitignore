@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+*.apk
+*.idsig
+*.keystore
+*.jks
+.kotlin/
+updates.enabled
