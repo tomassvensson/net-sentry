@@ -48,6 +48,14 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
     private val flags = PackageManager.GET_SIGNING_CERTIFICATES
     private val installed = pm.getPackageInfo(app.packageName, flags)
     val version = installed.versionName
+    private fun stamp(time: Long) = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(time))
+    val installedAt = stamp(installed.lastUpdateTime)
+    val installHistory = buildList {
+        val action = if (installed.firstInstallTime == installed.lastUpdateTime) "Installed" else "Updated"
+        add("$action to $version · $installedAt")
+        addAll(prefs.getString("history", "").orEmpty().lines().filter { it.isNotBlank() })
+    }.distinct().take(6)
+    var lastCheck by mutableStateOf(prefs.getString("lastCheck", "No completed check yet."))
     var host by mutableStateOf(preferredHost(prefs.getString("host", null), BuildConfig.DEFAULT_UPDATE_HOST))
     var busy by mutableStateOf(false)
         private set
@@ -56,7 +64,10 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
     var status by mutableStateOf("Enable app updates on your dashboard’s Android APK page.")
         private set
 
-    init { if (host.isNotEmpty()) checkNow(save = false) }
+    init {
+        prefs.edit().putString("history", installHistory.joinToString("\n")).apply()
+        if (host.isNotEmpty()) checkNow(save = false)
+    }
 
     fun forget() {
         prefs.edit().putString("host", "").apply()
@@ -87,7 +98,11 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
                     is java.io.IOException -> "Cannot reach $address. Check your home network and the dashboard update switch."
                     else -> e.message ?: "Could not verify the update."
                 }
-            } finally { busy = false }
+            } finally {
+                lastCheck = "${stamp(System.currentTimeMillis())} · $status"
+                prefs.edit().putString("lastCheck", lastCheck).apply()
+                busy = false
+            }
         }
     }
 
@@ -164,6 +179,9 @@ fun UpdateButton(model: Updates) {
     if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("Net Sentry ${model.version}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("Running ${model.version} · installed ${model.installedAt}")
+                Text("Last check · ${model.lastCheck}")
+                model.installHistory.drop(1).forEach { Text(it) }
                 Text("Save your dashboard IP to check on launch over local HTTP. Use a trusted network.")
                 OutlinedTextField(value = model.host, onValueChange = { model.host = it.take(15) },
                     singleLine = true, enabled = !model.busy && !model.ready, label = { Text("Dashboard IPv4") })

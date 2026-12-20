@@ -105,7 +105,7 @@ private fun Dashboard(s: Screen, updates: Updates, select: (Radio, Boolean) -> U
         horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Net Sentry", color = Light, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                Text("Net Sentry ${updates.version}", color = Light, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Text(if (s.demo) "DEMO  /  SIMULATED" else "STANDALONE  /  ON DEVICE",
                     color = tint, letterSpacing = 1.sp, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
