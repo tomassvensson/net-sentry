@@ -44,7 +44,7 @@ jobs:
         working-directory: android
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
-          sh gradlew --no-daemon testDebugUnitTest assembleDebug
+          sh gradlew --no-daemon testDebugUnitTest assembleDebug lintDebug
 
   lint:
     runs-on: ubuntu-latest
