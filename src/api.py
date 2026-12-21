@@ -121,6 +121,7 @@ from src.models import (
     TrafficHour,
     VisibilityWindow,
 )
+from src.nearby_diagnostics import nearby_test
 from src.nearby_notifications import ANY_DEVICE, create_nearby_test, display_name, is_muted
 from src.notification_channels import (
     CHANNEL_LABELS,
@@ -160,6 +161,7 @@ from src.web_dependencies import get_db as get_db
 from src.web_port_scan import can_scan
 from src.web_port_scan import web_port_scan as _web_port_scan
 from src.wifi_metadata import load_metadata
+from src.windows_nearby import windows_host
 
 logger = logging.getLogger(__name__)
 
@@ -585,6 +587,7 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+templates.env.globals["app_version"] = app.version
 
 # Register rate-limit exceeded handler
 app.state.limiter = limiter
@@ -1326,6 +1329,33 @@ def delete_nearby_notifications(
     session.query(NearbyWatch).filter_by(identity=ANY_DEVICE).delete()
     session.commit()
     return {"watch": None}
+
+
+@v1.get("/nearby/test")
+def nearby_test_status(_user: AuthUser = None) -> dict[str, Any]:
+    """Progress and report of the current or most recent discovery test."""
+    return nearby_test.status()
+
+
+@v1.post("/nearby/test", status_code=202)
+@limiter.limit("10/minute")
+def start_nearby_test(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    bluetooth: Annotated[bool, Query(description="Also listen for Classic Bluetooth (Windows).")] = False,
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Listen for nearby devices once and report everything seen. Stores nothing."""
+    if request.scope.get("synthetic_demo"):
+        raise HTTPException(403, "Discovery tests are disabled in the demo.")
+    if not nearby_test.reserve():
+        raise HTTPException(409, "A discovery test is already running.")
+    background_tasks.add_task(
+        nearby_test.run,
+        bluetooth=bluetooth,
+        linux_interface=_notification_config().scan.linux_nearby_interface,
+    )
+    return nearby_test.status()
 
 
 @v1.post("/nearby/notifications/test")
@@ -2592,7 +2622,10 @@ def nearby_devices_page(
         context={
             "devices": devices,
             "latest": latest,
-            "linux_host": platform.system() == "Linux",
+            "windows_host": windows_host(),
+            "linux_host": platform.system() == "Linux" and not windows_host(),
+            "windows_nearby": _notification_config().scan.windows_nearby_enabled,
+            "bluetooth_enabled": _notification_config().scan.bluetooth_enabled,
             "linux_nearby": _notification_config().scan.linux_nearby_enabled,
             "total": total,
             "page": page,

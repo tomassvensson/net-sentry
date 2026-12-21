@@ -42,7 +42,16 @@ interface NetSentryCharts {
     when(time: string | number, long?: boolean): string;
 }
 
+interface NetSentryReport {
+    /** Remember a failure for the problem report; addresses and query strings are removed. */
+    record(text: string): void;
+    /** A "Didn't find what you were looking for?" button that opens the report. */
+    link(context: string): HTMLButtonElement;
+}
+
 interface Window {
+    /** Absent on pages without report.js. */
+    NetSentryReport?: NetSentryReport;
     NetSentryRequests: NetSentryRequests;
     NetSentryTime: NetSentryTime;
     NetSentryNetworks: NetSentryNetworks;

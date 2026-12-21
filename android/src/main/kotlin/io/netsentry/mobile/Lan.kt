@@ -3,11 +3,10 @@ package io.netsentry.mobile
 import android.net.Network
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 
-/** One foreground session. Older Android releases only resolve one service at a time. */
+/** One foreground session, resolving one service at a time. */
 @Suppress("DEPRECATION")
 class Lan(private val manager: NsdManager, private val network: Network,
           private val found: (String, ServiceHints, String) -> Unit) {
@@ -44,10 +43,8 @@ class Lan(private val manager: NsdManager, private val network: Network,
             }
             try {
                 val service = "_$type._tcp."
-                if (Build.VERSION.SDK_INT >= 33)
-                    manager.discoverServices(service, NsdManager.PROTOCOL_DNS_SD, network,
-                        { task -> main.post(task) }, listener)
-                else manager.discoverServices(service, NsdManager.PROTOCOL_DNS_SD, listener)
+                manager.discoverServices(service, NsdManager.PROTOCOL_DNS_SD, network,
+                    { task -> main.post(task) }, listener)
                 listeners.add(listener)
             } catch (_: RuntimeException) { failures++ }
         }
@@ -80,13 +77,19 @@ class Lan(private val manager: NsdManager, private val network: Network,
         catch (_: RuntimeException) { callback.finish(null) }
     }
 
-    fun close(): String {
+    fun close(): UiText {
         closed = true
         listeners.forEach { runCatching { manager.stopServiceDiscovery(it) } }
         queue.clear()
         val pending = seen.size - resolved
-        return (if (resolved == 0) "No Bonjour services resolved." else "$resolved services resolved.") +
-            (if (pending > 0) " $pending unresolved." else "") +
-            (if (failures > 0) " $failures discovery errors." else "")
+        val found = resolved
+        val failed = failures
+        return { text ->
+            listOfNotNull(
+                if (found == 0) text.getString(R.string.lan_none) else text.getString(R.string.lan_resolved, found),
+                if (pending > 0) text.getString(R.string.lan_pending, pending) else null,
+                if (failed > 0) text.getString(R.string.lan_errors, failed) else null
+            ).joinToString(" ")
+        }
     }
 }

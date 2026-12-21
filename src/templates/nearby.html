@@ -8,17 +8,41 @@
     {% include "page_assets.html" %}
     <script src="/static/js/request-errors.js" defer></script>
     <script src="/static/js/nearby.js" defer></script>
+    <script src="/static/js/nearby-test.js" defer></script>
     {% include "nearby_styles.html" %}
 </head>
 <body>
     {% include "demo_banner.html" %}
 <header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Nearby devices</h1><a href="/nearby?page={{ page }}">Refresh</a><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
 <main>
-    <p>WCN, Wi-Fi Direct and optional Classic Bluetooth discovery can reveal names and model information without joining your network or pairing. Windows reports present endpoints. On Linux, only Wi-Fi Direct peers seen during the discovery interval are recorded. The names are supplied by devices and may be generic or inaccurate.</p>
+    <p>WCN, Wi-Fi Direct and optional Classic Bluetooth discovery can reveal names and model information without joining your network or pairing. Windows reports present endpoints; paired Bluetooth devices count only while connected, because Windows also calls absent ones present. On Linux, only Wi-Fi Direct peers seen during the discovery interval are recorded. The names are supplied by devices and may be generic or inaccurate.</p>
     <p class="hint">These are discovery sightings, not proof of LAN access or a person's identity. Windows endpoint IDs are kept separately from MAC addresses; different protocols or changing IDs may represent the same physical device. BLE and captured Wi-Fi frames remain in the main device table.</p>
     <p class="hint">Windows discovery runs between collection cycles in continuous mode. Linux uses NetworkManager once per cycle. Refresh loads the latest saved sightings.</p>
-    <p id="nearby-status" role="status">{% if latest %}Last report: {{ latest.completed_at|local_time }}. {{ latest.device_count }} endpoint(s) confirmed present during the interval. Active discovery watchers: {{ latest.protocols_started }}.{% if latest.error %} {{ latest.error }}{% endif %}{% elif linux_host %}No nearby scan has completed. {% if linux_nearby %}Waiting for the first Linux Wi-Fi Direct scan.{% else %}Linux Wi-Fi Direct discovery is off (scan.linux_nearby_enabled).{% endif %}{% else %}No nearby scan has completed. Windows discovery requires scan.windows_nearby_enabled.{% endif %}</p>
+    <p id="nearby-status" role="status">{% if latest %}Last report: {{ latest.completed_at|local_time }}. {{ latest.device_count }} endpoint(s) confirmed present during the interval. Active discovery watchers: {{ latest.protocols_started }}.{% if latest.error %} {{ latest.error }}{% endif %}{% elif linux_host %}No nearby scan has completed. {% if linux_nearby %}Waiting for the first Linux Wi-Fi Direct scan.{% else %}Linux Wi-Fi Direct discovery is off (scan.linux_nearby_enabled).{% endif %}{% elif not windows_nearby %}No nearby scan has completed. Continuous recording is off: set scan.windows_nearby_enabled to true in config.yaml and restart the collector. The test below works without it.{% else %}No nearby scan has completed. Start the collector to record sightings.{% endif %}</p>
     <p>{{ total }} recorded endpoint(s). Showing up to 50 per page. Historical rows remain after a device leaves; last seen indicates its latest observation.</p>
+    <details class="notify" id="nearby-test" open>
+        <summary>Test discovery</summary>
+        <p>Listens for 45 seconds on the computer running Net Sentry and lists everything it hears, including what a normal scan leaves out. Nothing is stored, paired or connected.</p>
+        <div class="row">
+            {% if windows_host %}<label><input type="checkbox" id="nearby-test-bluetooth" {% if bluetooth_enabled %}checked{% endif %}> include Classic Bluetooth</label>{% endif %}
+            <button type="button" id="nearby-test-start">Test discovery now</button>
+            <button type="button" id="nearby-test-copy" title="Includes device names and addresses" hidden>Copy report</button>
+        </div>
+        <p id="nearby-test-status" role="status" aria-live="polite"></p>
+        <div id="nearby-test-report"></div>
+    </details>
+    <details class="notify">
+        <summary>How to make a device show up</summary>
+        <p>A device appears only while it announces itself. Joining it to your Wi-Fi, or deleting Wi-Fi logins from it, changes nothing. Keep it close, unlocked and on the screen named here while the test runs. Menu names differ between models.</p>
+        <ul>
+            <li><strong>Android phone or tablet:</strong> open the Wi-Fi Direct screen (search the settings for “Wi-Fi Direct”) and leave it open.</li>
+            <li><strong>TV or streaming stick:</strong> open its screen mirroring (Miracast) screen.</li>
+            <li><strong>Printer:</strong> switch on Wi-Fi Direct in its wireless settings.</li>
+            <li><strong>Another Windows PC:</strong> open Settings → System → Projecting to this PC and make it available.</li>
+            <li><strong>Classic Bluetooth:</strong> open the Bluetooth settings screen on the device, so that it is discoverable.</li>
+            <li><strong>iPhone and iPad:</strong> they do not support Wi-Fi Direct. Bluetooth LE finds them in the main device table without pairing mode.</li>
+        </ul>
+    </details>
     <details class="notify" id="notifications" open>
         <summary>Notifications: <span id="nearby-notify-state">{{ '🔔 on' if watch else 'off' }}</span></summary>
         <form id="nearby-notify" data-url="/api/v1/nearby/notifications">
@@ -44,7 +68,7 @@
             <td><a href="/nearby/{{ d.identity }}">{{ d.name or 'Not advertised' }}</a></td><td>{{ d.source }}</td><td>{{ d.manufacturer or 'Not advertised' }}</td><td>{{ d.model or 'Not advertised' }}</td><td>{{ d.address or 'Not supplied' }}</td>
             <td class="time">{{ d.first_seen|local_time }}</td><td class="time">{{ d.last_seen|local_time }}</td><td class="number">{{ d.scan_count }}</td>
             <td class="time"><a class="notify-mode" href="/nearby/{{ d.identity }}">{% set mode = modes.get(d.identity, 'default') %}{% if mode == 'own' %}🔔 Own settings{% elif mode == 'never' %}🔕 Never{% else %}Default ({{ 'on' if watch else 'off' }}){% endif %}</a></td>
-        </tr>{% else %}<tr><td colspan="9">No present endpoints recorded yet. Phones may hide their names or not be discoverable.</td></tr>{% endfor %}</tbody>
+        </tr>{% else %}<tr><td colspan="9">No present endpoints recorded yet. Phones may hide their names or not be discoverable. <button type="button" class="report-link" data-report="Nearby: nothing recorded">Didn’t find what you were looking for?</button></td></tr>{% endfor %}</tbody>
     </table></div>
     <nav aria-label="Pagination">{% if page > 1 %}<a href="/nearby?page={{ page - 1 }}">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page < pages %}<a href="/nearby?page={{ page + 1 }}">Next</a>{% endif %}</nav>
 </main>

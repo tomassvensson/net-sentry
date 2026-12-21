@@ -11,7 +11,14 @@ from sqlalchemy.orm import Session
 from src.config import AppConfig
 from src.main import _build_scanner_tasks, _dispatch_scanner_result, _ScanData
 from src.models import Device, NearbyDevice, NearbyScan, VisibilityWindow
-from src.windows_nearby import NearbyCapture, parse_capture, scan_windows_nearby, store_nearby_capture
+from src.windows_nearby import (
+    NearbyCapture,
+    parse_capture,
+    scan_windows_nearby,
+    store_nearby_capture,
+    watcher_command,
+    windows_host,
+)
 
 
 def payload(*devices, **extra):
@@ -111,7 +118,7 @@ def test_empty_success_and_partial_protocol_errors():
 def test_scanner_is_opt_in_windows_only_and_empty_diagnostics_reach_storage():
     config = AppConfig()
     with (
-        patch("src.main.platform.system", return_value="Windows"),
+        patch("src.windows_nearby.platform.system", return_value="Windows"),
         patch("src.main.scan_windows_nearby") as scan_nearby,
     ):
         assert "Nearby Windows" not in _build_scanner_tasks(config, [])
@@ -128,7 +135,10 @@ def test_scanner_is_opt_in_windows_only_and_empty_diagnostics_reach_storage():
         scan_nearby.assert_called_with(bluetooth_enabled=True)
         config.scan.continuous = True
         assert "Nearby Windows" not in _build_scanner_tasks(config, [])
-    with patch("src.main.platform.system", return_value="Linux"):
+    with (
+        patch("src.windows_nearby.platform.system", return_value="Linux"),
+        patch("src.windows_nearby.is_wsl", return_value=False),
+    ):
         assert "Nearby Windows" not in _build_scanner_tasks(config, [])
     data = _ScanData()
     capture = NearbyCapture()
@@ -163,3 +173,42 @@ def test_report_includes_only_active_protocol_event_counts():
     capture = NearbyCapture()
     parse_capture(payload(protocols_started=2, events={"WCN": 0, "Wi-Fi Direct": 0}), capture)
     assert capture.error == "Windows events (WCN: 0, Wi-Fi Direct: 0). No endpoint confirmed present."
+
+
+def test_wsl_runs_the_windows_helper_with_a_windows_path():
+    with (
+        patch("src.windows_nearby.platform.system", return_value="Linux"),
+        patch("src.windows_nearby.is_wsl", return_value=True),
+        patch("src.windows_nearby.shutil.which", return_value="/windows/powershell.exe"),
+        patch(
+            "src.windows_nearby.subprocess.run",
+            return_value=subprocess.CompletedProcess([], 0, "W:\\helper.ps1\n"),
+        ) as run,
+    ):
+        command = watcher_command(bluetooth_enabled=False)
+    assert run.call_args.args[0][:2] == ["wslpath", "-w"]
+    assert command[0] == "/windows/powershell.exe"
+    assert command[-1] == "W:\\helper.ps1"
+
+
+def test_linux_without_windows_cannot_run_the_helper():
+    with (
+        patch("src.windows_nearby.platform.system", return_value="Linux"),
+        patch("src.windows_nearby.is_wsl", return_value=False),
+    ):
+        assert not windows_host()
+        assert scan_windows_nearby().error == "Windows discovery requires Windows"
+
+
+def test_paired_bluetooth_counts_only_while_connected():
+    capture = NearbyCapture()
+    parse_capture(
+        payload(
+            endpoint(id="away", source="Bluetooth", paired=True, connected=False),
+            endpoint(id="worn", source="Bluetooth", paired=True, connected=True),
+            endpoint(id="new", source="Bluetooth", paired=False, connected=False),
+            endpoint(id="printer", source="Wi-Fi Direct", paired=True, connected=False),
+        ),
+        capture,
+    )
+    assert [row["source"] for row in capture] == ["Bluetooth", "Bluetooth", "Wi-Fi Direct"]

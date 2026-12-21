@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -51,17 +52,18 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
     private fun stamp(time: Long) = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(time))
     val installedAt = stamp(installed.lastUpdateTime)
     val installHistory = buildList {
-        val action = if (installed.firstInstallTime == installed.lastUpdateTime) "Installed" else "Updated"
-        add("$action to $version · $installedAt")
+        val action = if (installed.firstInstallTime == installed.lastUpdateTime) R.string.upd_installed
+            else R.string.upd_updated
+        add(app.getString(action, version, installedAt))
         addAll(prefs.getString("history", "").orEmpty().lines().filter { it.isNotBlank() })
-    }.distinct().take(6)
-    var lastCheck by mutableStateOf(prefs.getString("lastCheck", "No completed check yet."))
+    }.distinctBy { it.substringAfterLast(" · ") }.take(6)
+    var lastCheck by mutableStateOf(prefs.getString("lastCheck", null))
     var host by mutableStateOf(preferredHost(prefs.getString("host", null), BuildConfig.DEFAULT_UPDATE_HOST))
     var busy by mutableStateOf(false)
         private set
     var ready by mutableStateOf(false)
         private set
-    var status by mutableStateOf("Enable app updates on your dashboard’s Android APK page.")
+    var status by mutableStateOf(ui(R.string.upd_enable))
         private set
 
     init {
@@ -73,7 +75,7 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("host", "").apply()
         host = ""
         ready = false
-        status = "Automatic checks off."
+        status = ui(R.string.upd_off)
         apk.delete()
     }
 
@@ -81,41 +83,39 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
         if (busy) return
         val address = host.trim()
         if (privateHost(address) == null) {
-            status = "Enter the dashboard’s private IPv4 address without a port."
+            status = ui(R.string.upd_enter_ip)
             return
         }
         if (save) prefs.edit().putString("host", address).apply()
         busy = true
         ready = false
-        status = "Checking the dashboard…"
+        status = ui(R.string.upd_checking)
         viewModelScope.launch {
             try {
                 val update = withContext(Dispatchers.IO) { fetch(address) }
                 ready = update != null
-                status = if (update == null) "Up to date with this dashboard." else "Version $update verified and ready."
+                status = if (update == null) ui(R.string.upd_current) else ui(R.string.upd_ready, update)
             } catch (e: Exception) {
                 status = when (e) {
-                    is java.io.IOException -> "Cannot reach $address. Check your home network and the dashboard update switch."
-                    else -> e.message ?: "Could not verify the update."
+                    is java.io.IOException -> ui(R.string.upd_unreachable, address)
+                    is UserError -> e.text
+                    else -> ui(R.string.upd_failed)
                 }
             } finally {
-                lastCheck = "${stamp(System.currentTimeMillis())} · $status"
+                lastCheck = "${stamp(System.currentTimeMillis())} · ${status(app.resources)}"
                 prefs.edit().putString("lastCheck", lastCheck).apply()
                 busy = false
             }
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun fetch(address: String): String? {
         val cm = app.getSystemService(ConnectivityManager::class.java)
-        val network = cm.activeNetwork ?: error("No active network.")
+        val network = cm.activeNetwork ?: throw UserError(ui(R.string.net_none))
         val state = cm.status(network)
-        check(state.blockers.isEmpty()) { state.report() }
+        if (state.blockers.isNotEmpty()) throw UserError { res -> state.report(res::getString) }
         val server = requireNotNull(privateHost(address))
-        check(state.addresses.orEmpty().any { it.sameSubnet(server) }) {
-            "Dashboard is outside the connected subnet."
-        }
+        ensure(state.addresses.orEmpty().any { it.sameSubnet(server) }, R.string.upd_outside)
         fun read(path: String, limit: Long, output: java.io.OutputStream) {
             val url = URL("http://$address:8785/updates/$path")
             val conn = network.openConnection(url, Proxy.NO_PROXY) as HttpURLConnection
@@ -124,7 +124,7 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
                 conn.readTimeout = 10000
                 conn.instanceFollowRedirects = false
                 conn.useCaches = false
-                check(conn.responseCode == 200) { "Update feed unavailable (HTTP ${conn.responseCode})." }
+                if (conn.responseCode != 200) throw UserError(ui(R.string.upd_feed, conn.responseCode))
                 conn.inputStream.use { input ->
                     val buffer = ByteArray(65536)
                     var total = 0L
@@ -132,7 +132,7 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
                         val n = input.read(buffer)
                         if (n < 0) break
                         total += n
-                        check(total <= limit) { "Download too large." }
+                        ensure(total <= limit, R.string.upd_too_large)
                         output.write(buffer, 0, n)
                     }
                 }
@@ -141,17 +141,17 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
         val body = java.io.ByteArrayOutputStream()
         read("sha256", 128, body)
         val hash = body.toString("UTF-8").trim()
-        check(hash.matches(Regex("[a-f0-9]{64}"))) { "Invalid dashboard response." }
+        ensure(hash.matches(Regex("[a-f0-9]{64}")), R.string.upd_bad_response)
         if (File(app.applicationInfo.sourceDir).digest() == hash) return null
         apk.parentFile!!.mkdirs()
         if (!apk.isFile || apk.digest() != hash) {
             apk.outputStream().use { read("NetSentry.apk", 128L * 1024 * 1024, it) }
-            check(apk.digest() == hash) { "Download changed. Check again." }
+            ensure(apk.digest() == hash, R.string.upd_changed)
         }
-        val candidate = pm.getPackageArchiveInfo(apk.absolutePath, flags) ?: error("Invalid APK.")
+        val candidate = pm.getPackageArchiveInfo(apk.absolutePath, flags) ?: throw UserError(ui(R.string.upd_bad_apk))
         val trusted = installed.signingInfo?.apkContentsSigners?.toSet().orEmpty()
-        check(candidate.packageName == installed.packageName && trusted.isNotEmpty() &&
-            candidate.signingInfo?.apkContentsSigners?.toSet() == trusted) { "Package or signing certificate mismatch." }
+        ensure(candidate.packageName == installed.packageName && trusted.isNotEmpty() &&
+            candidate.signingInfo?.apkContentsSigners?.toSet() == trusted, R.string.upd_signature)
         return if (candidate.longVersionCode > installed.longVersionCode)
             candidate.versionName ?: candidate.longVersionCode.toString() else null
     }
@@ -160,14 +160,14 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
         if (!ready || busy) return
         try {
             if (!pm.canRequestPackageInstalls()) {
-                status = "Allow installs from Net Sentry, return here and tap Install again."
+                status = ui(R.string.upd_allow)
                 context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")))
                 return
             }
             val uri = FileProvider.getUriForFile(context, "${app.packageName}.updates", apk)
             context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        } catch (_: RuntimeException) { status = "Could not open Android installer. Check permissions and retry." }
+        } catch (_: RuntimeException) { status = ui(R.string.upd_installer_failed) }
     }
 }
 
@@ -175,24 +175,26 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
 fun UpdateButton(model: Updates) {
     val context = LocalContext.current
     var open by rememberSaveable { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text(if (model.ready) "Install update" else "Updates") }
+    TextButton(onClick = { open = true }) {
+        Text(stringResource(if (model.ready) R.string.upd_install_button else R.string.upd_button))
+    }
     if (open) AlertDialog(onDismissRequest = { open = false }, title = { Text("Net Sentry ${model.version}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Running ${model.version} · installed ${model.installedAt}")
-                Text("Last check · ${model.lastCheck}")
+                Text(stringResource(R.string.upd_running, model.version.orEmpty(), model.installedAt))
+                Text(stringResource(R.string.upd_last_check, model.lastCheck ?: stringResource(R.string.upd_never)))
                 model.installHistory.drop(1).forEach { Text(it) }
-                Text("Save your dashboard IP to check on launch over local HTTP. Use a trusted network.")
+                Text(stringResource(R.string.upd_note))
                 OutlinedTextField(value = model.host, onValueChange = { model.host = it.take(15) },
-                    singleLine = true, enabled = !model.busy && !model.ready, label = { Text("Dashboard IPv4") })
-                Text(model.status)
-                TextButton(enabled = !model.busy, onClick = model::forget) { Text("Forget dashboard") }
+                    singleLine = true, enabled = !model.busy && !model.ready, label = { Text(stringResource(R.string.upd_ip)) })
+                Text(model.status(context.resources))
+                TextButton(enabled = !model.busy, onClick = model::forget) { Text(stringResource(R.string.upd_forget)) }
             }
         },
         confirmButton = {
             Button(enabled = !model.busy, onClick = {
                 if (model.ready) model.install(context) else model.checkNow()
-            }) { Text(if (model.ready) "Install" else "Save & check") }
+            }) { Text(stringResource(if (model.ready) R.string.upd_install else R.string.upd_save_check)) }
         },
-        dismissButton = { TextButton(onClick = { open = false }) { Text("Close") } })
+        dismissButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.close)) } })
 }

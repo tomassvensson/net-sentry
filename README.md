@@ -1,7 +1,7 @@
 # Net Sentry — Network Device Visibility Tracker
 
 [![CI](https://github.com/tomassvensson/net-sentry/actions/workflows/ci.yml/badge.svg)](https://github.com/tomassvensson/net-sentry/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/tomassvensson/net-sentry/actions/workflows/dynamic/github-code-scanning/codeql/badge.svg?branch=main)](https://github.com/tomassvensson/net-sentry/security/code-scanning)
+[![CodeQL](https://github.com/tomassvensson/net-sentry/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/tomassvensson/net-sentry/security/code-scanning)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=tomassvensson_btwf&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=tomassvensson_btwf)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=tomassvensson_btwf&metric=coverage)](https://sonarcloud.io/summary/new_code?id=tomassvensson_btwf)
 
@@ -16,6 +16,34 @@
 ---
 
 Net Sentry continuously or on-demand scans your wireless and wired environment for devices — WiFi access points, Bluetooth peripherals, ARP-visible hosts, mDNS/SSDP services, and IPv6 neighbours — and persists every *visibility window* (who was visible, when, and how strongly) in a local database.
+
+![Searching the device table for one phone and opening its Wi-Fi, latency and traffic history](docs/images/dashboard-tour.gif)
+
+*All screenshots show the built-in [synthetic demo](examples/synthetic/README.md): the devices, names and measurements are made up.*
+
+---
+
+## Screenshots
+
+**Device table**: every device that was seen, with its vendor, signal, ping loss and open ports.
+
+![The device table](docs/images/dashboard.png)
+
+**One device over time**: access point, signal, link rate, ping time and packet loss.
+
+![Wi-Fi, latency and traffic history of one device](docs/images/device-history.png)
+
+**Internet line and router**, for supported routers.
+
+![Line status, sync rate and measured throughput](docs/images/internet.png)
+
+**Wi-Fi statistics**: which access point and band each device used.
+
+![Wi-Fi clients per access point and band](docs/images/statistics.png)
+
+**Notifications**: turned on for nearby devices and tried with a test message.
+
+![Turning on notifications for nearby devices and receiving a test pop-up](docs/images/nearby-notification.gif)
 
 ---
 
@@ -61,6 +89,10 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 | **Docker** | Single-container scanner + optional Prometheus/Grafana stack |
 
 ---
+
+## Reporting problems
+
+Every dashboard page has **Report a problem**, and empty results ask **Didn’t find what you were looking for?**. Both show the whole report first: version, page, browser, your description and the errors this browser tab ran into, without IP or MAC addresses, device page names or search terms. The errors stay in the tab. Nothing is sent automatically, to your server or to the project. Copy the report, or tick the box and open a prefilled public GitHub issue.
 
 ## Quick Start
 
@@ -541,8 +573,13 @@ net-sentry/
 
 ## Demo
 
-> **TODO**: A demo GIF/video (dashboard + new device alert + Grafana panel) will be added here.
-> To record one yourself: start the full Docker stack, open `http://localhost:3000`, and use a tool such as [LICEcap](https://www.cockos.com/licecap/) or [asciinema](https://asciinema.org/) to capture a short clip.
+Try the dashboard with made-up data, without scanning anything:
+
+```bash
+python -m src.demo --output .cache/demo --serve
+```
+
+Then open `http://localhost:8001/`. The output directory must not exist yet.
 
 ---
 
@@ -683,7 +720,11 @@ does not merge anything.
 
 ### Windows nearby discovery
 
-Enable `scan.windows_nearby_enabled: true` on Windows to watch WCN and Wi-Fi Direct endpoints. Set `scan.bluetooth_enabled: true` to also watch Classic Bluetooth and enable the periodic Classic Bluetooth device-list scan. Classic Bluetooth is off by default. BLE is controlled separately by `scan.ble_enabled`. In continuous mode, the watchers stay open between collection cycles and save sightings and diagnostics about every 12 seconds. A one-off scan listens for 12 seconds. The **Nearby devices** page shows advertised names, manufacturers, models, addresses and first/last sightings when Windows confirms an endpoint is present. Empty reports include Windows event counts to help distinguish silence from events with no confirmed presence.
+The **Nearby devices** page has a **Test discovery now** button. It listens for 45 seconds, stores nothing, and lists every endpoint heard (also those a normal scan drops), the Wi-Fi adapter, its driver's Wi-Fi Direct support, radio switches, services and `DIRECT-…` networks (which printers often use). The same report is available without the server: `powershell -ExecutionPolicy Bypass -File src\data\windows_nearby.ps1 -Diagnose -ClassicBluetooth`.
+
+Discovery also works when Net Sentry runs in WSL: it starts Windows PowerShell and uses the Windows radios. It does not work in a container without access to PowerShell.
+
+Enable `scan.windows_nearby_enabled: true` on Windows to watch WCN and Wi-Fi Direct endpoints. Set `scan.bluetooth_enabled: true` to also watch Classic Bluetooth and enable the periodic Classic Bluetooth device-list scan. Classic Bluetooth is off by default. BLE is controlled separately by `scan.ble_enabled`. In continuous mode, the watchers stay open between collection cycles and save sightings and diagnostics about every 12 seconds. A one-off scan listens for 12 seconds. The **Nearby devices** page shows advertised names, manufacturers, models, addresses and first/last sightings when Windows confirms an endpoint is present. A paired Classic Bluetooth device counts only while connected, because Windows also reports absent ones as present. Empty reports include Windows event counts to help distinguish silence from events with no confirmed presence.
 
 Discovery does not pair, provision, connect, or change adapter mode. The OS may transmit discovery queries. Phones need to expose discoverable information, so detection and names are not guaranteed. BLE and monitor-mode Wi-Fi observations remain in the main table. OS endpoints are stored separately in `nearby_devices` with hashed Windows endpoint identities; missing MACs are not invented, and observations are not proof of LAN access. Names are device-supplied. Separate protocols or changed IDs can refer to the same physical device. Historical sightings remain after a device leaves.
 

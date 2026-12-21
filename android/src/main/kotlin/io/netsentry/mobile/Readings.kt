@@ -1,12 +1,15 @@
 package io.netsentry.mobile
 
-enum class Radio(val title: String) { LAN("LAN"), WIFI("Wi-Fi"), BLE("BLE"), CLASSIC("BT") }
+enum class Radio(val title: Int) {
+    LAN(R.string.tab_lan), WIFI(R.string.tab_wifi), BLE(R.string.tab_ble), CLASSIC(R.string.tab_classic)
+}
 
 data class Reading(
     val address: String, val name: String?, val detail: String,
     val first: Long, val last: Long, val count: Long, val history: List<Int>,
     val alias: String? = null, val favorite: Boolean = false,
-    val mac: String? = null, val vendorHint: String? = null, val hostname: String? = null
+    val mac: String? = null, val vendorHint: String? = null, val hostname: String? = null,
+    val known: Boolean = false
 ) {
     val signal get() = history.lastOrNull()
 }
@@ -21,7 +24,7 @@ class Readings(initial: Collection<Reading> = emptyList()) {
         byAddress[address] = Reading(address, name?.trim()?.takeIf { it.isNotEmpty() } ?: old?.name,
             detail, old?.first ?: at, at, (old?.count ?: 0L) + 1,
             (old?.history.orEmpty() + listOfNotNull(dbm)).takeLast(32), old?.alias, old?.favorite ?: false,
-            old?.mac, old?.vendorHint, old?.hostname)
+            old?.mac, old?.vendorHint, old?.hostname, old?.known ?: false)
         return true
     }
 
@@ -71,6 +74,12 @@ class Readings(initial: Collection<Reading> = emptyList()) {
     fun personalize(address: String, alias: String?, favorite: Boolean): Reading? {
         val old = byAddress[address] ?: return null
         val updated = old.copy(alias = alias?.trim()?.takeIf { it.isNotEmpty() }, favorite = favorite)
+        byAddress[address] = updated
+        return updated
+    }
+
+    fun setKnown(address: String, known: Boolean): Reading? {
+        val updated = byAddress[address]?.copy(known = known) ?: return null
         byAddress[address] = updated
         return updated
     }

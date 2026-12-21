@@ -53,6 +53,50 @@ def test_nearby_discovery_page(page: Page, base_url: str):
     expect(page.locator("#nearby-status")).to_be_visible()
 
 
+@pytest.mark.e2e
+def test_nearby_discovery_test_shows_what_was_heard(page: Page, base_url: str):
+    # The real helper needs Windows radios, so the server's answers are replaced.
+    report = {
+        "host": "Windows",
+        "endpoints": [
+            {
+                "source": "Wi-Fi Direct",
+                "name": "<img src=x>",
+                "present": False,
+                "manufacturer": "",
+                "model": "",
+                "address": "",
+            }
+        ],
+        "events": {"Wi-Fi Direct": 1},
+        "errors": [],
+        "adapters": [],
+        "services": [],
+        "radios": [{"name": "WLAN", "kind": "WiFi", "state": "Off"}],
+        "drivers": [],
+        "networks_heard": 3,
+        "direct_networks": [{"name": "DIRECT-ab-Printer", "address": "", "signal": "-50 dBm"}],
+        "conclusions": ["The WiFi radio is off. Switch it on in Windows."],
+    }
+
+    def answer(route):
+        started = route.request.method == "POST"
+        body = {"state": "done", "report": report} if started else {"state": "idle"}
+        route.fulfill(status=202 if started else 200, json=body)
+
+    page.route("**/api/v1/nearby/test*", answer)
+    page.goto(f"{base_url}/nearby")
+    page.get_by_role("button", name="Test discovery now").click()
+    result = page.locator("#nearby-test-report")
+    expect(result).to_contain_text("The WiFi radio is off")
+    expect(result.get_by_role("cell", name="<img src=x>")).to_be_visible()
+    expect(result).to_contain_text("no (not recorded)")
+    expect(result).to_contain_text("DIRECT-ab-Printer")
+    expect(page.get_by_role("button", name="Copy report")).to_be_visible()
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
 def _chromium_available() -> bool:
     """Return True when the Playwright Chromium binary is installed locally."""
     try:
@@ -2314,3 +2358,31 @@ def test_radio_charts_follow_capture_page(page: Page, base_url: str):
     finally:
         with get_session(_engine) as session:
             session.query(RadioCapture).filter_by(interface="demo-radio").delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_problem_report_is_shown_and_sent_only_on_request(page: Page, base_url: str) -> None:
+    outside: list[str] = []
+    page.on("request", lambda request: None if request.url.startswith(base_url) else outside.append(request.url))
+    page.goto(base_url + "/?q=no-such-device-anywhere")
+    page.evaluate("setTimeout(() => { throw new Error('boom for 192.168.1.20 and AA:BB:CC:DD:EE:FF') }, 0)")
+    page.evaluate("window.NetSentryReport.record('failed GET /devices/AA:BB:CC:DD:EE:FF?q=secret')")
+    page.get_by_role("button", name="Didn’t find what you were looking for?").click()
+    dialog = page.locator("dialog.report-dialog")
+    report = dialog.locator("pre")
+    expect(report).to_contain_text("Where: Device list: nothing to show")
+    expect(report).to_contain_text("boom for [address] and [address]")
+    expect(report).to_contain_text("/devices/[id]")
+    for private in ("192.168.1.20", "AA:BB:CC", "secret", "no-such-device"):
+        expect(report).not_to_contain_text(private)
+    dialog.locator("textarea").fill("Find my printer")
+    expect(report).to_contain_text("Find my printer")
+    issue = dialog.get_by_role("button", name="Open GitHub issue")
+    expect(issue).to_be_disabled()
+    assert outside == []
+    dialog.get_by_role("checkbox").check()
+    expect(issue).to_be_enabled()
+    dialog.get_by_role("button", name="Close").click()
+    expect(dialog).to_have_count(0)
+    expect(page.get_by_role("button", name="Report a problem")).to_be_visible()

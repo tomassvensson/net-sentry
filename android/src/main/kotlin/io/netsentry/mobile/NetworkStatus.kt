@@ -24,22 +24,22 @@ data class NetworkStatus(
     val local get() = addresses?.firstOrNull { it.usable }
     val blockers get() = buildList {
         if (!connected) {
-            add("No active network.")
+            add(R.string.net_none)
             return@buildList
         }
-        if (transport == null) add("Android could not report the connection type.")
+        if (transport == null) add(R.string.net_unknown_type)
         else if (transport != "Wi-Fi" && transport != "Ethernet" && transport != "VPN")
-            add("$transport is active. Connect to Wi-Fi or Ethernet.")
-        if (vpn) add("A VPN is active on the default network. Ping is disabled while it is active.")
+            add(R.string.net_not_lan)
+        if (vpn) add(R.string.net_vpn)
         when {
-            addresses == null -> add("Android could not report IP addresses.")
-            addresses.none { it.address is Inet4Address } -> add("No usable IPv4 address. This scan uses IPv4.")
-            addresses.none { it.privateV4 } -> add("No private IPv4 address on this network.")
-            local == null -> add("No usable IPv4 subnet for a sweep. A /1 to /30 prefix is required.")
+            addresses == null -> add(R.string.net_no_addresses)
+            addresses.none { it.address is Inet4Address } -> add(R.string.net_no_ipv4)
+            addresses.none { it.privateV4 } -> add(R.string.net_no_private)
+            local == null -> add(R.string.net_no_subnet)
         }
     }
 
-    fun report() = (blockers + addresses.orEmpty().map {
+    fun report(text: (Int) -> String) = (blockers.map(text) + addresses.orEmpty().map {
         val family = if (it.address is Inet4Address) "IPv4" else "IPv6"
         "$family  ${it.address.hostAddress}/${it.prefix}"
     }).joinToString("\n")

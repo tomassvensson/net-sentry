@@ -84,13 +84,13 @@ class ReadingsTest {
         assertFalse(v4.sameSubnet(requireNotNull(privateHost("192.168.11.9"))))
         val status = NetworkStatus(true, "Wi-Fi", false, listOf(v6))
         assertEquals(1, status.blockers.size)
-        assertTrue(status.report().contains("No usable IPv4"))
-        assertTrue(status.report().contains(v6.address.hostAddress!!))
+        assertEquals(listOf(R.string.net_no_ipv4), status.blockers)
+        assertTrue(status.report { "blocked" }.contains(v6.address.hostAddress!!))
         assertEquals(3, status.copy(transport = "Mobile data", vpn = true).blockers.size)
         assertEquals(0, status.copy(addresses = listOf(v4, v6)).blockers.size)
         assertEquals(1, status.copy(addresses = listOf(v4), vpn = true).blockers.size)
         assertEquals(Radio.LAN, Radio.entries.first())
-        assertEquals("BT", Radio.CLASSIC.title)
+        assertEquals(R.string.tab_classic, Radio.CLASSIC.title)
     }
 
     @Test fun localUpdateDefaultsRespectUserChoice() {
@@ -159,8 +159,8 @@ class ReadingsTest {
         val row = Reading("192.0.2.1", "Doorbell", "5 GHz · Ch 36", 1, 1, 1, emptyList())
         assertTrue(cameraEvidence(row))
         assertEquals(2, channelCounts(listOf(row, row)).single().second)
-        assertTrue(portReport(listOf(23, 80), true).contains("Telnet"))
-        assertTrue(portReport(listOf(554), false).contains("RTSP"))
+        assertTrue(R.string.ports_telnet in portFindings(listOf(23, 80), true))
+        assertEquals(listOf(R.string.ports_rtsp), portFindings(listOf(554), false))
         assertEquals("Widget", serviceHints(null, mapOf("md" to "Widget".toByteArray())).model)
     }
 

@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import platform
+import shutil
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
@@ -26,14 +27,50 @@ from sqlalchemy.orm import Session
 from src.database import get_session
 from src.models import NearbyDevice, NearbyScan
 from src.nearby_notifications import notify_visible
+from src.platform_utils import is_wsl
 
 SOURCES = frozenset({"WCN", "Wi-Fi Direct", "Bluetooth"})
 logger = logging.getLogger(__name__)
 
 
-def _watcher_command(*, bluetooth_enabled: bool) -> list[str]:
-    script = Path(__file__).parent / "data" / "windows_nearby.ps1"
-    command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+# Services often run without the Windows folders on PATH.
+_WSL_POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+
+
+def _powershell() -> str | None:
+    if platform.system() == "Windows":
+        return "powershell.exe"
+    if not is_wsl():
+        return None
+    return shutil.which("powershell.exe") or (_WSL_POWERSHELL if Path(_WSL_POWERSHELL).exists() else None)
+
+
+def windows_host() -> bool:
+    """True when Windows discovery can run: on Windows, or from WSL on a Windows computer."""
+    return _powershell() is not None
+
+
+def watcher_command(*, bluetooth_enabled: bool) -> list[str]:
+    """Build the helper command line. Raises OSError when Windows cannot be reached."""
+    powershell = _powershell()
+    if powershell is None:
+        raise OSError("Windows PowerShell is not available")
+    script = str(Path(__file__).parent / "data" / "windows_nearby.ps1")
+    if platform.system() != "Windows":
+        try:
+            converted = subprocess.run(
+                ["wslpath", "-w", script],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+                check=True,
+            )
+        except subprocess.SubprocessError as error:
+            raise OSError("Could not translate the helper path for Windows") from error
+        script = converted.stdout.strip()
+    command = [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script]
     if bluetooth_enabled:
         command.append("-ClassicBluetooth")
     return command
@@ -59,12 +96,12 @@ def _text(value: object, limit: int = 255) -> str | None:
 def scan_windows_nearby(*, bluetooth_enabled: bool = False) -> NearbyCapture:
     """Collect only Windows-confirmed present endpoints, with a hard process timeout."""
     capture = NearbyCapture()
-    if platform.system() != "Windows":
+    if not windows_host():
         capture.error = "Windows discovery requires Windows"
         return capture
     try:
         result = subprocess.run(
-            _watcher_command(bluetooth_enabled=bluetooth_enabled),
+            watcher_command(bluetooth_enabled=bluetooth_enabled),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -86,6 +123,14 @@ def scan_windows_nearby(*, bluetooth_enabled: bool = False) -> NearbyCapture:
     return capture
 
 
+def remembered_only(row: dict[str, Any]) -> bool:
+    """A paired Classic Bluetooth device which is not connected.
+
+    Windows calls these present even when they are far away, so that says nothing.
+    """
+    return row.get("source") == "Bluetooth" and row.get("paired") is True and row.get("connected") is not True
+
+
 def parse_capture(output: str, capture: NearbyCapture) -> None:
     """Validate protocol, presence and bounded display fields before persistence."""
     payload = json.loads(output.lstrip("\ufeff"))
@@ -103,7 +148,7 @@ def parse_capture(output: str, capture: NearbyCapture) -> None:
         capture.error = capture.error or "No Windows discovery protocol could start"
     seen = set()
     for row in payload["devices"][:1000]:
-        if not isinstance(row, dict) or row.get("present") is not True:
+        if not isinstance(row, dict) or row.get("present") is not True or remembered_only(row):
             continue
         source = row.get("source")
         if not isinstance(source, str) or source not in SOURCES:
@@ -156,9 +201,11 @@ def _watch(engine: Engine, stop: Event, bluetooth_enabled: bool) -> None:
     while not stop.is_set():
         capture = NearbyCapture()
         try:
+            native = platform.system() == "Windows"
+            parent = ["-ParentId", str(os.getpid())] if native else ["-ExitOnStdinClose"]
             with subprocess.Popen(
-                [*_watcher_command(bluetooth_enabled=bluetooth_enabled), "-Continuous", "-ParentId", str(os.getpid())],
-                stdin=subprocess.DEVNULL,
+                [*watcher_command(bluetooth_enabled=bluetooth_enabled), "-Continuous", *parent],
+                stdin=subprocess.DEVNULL if native else subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -205,7 +252,7 @@ def _watch(engine: Engine, stop: Event, bluetooth_enabled: bool) -> None:
 @contextmanager
 def watch_windows_nearby(engine: Engine, *, enabled: bool, bluetooth_enabled: bool = False) -> Iterator[None]:
     """Keep the Windows watchers active independently of collector rounds."""
-    if not enabled or platform.system() != "Windows":
+    if not enabled or not windows_host():
         yield
         return
     stop = Event()

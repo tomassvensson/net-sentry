@@ -1,5 +1,6 @@
 package io.netsentry.mobile
 
+import android.content.res.Resources
 import android.net.ConnectivityManager
 import org.snmp4j.*
 import org.snmp4j.mp.SnmpConstants
@@ -9,7 +10,7 @@ import java.net.*
 import java.util.concurrent.TimeUnit
 
 fun wakePacket(mac: String): ByteArray {
-    val bytes = requireNotNull(normalizeMac(mac)) { "Enter a valid MAC address." }
+    val bytes = (normalizeMac(mac) ?: throw UserError(ui(R.string.err_mac)))
         .split(":").map { it.toInt(16).toByte() }
     return ByteArray(102) { if (it < 6) (-1).toByte() else bytes[it % 6] }
 }
@@ -23,24 +24,29 @@ fun cameraEvidence(row: Reading): Boolean =
         .containsMatchIn(listOf(row.name, row.hostname, row.alias, row.vendorHint, row.detail).joinToString(" ")) ||
         Directory.identify(row, Radio.LAN).category == "Camera"
 
-fun portReport(open: List<Int>, gateway: Boolean): String = buildList {
-    add("TCP replies · " + open.joinToString().ifEmpty { "none on the checked ports" })
-    if (554 in open) add("RTSP port responds. Possible media stream, not proof of a camera.")
+fun portFindings(open: List<Int>, gateway: Boolean): List<Int> = buildList {
+    if (554 in open) add(R.string.ports_rtsp)
     if (gateway) {
-        if (23 in open) add("Review possible Telnet access. Disable if unused.")
-        if (80 in open && 443 !in open) add("HTTP responds without standard HTTPS. Check admin encryption.")
-        add("Check firmware, remote administration and WPS in router settings. LAN replies do not establish WAN exposure.")
+        if (23 in open) add(R.string.ports_telnet)
+        if (80 in open && 443 !in open) add(R.string.ports_http)
+        add(R.string.ports_firmware)
     }
-}.joinToString("\n")
+}
 
-class LocalTools(private val cm: ConnectivityManager, ip: String) {
-    val target = requireNotNull(privateHost(ip)) { "Select a private IPv4 device." }
-    private val network = requireNotNull(cm.activeNetwork) { "No network." }
+fun portReport(open: List<Int>, gateway: Boolean, text: Resources): String {
+    val replies = text.getString(R.string.ports_replies, open.joinToString().ifEmpty { text.getString(R.string.ports_none) })
+    return (listOf(replies) + portFindings(open, gateway).map(text::getString)).joinToString("\n")
+}
+
+class LocalTools(private val cm: ConnectivityManager, ip: String, private val text: Resources) {
+    val target = privateHost(ip) ?: throw UserError(ui(R.string.err_private_device))
+    private val network = cm.activeNetwork ?: throw UserError(ui(R.string.err_no_network))
     private val state = cm.status(network)
-    private val source = requireNotNull(state.addresses?.firstOrNull { it.sameSubnet(target) }) {
-        "Device is outside the current subnet."
+    private val source = state.addresses?.firstOrNull { it.sameSubnet(target) }
+        ?: throw UserError(ui(R.string.err_outside_subnet))
+    init {
+        if (state.blockers.isNotEmpty()) throw UserError { res -> state.report(res::getString) }
     }
-    init { check(state.blockers.isEmpty()) { state.report() } }
 
     fun ping() = Ping(network, source.address as Inet4Address)
 
@@ -59,7 +65,7 @@ class LocalTools(private val cm: ConnectivityManager, ip: String) {
         socket.send(DatagramPacket(bytes, bytes.size, target, port))
         val response = DatagramPacket(ByteArray(4096), 4096)
         socket.receive(response)
-        check(response.address == target) { "Unexpected responder." }
+        ensure(response.address == target, R.string.err_responder)
         response.data.copyOf(response.length)
     }
 
@@ -68,7 +74,7 @@ class LocalTools(private val cm: ConnectivityManager, ip: String) {
             "MAN: \"ssdp:discover\"\r\nMX: 1\r\nST: ssdp:all\r\n\r\n"
         return query(1900, message.toByteArray()).decodeToString().lines()
             .filter { it.substringBefore(':').lowercase() in listOf("server", "st", "usn") }
-            .joinToString("\n").take(512).ifBlank { "No UPnP identity returned." }
+            .joinToString("\n").take(512).ifBlank { text.getString(R.string.no_upnp) }
     }
 
     fun netbios(): String {
@@ -88,11 +94,11 @@ class LocalTools(private val cm: ConnectivityManager, ip: String) {
             val data = wakePacket(mac)
             it.send(DatagramPacket(data, data.size, destination, 9))
         }
-        return "Wake packet sent to ${destination.hostAddress}."
+        return text.getString(R.string.wake_sent, destination.hostAddress)
     }
 
     fun snmp(community: String): String {
-        require(community.isNotEmpty()) { "Supply the read-only community." }
+        ensure(community.isNotEmpty(), R.string.err_community)
         val peer = CommunityTarget(UdpAddress(target, 161), OctetString(community))
         peer.version = SnmpConstants.version2c
         peer.timeout = 2000
@@ -103,7 +109,7 @@ class LocalTools(private val cm: ConnectivityManager, ip: String) {
             val request = PDU()
             request.type = PDU.GET
             for (field in listOf(5, 1, 2)) request.add(VariableBinding(OID("1.3.6.1.2.1.1.$field.0")))
-            val answer = client.get(request, peer).response ?: error("No SNMP reply.")
+            val answer = client.get(request, peer).response ?: throw UserError(ui(R.string.err_snmp))
             check(answer.errorStatus == 0) { answer.errorStatusText }
             return answer.variableBindings.joinToString("\n") { it.variable.toString().take(250) }
         } finally { client.close() }
@@ -126,7 +132,7 @@ fun nodeStatus(data: ByteArray, id: ByteArray): String {
         text
     }
     val mac = if (pos+6 <= data.size) normalizeMac(data.copyOfRange(pos,pos+6).joinToString("") { "%02X".format(it) }) else null
-    return (names.distinct() + listOfNotNull(mac)).joinToString("\n").ifBlank { "No NetBIOS name." }
+    return (names.distinct() + listOfNotNull(mac)).joinToString("\n")
 }
 
 fun routeHop(ip: String, ttl: Int): Pair<String, Boolean> {
@@ -136,6 +142,6 @@ fun routeHop(ip: String, ttl: Int): Pair<String, Boolean> {
         if (!process.waitFor(2, TimeUnit.SECONDS)) return "*" to false
         val output = process.inputStream.bufferedReader().readText()
         val line = output.lines().firstOrNull { it.contains("from ", true) }
-        return (line ?: if (process.exitValue() > 1) error("System ping unavailable.") else "*") to (process.exitValue() == 0)
+        return (line ?: if (process.exitValue() > 1) throw UserError(ui(R.string.err_ping_tool)) else "*") to (process.exitValue() == 0)
     } finally { process.destroy() }
 }

@@ -6,7 +6,7 @@ import android.os.Looper
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants.*
-import android.system.StructTimeval
+import android.system.StructPollfd
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -55,13 +55,15 @@ class Ping(private val network: Network, private val source: Inet4Address) {
         try {
             network.bindSocket(fd)
             Os.bind(fd, source, 0)
-            Os.setsockoptTimeval(fd, SOL_SOCKET, SO_RCVTIMEO, StructTimeval.fromMillis(850))
             Os.setsockoptInt(fd, IPPROTO_IP, IP_TTL, 1)
             val packet = byteArrayOf(8, 0, 0, 0, 0, 0, 0, 1, 78, 83)
             val sender = InetSocketAddress(0)
             val data = ByteArray(64)
             val start = System.nanoTime()
             Os.sendto(fd, packet, 0, packet.size, 0, target, 0)
+            // poll() rather than SO_RCVTIMEO, whose setter needs Android 10.
+            val reply = StructPollfd().also { it.fd = fd; it.events = POLLIN.toShort() }
+            if (Os.poll(arrayOf(reply), 850) == 0) return null
             val length = Os.recvfrom(fd, data, 0, data.size, 0, sender)
             val elapsed = System.nanoTime() - start
             if (sender.address != target || length != packet.size || data[0].toInt() != 0 ||

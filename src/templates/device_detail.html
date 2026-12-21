@@ -377,7 +377,7 @@
         </div>
         <p class="status-hint">The name, OS and model above are taken from the most trusted source that reported them, in the order listed. Names typed in Home Assistant or the router win over names devices report about themselves.</p>
         {% else %}
-        <p>No identification details yet. Names, OS and model come from the router's client list, DHCP requests, DNS, mDNS, LLMNR, NetBIOS, WS-Discovery, open ports and the ping TTL; see <code>docs/device-identification.md</code>.</p>
+        <p>No identification details yet. Names, OS and model come from the router's client list, DHCP requests, DNS, mDNS, LLMNR, NetBIOS, WS-Discovery, open ports and the ping TTL; see <code>docs/device-identification.md</code>. <button type="button" class="report-link" data-report="Device page: no identification details">Didn’t find what you were looking for?</button></p>
         {% endif %}
     </div>
 
@@ -433,7 +433,7 @@
         {% if device.port_scan_requested_at %}<p>Scan pending: waiting for the device to respond to ping or be detected again. The scanner will retry automatically.</p>{% endif %}
         <p style="margin-bottom:0.6rem;">
             {% if device.open_ports is none %}Not scanned yet.
-            {% elif not device.open_ports %}No open ports found in the scanned port list.
+            {% elif not device.open_ports %}No open ports found in the scanned port list. <button type="button" class="report-link" data-report="Device page: no open ports found">Didn’t find what you were looking for?</button>
             {% else %}
                 {% for port in device.open_ports|open_ports %}
                     {% if device.ip_address|can_scan and 1 <= port.port <= 65535 %}

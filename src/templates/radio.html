@@ -55,7 +55,7 @@
                 <td>{% if c.noise_avg_dbm is not none %}{{ '%.1f'|format(c.noise_avg_dbm) }} dBm{% else %}Unavailable{% endif %}</td>
                 <td>{% if c.snr_avg_db is not none %}{{ '%.1f'|format(c.snr_avg_db) }} dB{% else %}Unavailable{% endif %}</td>
                 <td>{{ c.frequencies_mhz or 'Not reported' }}</td>
-            </tr>{% else %}<tr><td colspan="9">No monitor capture has completed yet.</td></tr>{% endfor %}</tbody>
+            </tr>{% else %}<tr><td colspan="9">No monitor capture has completed yet. <button type="button" class="report-link" data-report="Radio: no capture">Didn’t find what you were looking for?</button></td></tr>{% endfor %}</tbody>
         </table></div>
         {{ pager() }}
         <p class="hint">One aggregate row is stored per capture; packet contents are not saved. Charts cover the captures on this page, oldest first. Mean signal is across received frames, not a channel-wide noise measurement.</p>

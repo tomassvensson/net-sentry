@@ -55,14 +55,17 @@ The following are **out of scope**:
 
 ## Security Measures in Place
 
-- **SAST:** Medium/high Bandit findings fail CI.
-- **Dependency scanning:** Dependabot, blocking `pip-audit`, and Trivy.
+- **SAST:** CI reports medium/high Bandit findings without failing the run.
+- **Dependency scanning:** Dependabot, plus `pip-audit` and Trivy, which report
+  without failing CI.
 - **Reproducible dependencies:** A universal `uv.lock` is checked in CI and
   consumed by CI and the production image without re-resolution.
 - **Container scanning:** Trivy Docker image scan in CI.
 - **DAST:** OWASP ZAP baseline scan against the running API in CI.
-- **Code scanning:** GitHub's default CodeQL setup analyzes the default branch
-  and pull requests without a competing advanced workflow.
+- **Code scanning:** `.github/workflows/codeql.yml` analyzes the default branch
+  and pull requests, building the Android app for Kotlin. It uploads its results only
+  when the Actions variable `CODEQL_UPLOAD` is `true`, which requires GitHub's default
+  CodeQL setup to be disabled; until then findings are listed in the job log.
 - **Authentication:** API, dashboard, media, metrics, and API docs share one
   bearer/cookie JWT policy. Authenticated startup rejects weak secrets, users,
   wildcard hosts, and wildcard CORS.

@@ -1,5 +1,7 @@
 [codespell]
-skip = *.min.js,*.lock,package-lock.json,*.csv,*.svg,*.db,*oui*,node_modules,.venv,.git,build,*.egg-info,.mypy_cache,.ruff_cache
+skip = *.min.js,*.lock,package-lock.json,*.csv,*.svg,*.db,*oui*,node_modules,.venv,.git,build,*.egg-info,.mypy_cache,.ruff_cache,*values-de*,*values-fr*,*STORE_LISTING.md
+# The German and French app texts and store listing are not English.
 # offen/adresse: German words in the router and Wi-Fi tests; ue: the "ue" in "u-umlaut" SSID docs;
+# optin: Kotlin's @OptIn; modell: German, in the translation test.
 # pasword: a deliberate typo the config-validation test feeds in; unparseable: accepted spelling.
-ignore-words-list = offen,adresse,ue,pasword,unparseable
+ignore-words-list = offen,adresse,ue,pasword,unparseable,optin,modell

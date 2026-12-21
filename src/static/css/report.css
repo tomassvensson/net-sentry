@@ -1,0 +1,11 @@
+/* "Report a problem" link and dialog (report.js). */
+.report-footer { text-align: center; padding: 1rem; }
+.report-link { background: none; border: none; padding: 0.15rem 0.35rem; font: inherit; font-size: 0.85rem; color: inherit; text-decoration: underline; cursor: pointer; }
+.report-dialog { margin: auto; width: min(40rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 1rem; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.report-dialog h2, .report-dialog p, .report-dialog label, .report-dialog pre { margin-bottom: 0.6rem; }
+.report-dialog label { display: block; }
+.report-dialog textarea { display: block; width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.4rem; }
+.report-dialog pre { max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.5rem; font-size: 0.8rem; }
+.report-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.report-buttons button { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 0.35rem 0.8rem; cursor: pointer; }
+.report-buttons button:disabled { opacity: 0.5; cursor: default; }

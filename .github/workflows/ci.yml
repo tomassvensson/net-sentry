@@ -10,6 +10,43 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  # Which parts changed. The web test jobs and the Android job skip when their part did not.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      web: ${{ steps.diff.outputs.web }}
+      android: ${{ steps.diff.outputs.android }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Detect changed parts
+        id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          RANGE: ${{ github.event_name == 'pull_request' && '...' || '..' }}
+        run: |
+          # If the diff fails (new branch, force push), the empty list selects everything.
+          files=$(git -c core.quotePath=false diff --name-only --no-renames "$BASE$RANGE$GITHUB_SHA") || files=""
+          printf '%s' "${files:+$files$'\n'}" | scripts/ci-changes.sh | tee -a "$GITHUB_OUTPUT"
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Unit tests and debug build
+        working-directory: android
+        run: |
+          # Robolectric needs Java 21 to run Android 16.
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          sh gradlew --no-daemon testDebugUnitTest assembleDebug lintDebug
+
   lint:
     runs-on: ubuntu-latest
     permissions:
@@ -92,6 +129,8 @@ jobs:
           done
 
   test:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -121,6 +160,8 @@ jobs:
           path: coverage.xml
 
   integration:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -139,6 +180,8 @@ jobs:
           pytest tests/test_database_integration.py tests/test_production_compose_integration.py -m integration -v --timeout=300
 
   e2e:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     # Keep Playwright's browser dependencies stable across runner image upgrades.
     runs-on: ubuntu-24.04
     permissions:
@@ -168,6 +211,8 @@ jobs:
           path: coverage-js/lcov.info
 
   lighthouse:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -235,6 +280,8 @@ jobs:
             -Dsonar.organization=${{ steps.sonar-auth.outputs.organization }}
 
   security:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -280,6 +327,8 @@ jobs:
         continue-on-error: true
 
   zap-baseline:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
