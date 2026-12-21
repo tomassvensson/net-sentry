@@ -31,6 +31,18 @@
         <p id="nearby-test-status" role="status" aria-live="polite"></p>
         <div id="nearby-test-report"></div>
     </details>
+    <details class="notify">
+        <summary>How to make a device show up</summary>
+        <p>A device appears only while it announces itself. Joining it to your Wi-Fi, or deleting Wi-Fi logins from it, changes nothing. Keep it close, unlocked and on the screen named here while the test runs. Menu names differ between models.</p>
+        <ul>
+            <li><strong>Android phone or tablet:</strong> open the Wi-Fi Direct screen (search the settings for “Wi-Fi Direct”) and leave it open.</li>
+            <li><strong>TV or streaming stick:</strong> open its screen mirroring (Miracast) screen.</li>
+            <li><strong>Printer:</strong> switch on Wi-Fi Direct in its wireless settings.</li>
+            <li><strong>Another Windows PC:</strong> open Settings → System → Projecting to this PC and make it available.</li>
+            <li><strong>Classic Bluetooth:</strong> open the Bluetooth settings screen on the device, so that it is discoverable.</li>
+            <li><strong>iPhone and iPad:</strong> they do not support Wi-Fi Direct. Bluetooth LE finds them in the main device table without pairing mode.</li>
+        </ul>
+    </details>
     <details class="notify" id="notifications" open>
         <summary>Notifications: <span id="nearby-notify-state">{{ '🔔 on' if watch else 'off' }}</span></summary>
         <form id="nearby-notify" data-url="/api/v1/nearby/notifications">
