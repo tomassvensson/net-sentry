@@ -50,6 +50,18 @@ def test_report_keeps_unconfirmed_endpoints_and_explains_them():
     assert "Classic Bluetooth was not part" in text
 
 
+def test_own_networks_and_driver_lines_are_reported():
+    output = windows_output(
+        networks={"heard": 4, "direct": {"name": "DIRECT-ab-Printer", "address": "aa:bb", "signal": "-50 dBm"}},
+        drivers="Wi-Fi Direct Device: Supported",
+    )
+    report = run(subprocess.CompletedProcess([], 0, output, ""))["report"]
+    assert report["direct_networks"][0]["name"] == "DIRECT-ab-Printer"
+    assert report["networks_heard"] == 4
+    assert report["drivers"] == ["Wi-Fi Direct Device: Supported"]
+    assert "own Wi-Fi network" in " ".join(report["conclusions"])
+
+
 def test_failures_are_reported():
     for completed, failure, expected in (
         (subprocess.CompletedProcess([], 1, "", "Add-Type : blocked"), None, "blocked"),

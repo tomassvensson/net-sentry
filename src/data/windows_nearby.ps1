@@ -32,6 +32,12 @@ if ($Diagnose) {
     $report['services'] = @(Get-Service WlanSvc, WFDSConMgrSvc, DeviceAssociationService, wcncsvc, bthserv -ErrorAction SilentlyContinue |
         ForEach-Object { @{ name = $_.Name; status = "$($_.Status)" } })
     try { $report['radios'] = [NetSentryNearby]::Radios() } catch { $report['errors'].Add('Could not read the radio switches') }
+    try { $report['networks'] = [NetSentryNearby]::Networks() }
+    catch { $report['errors'].Add('Could not scan for Wi-Fi networks (is location access allowed?)') }
+    # Says per adapter whether its driver supports Wi-Fi Direct. The text follows the Windows language.
+    $report['drivers'] = @(netsh wlan show wirelesscapabilities | Where-Object { $_ -match 'P2P|Wi-Fi Direct|Interface name|Schnittstellenname|Nom de' } |
+        ForEach-Object { "$_".Trim() })
+    $report['windows'] = "$([Environment]::OSVersion.Version)"
     [Console]::WriteLine(($report | ConvertTo-Json -Depth 6))
     return
 }

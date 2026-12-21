@@ -47,6 +47,10 @@ def _windows_report(bluetooth: bool) -> dict[str, Any]:
     payload = json.loads(result.stdout.lstrip("﻿"))
     if not isinstance(payload, dict):
         raise ValueError("Invalid report")
+    networks = payload.get("networks")
+    networks = networks if isinstance(networks, dict) else {}
+    drivers = payload.get("drivers")
+    drivers = [drivers] if isinstance(drivers, str) else drivers
     events = payload.get("events")
     errors = payload.get("errors")
     return {
@@ -66,6 +70,12 @@ def _windows_report(bluetooth: bool) -> dict[str, Any]:
         ],
         "services": [{k: _text(r.get(k)) for k in ("name", "status")} for r in _rows(payload, "services")],
         "radios": [{k: _text(r.get(k)) for k in ("name", "kind", "state")} for r in _rows(payload, "radios")],
+        "windows": _text(payload.get("windows")),
+        "drivers": [_text(line) for line in drivers if isinstance(line, str)][:40] if isinstance(drivers, list) else [],
+        "networks_heard": networks.get("heard") if type(networks.get("heard")) is int else None,
+        "direct_networks": [
+            {k: _text(r.get(k)) for k in ("name", "address", "signal")} for r in _rows(networks, "direct")[:50]
+        ],
     }
 
 
@@ -78,6 +88,9 @@ def _linux_report(interface: str) -> dict[str, Any]:
         "adapters": [],
         "services": [],
         "radios": [],
+        "drivers": [],
+        "networks_heard": None,
+        "direct_networks": [],
     }
     if not interface:
         report["errors"].append("Set scan.linux_nearby_interface to a wifi-p2p interface listed by 'nmcli device'.")
@@ -124,6 +137,13 @@ def conclusions(report: dict[str, Any], *, bluetooth: bool) -> list[str]:
         )
     if present:
         found.append(f"{len(present)} endpoint(s) would be recorded by a normal scan.")
+    if report.get("direct_networks"):
+        found.append(
+            "A device nearby runs its own Wi-Fi network (DIRECT-…, listed below). Printers often do this "
+            "without answering discovery, and a normal scan does not record it on this page."
+        )
+    if report.get("networks_heard") == 0:
+        found.append("The Wi-Fi scan heard no network at all, which points to the adapter or location access.")
     if any(row.get("remembered") for row in report["endpoints"]):
         found.append(
             "Paired Bluetooth devices which are not connected are not counted: Windows calls them present "

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Threading;
 using Windows.Devices.Enumeration;
 using Windows.Devices.Radios;
+using Windows.Devices.WiFi;
 using Windows.Devices.WiFiDirect;
 using Windows.Foundation;
 
@@ -190,6 +191,31 @@ public sealed class NetSentryNearby : IDisposable
                     {"name", radio.Name}, {"kind", radio.Kind.ToString()}, {"state", radio.State.ToString()}
                 });
         return rows;
+    }
+
+    // Printers and similar devices often run their own network, named DIRECT-..., instead of
+    // answering Wi-Fi Direct discovery. Only those names are reported, not the neighbours' networks.
+    public static object Networks()
+    {
+        int heard = 0;
+        var direct = new List<object>();
+        var find = WiFiAdapter.FindAllAdaptersAsync();
+        for (int i = 0; i < 100 && find.Status == AsyncStatus.Started; i++) Thread.Sleep(50);
+        foreach (var adapter in find.GetResults())
+        {
+            var scan = adapter.ScanAsync();
+            for (int i = 0; i < 300 && scan.Status == AsyncStatus.Started; i++) Thread.Sleep(50);
+            foreach (var network in adapter.NetworkReport.AvailableNetworks)
+            {
+                heard++;
+                if (!network.Ssid.StartsWith("DIRECT-", StringComparison.Ordinal)) continue;
+                direct.Add(new Dictionary<string, object> {
+                    {"name", network.Ssid}, {"address", network.Bssid},
+                    {"signal", network.NetworkRssiInDecibelMilliwatts + " dBm"}
+                });
+            }
+        }
+        return new Dictionary<string, object> { {"heard", heard}, {"direct", direct} };
     }
 
     // Under WSL the parent is a Linux process which Windows cannot see; its pipe closes when it ends.

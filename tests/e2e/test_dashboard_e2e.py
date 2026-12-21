@@ -73,6 +73,9 @@ def test_nearby_discovery_test_shows_what_was_heard(page: Page, base_url: str):
         "adapters": [],
         "services": [],
         "radios": [{"name": "WLAN", "kind": "WiFi", "state": "Off"}],
+        "drivers": [],
+        "networks_heard": 3,
+        "direct_networks": [{"name": "DIRECT-ab-Printer", "address": "", "signal": "-50 dBm"}],
         "conclusions": ["The WiFi radio is off. Switch it on in Windows."],
     }
 
@@ -88,6 +91,7 @@ def test_nearby_discovery_test_shows_what_was_heard(page: Page, base_url: str):
     expect(result).to_contain_text("The WiFi radio is off")
     expect(result.get_by_role("cell", name="<img src=x>")).to_be_visible()
     expect(result).to_contain_text("no (not recorded)")
+    expect(result).to_contain_text("DIRECT-ab-Printer")
     expect(page.get_by_role("button", name="Copy report")).to_be_visible()
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

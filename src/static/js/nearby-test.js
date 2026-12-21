@@ -53,10 +53,16 @@
                 data.endpoints.map((/** @type {any} */ row) => [row.name || 'Not advertised', row.source,
                     row.present ? 'yes' : row.remembered ? 'no (paired, not connected)' : 'no (not recorded)', row.manufacturer, row.model, row.address]))
             : element('p', 'No endpoint was heard.'));
+        if (data.direct_networks.length) {
+            output.append(table('Devices running their own Wi-Fi network', ['Network', 'Address', 'Signal'],
+                data.direct_networks.map((/** @type {any} */ n) => [n.name, n.address, n.signal])));
+        }
         const computer = [
             ...data.adapters.map((/** @type {any} */ a) => [`Wi-Fi adapter ${a.name}`, `${a.description}: ${a.status}`]),
             ...data.radios.map((/** @type {any} */ r) => [`${r.kind} radio`, r.state]),
             ...data.services.map((/** @type {any} */ s) => [`Service ${s.name}`, s.status]),
+            ...(data.networks_heard === null ? [] : [['Wi-Fi networks heard', String(data.networks_heard)]]),
+            ...data.drivers.map((/** @type {string} */ line) => ['Driver', line]),
             ...Object.entries(data.events).map(([name, count]) => [`Events from ${name}`, String(count)]),
         ];
         if (computer.length) output.append(table(`This computer (${data.host})`, ['Item', 'State'], computer));

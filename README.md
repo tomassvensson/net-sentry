@@ -687,7 +687,7 @@ does not merge anything.
 
 ### Windows nearby discovery
 
-The **Nearby devices** page has a **Test discovery now** button. It listens for 45 seconds, stores nothing, and lists every endpoint heard (also those a normal scan drops), the Wi-Fi adapter, radio switches and services. The same report is available without the server: `powershell -ExecutionPolicy Bypass -File src\data\windows_nearby.ps1 -Diagnose -ClassicBluetooth`.
+The **Nearby devices** page has a **Test discovery now** button. It listens for 45 seconds, stores nothing, and lists every endpoint heard (also those a normal scan drops), the Wi-Fi adapter, its driver's Wi-Fi Direct support, radio switches, services and `DIRECT-…` networks (which printers often use). The same report is available without the server: `powershell -ExecutionPolicy Bypass -File src\data\windows_nearby.ps1 -Diagnose -ClassicBluetooth`.
 
 Discovery also works when Net Sentry runs in WSL: it starts Windows PowerShell and uses the Windows radios. It does not work in a container without access to PowerShell.
 
