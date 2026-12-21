@@ -1,6 +1,7 @@
 # Advanced CodeQL setup: default setup cannot analyze the Android app, because
-# Kotlin needs a traced build. Default setup must be disabled in the repository
-# settings, or GitHub rejects the results uploaded from here.
+# Kotlin needs a traced build. GitHub rejects uploads from here while default
+# setup is enabled, so results are only listed in the job log until a repository
+# admin disables it and sets the Actions variable CODEQL_UPLOAD to "true".
 name: CodeQL
 
 on:
@@ -49,6 +50,14 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           sh gradlew --no-daemon --no-build-cache compileDebugKotlin
       - name: Analyze
+        id: analyze
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: /language:${{ matrix.language }}
+          upload: ${{ vars.CODEQL_UPLOAD == 'true' && 'always' || 'never' }}
+      - name: List the findings
+        env:
+          RESULTS: ${{ steps.analyze.outputs.sarif-output }}
+        run: |
+          jq -r '.runs[].results[] | .locations[0].physicalLocation as $at
+            | "::warning::\(.ruleId) \($at.artifactLocation.uri):\($at.region.startLine)"' "$RESULTS"/*.sarif
