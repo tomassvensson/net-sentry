@@ -51,7 +51,7 @@
         output.append(data.endpoints.length
             ? table('Heard during the test', ['Name', 'Heard by', 'Confirmed present', 'Manufacturer', 'Model', 'Address'],
                 data.endpoints.map((/** @type {any} */ row) => [row.name || 'Not advertised', row.source,
-                    row.present ? 'yes' : 'no (not recorded)', row.manufacturer, row.model, row.address]))
+                    row.present ? 'yes' : row.remembered ? 'no (paired, not connected)' : 'no (not recorded)', row.manufacturer, row.model, row.address]))
             : element('p', 'No endpoint was heard.'));
         const computer = [
             ...data.adapters.map((/** @type {any} */ a) => [`Wi-Fi adapter ${a.name}`, `${a.description}: ${a.status}`]),

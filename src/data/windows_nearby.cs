@@ -15,7 +15,8 @@ public sealed class NetSentryNearby : IDisposable
     };
     private static readonly string[] Names = { "WCN", "Wi-Fi Direct", "Bluetooth" };
     private static readonly string[] Properties = {
-        "System.Devices.Aep.IsPresent", "System.Devices.Aep.DeviceAddress", "System.Devices.Aep.Manufacturer", "System.Devices.Aep.ModelName"
+        "System.Devices.Aep.IsPresent", "System.Devices.Aep.DeviceAddress", "System.Devices.Aep.Manufacturer", "System.Devices.Aep.ModelName",
+        "System.Devices.Aep.IsConnected"
     };
     private readonly object gate = new object();
     private readonly DeviceWatcher[] watchers;
@@ -137,7 +138,8 @@ public sealed class NetSentryNearby : IDisposable
         sightings[key] = new Dictionary<string, object> {
             {"id", device.Id}, {"source", names[index]}, {"present", present}, {"name", device.Name},
             {"address", Read(device, Properties[1])}, {"manufacturer", Read(device, Properties[2])},
-            {"model", Read(device, Properties[3])}
+            {"model", Read(device, Properties[3])}, {"paired", device.Pairing.IsPaired},
+            {"connected", IsTrue(device, Properties[4])}
         };
     }
 
@@ -202,6 +204,12 @@ public sealed class NetSentryNearby : IDisposable
         });
         thread.IsBackground = true;
         thread.Start();
+    }
+
+    private static bool IsTrue(DeviceInformation d, string key)
+    {
+        object value;
+        return d.Properties.TryGetValue(key, out value) && value is bool && (bool)value;
     }
 
     private static string Read(DeviceInformation d, string key)

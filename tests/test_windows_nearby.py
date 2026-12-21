@@ -198,3 +198,17 @@ def test_linux_without_windows_cannot_run_the_helper():
     ):
         assert not windows_host()
         assert scan_windows_nearby().error == "Windows discovery requires Windows"
+
+
+def test_paired_bluetooth_counts_only_while_connected():
+    capture = NearbyCapture()
+    parse_capture(
+        payload(
+            endpoint(id="away", source="Bluetooth", paired=True, connected=False),
+            endpoint(id="worn", source="Bluetooth", paired=True, connected=True),
+            endpoint(id="new", source="Bluetooth", paired=False, connected=False),
+            endpoint(id="printer", source="Wi-Fi Direct", paired=True, connected=False),
+        ),
+        capture,
+    )
+    assert [row["source"] for row in capture] == ["Bluetooth", "Bluetooth", "Wi-Fi Direct"]

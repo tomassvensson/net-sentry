@@ -123,6 +123,14 @@ def scan_windows_nearby(*, bluetooth_enabled: bool = False) -> NearbyCapture:
     return capture
 
 
+def remembered_only(row: dict[str, Any]) -> bool:
+    """A paired Classic Bluetooth device which is not connected.
+
+    Windows calls these present even when they are far away, so that says nothing.
+    """
+    return row.get("source") == "Bluetooth" and row.get("paired") is True and row.get("connected") is not True
+
+
 def parse_capture(output: str, capture: NearbyCapture) -> None:
     """Validate protocol, presence and bounded display fields before persistence."""
     payload = json.loads(output.lstrip("\ufeff"))
@@ -140,7 +148,7 @@ def parse_capture(output: str, capture: NearbyCapture) -> None:
         capture.error = capture.error or "No Windows discovery protocol could start"
     seen = set()
     for row in payload["devices"][:1000]:
-        if not isinstance(row, dict) or row.get("present") is not True:
+        if not isinstance(row, dict) or row.get("present") is not True or remembered_only(row):
             continue
         source = row.get("source")
         if not isinstance(source, str) or source not in SOURCES:

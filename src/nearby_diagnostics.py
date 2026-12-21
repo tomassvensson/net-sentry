@@ -11,7 +11,7 @@ from threading import Lock
 from typing import Any
 
 from src.linux_nearby import scan_linux_nearby
-from src.windows_nearby import watcher_command, windows_host
+from src.windows_nearby import remembered_only, watcher_command, windows_host
 
 SECONDS = 45
 # The helper compiles its C# part before it starts listening.
@@ -54,7 +54,8 @@ def _windows_report(bluetooth: bool) -> dict[str, Any]:
         "endpoints": [
             {
                 **{key: _text(row.get(key)) for key in ("source", "name", "address", "manufacturer", "model")},
-                "present": row.get("present") is True,
+                "present": row.get("present") is True and not remembered_only(row),
+                "remembered": remembered_only(row),
             }
             for row in _rows(payload, "devices")[:1000]
         ],
@@ -123,6 +124,11 @@ def conclusions(report: dict[str, Any], *, bluetooth: bool) -> list[str]:
         )
     if present:
         found.append(f"{len(present)} endpoint(s) would be recorded by a normal scan.")
+    if any(row.get("remembered") for row in report["endpoints"]):
+        found.append(
+            "Paired Bluetooth devices which are not connected are not counted: Windows calls them present "
+            "even when they are not here."
+        )
     if windows and not bluetooth:
         found.append("Classic Bluetooth was not part of this test.")
     return found
