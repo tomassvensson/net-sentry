@@ -20,8 +20,8 @@ android {
         applicationId 'io.netsentry.mobile'
         minSdk 28
         targetSdk 35
-        versionCode 10
-        versionName '0.10'
+        versionCode 11
+        versionName '0.11'
         buildConfigField 'String', 'DEFAULT_UPDATE_HOST', '""'
     }
     buildTypes {
@@ -36,6 +36,7 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = '17' }
+    testOptions { unitTests { includeAndroidResources = true } }
     signingConfigs {
         debug {
             if (System.getenv('NET_SENTRY_DEBUG_KEY')) {
@@ -65,4 +66,9 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7'
     implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    testImplementation platform('androidx.compose:compose-bom:2025.05.01')
+    testImplementation 'androidx.compose.ui:ui-test-junit4'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
 }

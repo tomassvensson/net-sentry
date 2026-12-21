@@ -1,6 +1,8 @@
 package io.netsentry.mobile
 
-enum class Radio(val title: String) { LAN("LAN"), WIFI("Wi-Fi"), BLE("BLE"), CLASSIC("BT") }
+enum class Radio(val title: Int) {
+    LAN(R.string.tab_lan), WIFI(R.string.tab_wifi), BLE(R.string.tab_ble), CLASSIC(R.string.tab_classic)
+}
 
 data class Reading(
     val address: String, val name: String?, val detail: String,

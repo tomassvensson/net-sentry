@@ -1,16 +1,15 @@
-# Net Sentry for Android 0.10
+# Net Sentry for Android 0.11
 
 An independent Kotlin and Jetpack Compose app for Android 9 and newer. It does not need a Net Sentry server or account. Android network permissions allow local Bonjour discovery and access to the configured gateway. The app does not upload readings.
 
 ## On the phone
 
-Install the debug APK on your test phone. Install 0.10 over 0.2 through 0.9 with the same signing key to keep your saved sightings. Uninstalling clears them.
+Install the debug APK on your test phone. Install 0.11 over 0.2 through 0.10 with the same signing key to keep your saved sightings. Uninstalling clears them.
 
 - Choose **Wi-Fi** and **Scan Wi-Fi**. Allow precise location while using the app and turn on Location. Android may limit scan frequency. Net Sentry only adds results timestamped during the scan. Each address represents a Wi-Fi access point (BSSID). Client stations and raw monitor-mode frames are outside the scope of this scanner.
 - Choose **BLE** to listen for advertisements for 15 seconds. Android 12 and newer use Nearby devices permission. Older Android versions need location. BLE does not require pairing. Some beacons may be filtered. A rotating address can create several rows for one physical device.
 - **BT** starts a separate Bluetooth inquiry only when you tap Scan. Targets usually need to be discoverable. This can temporarily affect Bluetooth audio. Device classes and signal strength depend on what Android reports.
-- **LAN** opens first and runs a 15-second Bonjour (mDNS/DNS-SD) search on Wi-Fi or Ethernet for IPP/IPPS, AirPlay, Cast, SMB, HTTP/HTTPS, RAOP, HomeKit and workstation announcements. Android 13 and newer scope discovery to the active network. Older releases use system-wide discovery. The configured gateway comes from Android routing information and may be unreachable. Advertised ports are unverified. Silent devices and devices behind multicast isolation may be absent.
-- Under **LAN**, choose **Ping local addresses** on a network you manage to find devices that answer ICMP without advertising services. The phone must use a private IPv4 Wi-Fi or Ethernet network with no active VPN. Each foreground run sends one echo request per candidate, skipping the phone, network and broadcast addresses. Larger networks are limited to the phone's /24. Tap **Replied** to isolate current replies. The displayed time is the last successful round trip. Missing replies can reflect filtering, isolation or sleeping devices. When ping cannot start, the app lists the blockers it detects and the IPv4 and IPv6 addresses Android reports on the active network. Android builds that restrict ping sockets may show an error. Stop or leave the app to cancel.
+- **Network** opens first. **Scan my network** pings the addresses of a private IPv4 Wi-Fi or Ethernet network (at most the phone's /24, one echo request each) and collects the gateway and 15 seconds' worth of Bonjour (mDNS/DNS-SD) announcements for IPP/IPPS, AirPlay, Cast, SMB, HTTP/HTTPS, RAOP, HomeKit and workstations. Tap **Replied** to isolate ping replies. When ping cannot run, for example with a VPN, only announced services are listed and the app says so. **Advanced** offers discovery without pinging. Only scan networks you own or have permission to scan.
 - LAN sightings count once per IP per scan. Several services can share a row. One device may have multiple addresses. Names and stars follow the address, even when you change networks or an address is reassigned.
 - Wi-Fi includes channel width. BLE includes advertised service identifiers, connectability and transmit power when available. A company label identifies the advertisement format and may differ from the hardware brand.
 - Tap any result to see first and last sightings, total samples and signal range. For radio readings with signal data, the bar maps −100 to −30 dBm. The line shows the latest 32 samples, oldest first, equally spaced by sample number. Higher values are stronger. A saved row can be offline.
@@ -19,11 +18,19 @@ Install the debug APK on your test phone. Install 0.10 over 0.2 through 0.9 with
 - Wi-Fi results include the band, channel and security type when available. Security labels are inferred from advertised capabilities.
 - **Try demo** uses generated readings. **Exit demo** returns to the saved list. The demo never starts a scan or writes readings to the database.
 
-## Diagnostics in 0.10
+## Guidance, languages and backup
+
+Each tab states what it cannot see. When a scan returns nothing, a card says why and offers the fix, such as turning on Location or opening the Wi-Fi settings. The app explains a permission before Android asks for it. Expert tools and technical details are under **Advanced**.
+
+The app is available in English, German and French. It follows the phone's language, and Android 13 and newer can set it per app. Messages from Android itself and the text saved by device diagnostics are not retranslated.
+
+**Advanced → Export backup** writes every inventory to a JSON file you choose. **Restore backup** merges such a file: newer readings win, and local names and favorites are kept. The file contains device addresses and names, so keep it private.
+
+## Diagnostics
 
 The header shows the running version. Updates displays Android’s last installation time, the last check and up to six observed installations starting with this release. Downloading an APK does not count as installation.
 
-Open the Network button below the tabs to switch named local inventories manually. Default retains earlier data. On Wi-Fi this panel charts channels seen in five minutes. On LAN it lists possible cameras and offers DNS and IPv4 traceroute. Traceroute depends on the system ping command and intermediate devices may not respond.
+Open **Advanced**, then the Network button, to switch named local inventories manually. Default retains earlier data. On Wi-Fi this panel charts channels seen in five minutes. On LAN it lists possible cameras and offers DNS and IPv4 traceroute. Traceroute depends on the system ping command and intermediate devices may not respond.
 
 Expand a saved LAN device and choose Device diagnostics on a network you manage. It offers continuous ping, DNS, NetBIOS, SSDP, read-only SNMP v2c, Wake-on-LAN and TCP connection checks on 13 common ports. Community strings are sent unencrypted and are not saved. Wake requires a known MAC and support from the target. Router and camera findings are clues from observations, not proof of exposure or a complete camera inventory.
 
@@ -31,7 +38,7 @@ On desktop open Network tools. The collector already supports separate database 
 
 ## Identifying devices
 
-After updating, run **Ping local addresses** again. The phone asks the system resolver for hostnames of responding IPs and combines them with Bonjour names, advertised manufacturer and MAC fields, service types and gateway information. Only echo replies count toward the ping result. Tap a row for the identity details. Search also matches vendor, category, hostname and MAC.
+After updating, run **Scan my network** again. The phone asks the system resolver for hostnames of responding IPs and combines them with Bonjour names, advertised manufacturer and MAC fields, service types and gateway information. Only echo replies count toward the ping result. Tap a row for the identity details. Search also matches vendor, category, hostname and MAC.
 
 The Android build uses the desktop category patterns and IEEE prefix table locally. Categories are estimates. Locally administered addresses do not identify a vendor. BLE company data describes the advertising format and a BLE address can change. Generic ping replies contain no MAC or name. If no name is available, the app uses the address with any available vendor or category. The app does not fetch private records from the desktop or read router credentials.
 
@@ -47,7 +54,7 @@ Open **Android APK** in the dashboard on the collector computer. Choose **Create
 
 ## In-app updates
 
-Use the QR download to install 0.10 once if the app has no update checker. On the dashboard computer, open **Android APK** and select **Enable updates**. While enabled, anyone on the allowed LAN can download the APK and its SHA-256 checksum over HTTP on port 8785. This setting persists across service restarts. Stop the QR link and disable updates separately.
+Use the QR download to install the app once if the app has no update checker. On the dashboard computer, open **Android APK** and select **Enable updates**. While enabled, anyone on the allowed LAN can download the APK and its SHA-256 checksum over HTTP on port 8785. This setting persists across service restarts. Stop the QR link and disable updates separately.
 
 For a personal debug build, set `netSentry.updateHost` in the ignored `android/local.properties` to the collector’s private IPv4 address. The debug APK contains this address, so keep that APK private. Release builds and checkouts without this setting have no embedded server. An explicit phone setting, including **Forget dashboard**, overrides the build default.
 
@@ -63,4 +70,4 @@ The build needs Python 3 on PATH (or set PYTHON to the executable) to generate t
 
 On macOS or Linux use sh gradlew testDebugUnitTest assembleDebug. The APK is under build/outputs/apk/debug. Use the same debug key when updating an existing installation. NET_SENTRY_DEBUG_KEY can point to an existing standard Android debug keystore. Keep signing keys outside the repository.
 
-For a hardware smoke test, scan each radio, expand a row, close and reopen the app, and verify that the readings remain. Switch into and out of demo mode and check that the results are unchanged. Test clearing a radio only with disposable data.
+The tests include screen tests in all three languages and database upgrades from older releases, run on the computer with Robolectric. For a hardware smoke test, scan each radio, expand a row, close and reopen the app, and verify that the readings remain. Switch into and out of demo mode and check that the results are unchanged. Test clearing a radio only with disposable data.

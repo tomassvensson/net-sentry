@@ -1,13 +1,14 @@
 package io.netsentry.mobile
 
-enum class SortOrder(val title: String) {
-    SIGNAL("Signal"), RECENT("Last seen"), NAME("Name"), COUNT("Readings")
+enum class SortOrder(val title: Int) {
+    SIGNAL(R.string.sort_signal), RECENT(R.string.sort_recent), NAME(R.string.sort_name), COUNT(R.string.sort_count)
 }
 
 fun Reading.recent(now: Long) = now - last in 0L..300_000L
 
 fun browse(rows: List<Reading>, query: String, favorites: Boolean, recent: Boolean,
-           order: SortOrder, now: Long, radio: Radio = Radio.LAN): List<Reading> {
+           order: SortOrder, now: Long, radio: Radio = Radio.LAN,
+           shown: (String) -> String = { it }): List<Reading> {
     val term = query.trim()
     val addressTerm = term.replace(":", "").replace("-", "")
     val matches = rows.filter { row ->
@@ -17,7 +18,7 @@ fun browse(rows: List<Reading>, query: String, favorites: Boolean, recent: Boole
                 (addressTerm.isNotEmpty() && listOfNotNull(row.address, row.mac).any {
                     it.replace(":", "").contains(addressTerm, true)
                 }) || Directory.identify(row, radio).let {
-                    listOfNotNull(it.vendor, it.category, it.type).any { value -> value.contains(term, true) }
+                    listOfNotNull(it.vendor, it.category, shown(it.category), it.type).any { value -> value.contains(term, true) }
                 })
     }
     return when (order) {
