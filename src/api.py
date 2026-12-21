@@ -160,6 +160,7 @@ from src.web_dependencies import get_db as get_db
 from src.web_port_scan import can_scan
 from src.web_port_scan import web_port_scan as _web_port_scan
 from src.wifi_metadata import load_metadata
+from src.windows_nearby import windows_host
 
 logger = logging.getLogger(__name__)
 
@@ -2593,7 +2594,9 @@ def nearby_devices_page(
         context={
             "devices": devices,
             "latest": latest,
-            "linux_host": platform.system() == "Linux",
+            "windows_host": windows_host(),
+            "linux_host": platform.system() == "Linux" and not windows_host(),
+            "windows_nearby": _notification_config().scan.windows_nearby_enabled,
             "linux_nearby": _notification_config().scan.linux_nearby_enabled,
             "total": total,
             "page": page,

@@ -149,6 +149,20 @@ public sealed class NetSentryNearby : IDisposable
             if (stop != null) { try { stop(); } catch { } }
     }
 
+    // Under WSL the parent is a Linux process which Windows cannot see; its pipe closes when it ends.
+    public static void ExitWhenInputCloses()
+    {
+        var thread = new Thread(() => {
+            var input = Console.OpenStandardInput();
+            var buffer = new byte[64];
+            try { while (input.Read(buffer, 0, buffer.Length) > 0) { } }
+            catch (System.IO.IOException) { /* A broken pipe also means the parent is gone. */ }
+            Environment.Exit(0);
+        });
+        thread.IsBackground = true;
+        thread.Start();
+    }
+
     private static string Read(DeviceInformation d, string key)
     {
         object value;

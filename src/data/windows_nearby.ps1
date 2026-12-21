@@ -1,4 +1,4 @@
-param([switch]$Continuous, [int]$ParentId, [switch]$ClassicBluetooth)
+param([switch]$Continuous, [int]$ParentId, [switch]$ClassicBluetooth, [switch]$ExitOnStdinClose)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -15,6 +15,7 @@ $parameters = New-Object System.CodeDom.Compiler.CompilerParameters
 $parameters.CompilerOptions = (($references | ForEach-Object { '/reference:"' + $_ + '"' }) -join ' ')
 Add-Type -CompilerParameters $parameters -TypeDefinition (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'windows_nearby.cs') -Raw)
 if ($Continuous -and $ParentId) { [NetSentryNearby]::ExitWhenParentStops($ParentId) }
+if ($ExitOnStdinClose) { [NetSentryNearby]::ExitWhenInputCloses() }
 $watcher = [NetSentryNearby]::new($ClassicBluetooth.IsPresent)
 try {
     do {

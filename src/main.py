@@ -87,7 +87,13 @@ from src.web_port_scan import web_port_scan
 from src.whitelist import WhitelistManager
 from src.wifi_metadata import load_metadata, merge_metadata
 from src.wifi_scanner import WifiNetwork, scan_wifi_networks
-from src.windows_nearby import NearbyCapture, scan_windows_nearby, store_nearby_capture, watch_windows_nearby
+from src.windows_nearby import (
+    NearbyCapture,
+    scan_windows_nearby,
+    store_nearby_capture,
+    watch_windows_nearby,
+    windows_host,
+)
 
 # Configure logging — can be overridden by run_scan() or config at startup
 logging.basicConfig(
@@ -500,7 +506,7 @@ def _build_scanner_tasks(
         from src.linux_nearby import scan_linux_nearby
 
         tasks["Nearby Linux"] = functools.partial(scan_linux_nearby, config.scan.linux_nearby_interface)
-    if config.scan.windows_nearby_enabled and not config.scan.continuous and platform.system() == "Windows":
+    if config.scan.windows_nearby_enabled and not config.scan.continuous and windows_host():
         tasks["Nearby Windows"] = functools.partial(
             scan_windows_nearby, bluetooth_enabled=config.scan.bluetooth_enabled
         )
