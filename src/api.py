@@ -121,6 +121,7 @@ from src.models import (
     TrafficHour,
     VisibilityWindow,
 )
+from src.nearby_diagnostics import nearby_test
 from src.nearby_notifications import ANY_DEVICE, create_nearby_test, display_name, is_muted
 from src.notification_channels import (
     CHANNEL_LABELS,
@@ -1328,6 +1329,33 @@ def delete_nearby_notifications(
     session.query(NearbyWatch).filter_by(identity=ANY_DEVICE).delete()
     session.commit()
     return {"watch": None}
+
+
+@v1.get("/nearby/test")
+def nearby_test_status(_user: AuthUser = None) -> dict[str, Any]:
+    """Progress and report of the current or most recent discovery test."""
+    return nearby_test.status()
+
+
+@v1.post("/nearby/test", status_code=202)
+@limiter.limit("10/minute")
+def start_nearby_test(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    bluetooth: Annotated[bool, Query(description="Also listen for Classic Bluetooth (Windows).")] = False,
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    """Listen for nearby devices once and report everything seen. Stores nothing."""
+    if request.scope.get("synthetic_demo"):
+        raise HTTPException(403, "Discovery tests are disabled in the demo.")
+    if not nearby_test.reserve():
+        raise HTTPException(409, "A discovery test is already running.")
+    background_tasks.add_task(
+        nearby_test.run,
+        bluetooth=bluetooth,
+        linux_interface=_notification_config().scan.linux_nearby_interface,
+    )
+    return nearby_test.status()
 
 
 @v1.post("/nearby/notifications/test")
@@ -2597,6 +2625,7 @@ def nearby_devices_page(
             "windows_host": windows_host(),
             "linux_host": platform.system() == "Linux" and not windows_host(),
             "windows_nearby": _notification_config().scan.windows_nearby_enabled,
+            "bluetooth_enabled": _notification_config().scan.bluetooth_enabled,
             "linux_nearby": _notification_config().scan.linux_nearby_enabled,
             "total": total,
             "page": page,

@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using Windows.Devices.Enumeration;
+using Windows.Devices.Radios;
+using Windows.Devices.WiFiDirect;
 using Windows.Foundation;
 
 // Callbacks run on Windows threads, not PowerShell runspaces.
@@ -20,12 +22,34 @@ public sealed class NetSentryNearby : IDisposable
     private readonly Action[] cleanup;
     private readonly Dictionary<string, object> sightings = new Dictionary<string, object>();
     private readonly int[] events;
+    private readonly List<string> names = new List<string>();
+    private readonly List<string> selectors = new List<string>();
+    private readonly bool diagnose;
     private bool closing;
 
-    public NetSentryNearby(bool classicBluetooth)
+    public NetSentryNearby(bool classicBluetooth) : this(classicBluetooth, false) { }
+
+    // diagnose also keeps endpoints which Windows does not confirm present, and adds the selector
+    // of the WiFiDirect API, to tell a fault in our query from nothing advertising.
+    public NetSentryNearby(bool classicBluetooth, bool diagnose)
     {
+        this.diagnose = diagnose;
         // Classic Bluetooth is the last protocol and is only watched when enabled.
-        int count = classicBluetooth ? Names.Length : Names.Length - 1;
+        for (int i = 0; i < (classicBluetooth ? Names.Length : Names.Length - 1); i++)
+        {
+            names.Add(Names[i]);
+            selectors.Add("System.Devices.Aep.ProtocolId:=\"{" + Protocols[i] + "}\"");
+        }
+        if (diagnose)
+        {
+            try
+            {
+                selectors.Add(WiFiDirectDevice.GetDeviceSelector(WiFiDirectDeviceSelectorType.AssociationEndpoint));
+                names.Add("Wi-Fi Direct (second query)");
+            }
+            catch { /* No Wi-Fi Direct capable adapter: the report shows the adapters. */ }
+        }
+        int count = names.Count;
         watchers = new DeviceWatcher[count];
         cleanup = new Action[count];
         events = new int[count];
@@ -60,7 +84,7 @@ public sealed class NetSentryNearby : IDisposable
                 int index = i;
                 var records = new Dictionary<string, DeviceInformation>();
                 var watcher = DeviceInformation.CreateWatcher(
-                    "System.Devices.Aep.ProtocolId:=\"{" + Protocols[i] + "}\"", Properties,
+                    selectors[i], Properties,
                     DeviceInformationKind.AssociationEndpoint);
                 TypedEventHandler<DeviceWatcher, DeviceInformation> added = (s, d) => {
                     lock (gate) {
@@ -106,20 +130,23 @@ public sealed class NetSentryNearby : IDisposable
     private void Observe(int index, DeviceInformation device)
     {
         object present;
-        if (!device.Properties.TryGetValue(Properties[0], out present) || !(present is bool) || !(bool)present) return;
-        string key = Names[index] + device.Id;
+        if (!device.Properties.TryGetValue(Properties[0], out present)) present = null;
+        if (!diagnose && !(present is bool && (bool)present)) return;
+        string key = names[index] + device.Id;
         if (sightings.Count >= 1000 && !sightings.ContainsKey(key)) return;
         sightings[key] = new Dictionary<string, object> {
-            {"id", device.Id}, {"source", Names[index]}, {"present", true}, {"name", device.Name},
+            {"id", device.Id}, {"source", names[index]}, {"present", present}, {"name", device.Name},
             {"address", Read(device, Properties[1])}, {"manufacturer", Read(device, Properties[2])},
             {"model", Read(device, Properties[3])}
         };
     }
 
     // Drain confirmed sightings without dropping an endpoint which left since the previous snapshot.
-    public object NextSnapshot()
+    public object NextSnapshot() { return Snapshot(12); }
+
+    public object Snapshot(int seconds)
     {
-        Thread.Sleep(12000);
+        Thread.Sleep(seconds * 1000);
         int running = 0;
         var errors = new List<string>();
         var callbacks = new Dictionary<string, int>();
@@ -129,8 +156,8 @@ public sealed class NetSentryNearby : IDisposable
             for (int i = 0; i < watchers.Length; i++)
             {
                 if (IsWatching(watchers[i])) running++;
-                else errors.Add(Names[i] + ": watcher stopped or unavailable");
-                callbacks[Names[i]] = events[i];
+                else errors.Add(names[i] + ": watcher stopped or unavailable");
+                callbacks[names[i]] = events[i];
                 events[i] = 0;
             }
             rows.AddRange(sightings.Values);
@@ -147,6 +174,20 @@ public sealed class NetSentryNearby : IDisposable
         lock (gate) { closing = true; }
         foreach (var stop in cleanup)
             if (stop != null) { try { stop(); } catch { } }
+    }
+
+    // Airplane mode or a switched-off radio looks exactly like an empty neighbourhood.
+    public static object Radios()
+    {
+        var rows = new List<object>();
+        var request = Radio.GetRadiosAsync();
+        for (int i = 0; i < 100 && request.Status == AsyncStatus.Started; i++) Thread.Sleep(50);
+        if (request.Status == AsyncStatus.Completed)
+            foreach (var radio in request.GetResults())
+                rows.Add(new Dictionary<string, object> {
+                    {"name", radio.Name}, {"kind", radio.Kind.ToString()}, {"state", radio.State.ToString()}
+                });
+        return rows;
     }
 
     // Under WSL the parent is a Linux process which Windows cannot see; its pipe closes when it ends.

@@ -53,6 +53,46 @@ def test_nearby_discovery_page(page: Page, base_url: str):
     expect(page.locator("#nearby-status")).to_be_visible()
 
 
+@pytest.mark.e2e
+def test_nearby_discovery_test_shows_what_was_heard(page: Page, base_url: str):
+    # The real helper needs Windows radios, so the server's answers are replaced.
+    report = {
+        "host": "Windows",
+        "endpoints": [
+            {
+                "source": "Wi-Fi Direct",
+                "name": "<img src=x>",
+                "present": False,
+                "manufacturer": "",
+                "model": "",
+                "address": "",
+            }
+        ],
+        "events": {"Wi-Fi Direct": 1},
+        "errors": [],
+        "adapters": [],
+        "services": [],
+        "radios": [{"name": "WLAN", "kind": "WiFi", "state": "Off"}],
+        "conclusions": ["The WiFi radio is off. Switch it on in Windows."],
+    }
+
+    def answer(route):
+        started = route.request.method == "POST"
+        body = {"state": "done", "report": report} if started else {"state": "idle"}
+        route.fulfill(status=202 if started else 200, json=body)
+
+    page.route("**/api/v1/nearby/test*", answer)
+    page.goto(f"{base_url}/nearby")
+    page.get_by_role("button", name="Test discovery now").click()
+    result = page.locator("#nearby-test-report")
+    expect(result).to_contain_text("The WiFi radio is off")
+    expect(result.get_by_role("cell", name="<img src=x>")).to_be_visible()
+    expect(result).to_contain_text("no (not recorded)")
+    expect(page.get_by_role("button", name="Copy report")).to_be_visible()
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
 def _chromium_available() -> bool:
     """Return True when the Playwright Chromium binary is installed locally."""
     try:

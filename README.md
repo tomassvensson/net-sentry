@@ -687,6 +687,8 @@ does not merge anything.
 
 ### Windows nearby discovery
 
+The **Nearby devices** page has a **Test discovery now** button. It listens for 45 seconds, stores nothing, and lists every endpoint heard (also those a normal scan drops), the Wi-Fi adapter, radio switches and services. The same report is available without the server: `powershell -ExecutionPolicy Bypass -File src\data\windows_nearby.ps1 -Diagnose -ClassicBluetooth`.
+
 Discovery also works when Net Sentry runs in WSL: it starts Windows PowerShell and uses the Windows radios. It does not work in a container without access to PowerShell.
 
 Enable `scan.windows_nearby_enabled: true` on Windows to watch WCN and Wi-Fi Direct endpoints. Set `scan.bluetooth_enabled: true` to also watch Classic Bluetooth and enable the periodic Classic Bluetooth device-list scan. Classic Bluetooth is off by default. BLE is controlled separately by `scan.ble_enabled`. In continuous mode, the watchers stay open between collection cycles and save sightings and diagnostics about every 12 seconds. A one-off scan listens for 12 seconds. The **Nearby devices** page shows advertised names, manufacturers, models, addresses and first/last sightings when Windows confirms an endpoint is present. Empty reports include Windows event counts to help distinguish silence from events with no confirmed presence.
