@@ -17,6 +17,34 @@
 
 Net Sentry continuously or on-demand scans your wireless and wired environment for devices — WiFi access points, Bluetooth peripherals, ARP-visible hosts, mDNS/SSDP services, and IPv6 neighbours — and persists every *visibility window* (who was visible, when, and how strongly) in a local database.
 
+![Searching the device table for one phone and opening its Wi-Fi, latency and traffic history](docs/images/dashboard-tour.gif)
+
+*All screenshots show the built-in [synthetic demo](examples/synthetic/README.md): the devices, names and measurements are made up.*
+
+---
+
+## Screenshots
+
+**Device table**: every device that was seen, with its vendor, signal, ping loss and open ports.
+
+![The device table](docs/images/dashboard.png)
+
+**One device over time**: access point, signal, link rate, ping time and packet loss.
+
+![Wi-Fi, latency and traffic history of one device](docs/images/device-history.png)
+
+**Internet line and router**, for supported routers.
+
+![Line status, sync rate and measured throughput](docs/images/internet.png)
+
+**Wi-Fi statistics**: which access point and band each device used.
+
+![Wi-Fi clients per access point and band](docs/images/statistics.png)
+
+**Notifications**: turned on for nearby devices and tried with a test message.
+
+![Turning on notifications for nearby devices and receiving a test pop-up](docs/images/nearby-notification.gif)
+
 ---
 
 ## Features
@@ -545,8 +573,13 @@ net-sentry/
 
 ## Demo
 
-> **TODO**: A demo GIF/video (dashboard + new device alert + Grafana panel) will be added here.
-> To record one yourself: start the full Docker stack, open `http://localhost:3000`, and use a tool such as [LICEcap](https://www.cockos.com/licecap/) or [asciinema](https://asciinema.org/) to capture a short clip.
+Try the dashboard with made-up data, without scanning anything:
+
+```bash
+python -m src.demo --output .cache/demo --serve
+```
+
+Then open `http://localhost:8001/`. The output directory must not exist yet.
 
 ---
 
