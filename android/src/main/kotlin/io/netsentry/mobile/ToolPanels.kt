@@ -18,6 +18,7 @@ import java.net.InetAddress
 
 private fun profiles(c: Context) = c.getSharedPreferences("inventories", Context.MODE_PRIVATE)
 private fun profile(c: Context) = profiles(c).getString("active", "Default") ?: "Default"
+fun activeInventory(c: Context) = profile(c)
 fun inventoryFile(name: String) = if (name == "Default") "sentry.db" else "profile-$name.db"
 fun inventoryFile(c: Context) = inventoryFile(profile(c))
 

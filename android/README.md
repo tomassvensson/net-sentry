@@ -1,13 +1,13 @@
-# Net Sentry for Android 0.11
+# Net Sentry for Android 0.12
 
-An independent Kotlin and Jetpack Compose app for Android 9 and newer. It does not need a Net Sentry server or account. Android network permissions allow local Bonjour discovery and access to the configured gateway. The app does not upload readings.
+An independent Kotlin and Jetpack Compose app for Android 16 and newer (phones on older versions cannot install it or update to it). It does not need a Net Sentry server or account. Android network permissions allow local Bonjour discovery and access to the configured gateway. The app does not upload readings.
 
 ## On the phone
 
-Install the debug APK on your test phone. Install 0.11 over 0.2 through 0.10 with the same signing key to keep your saved sightings. Uninstalling clears them.
+Install the debug APK on your test phone. Install 0.12 over 0.2 through 0.11 with the same signing key to keep your saved sightings. Uninstalling clears them.
 
 - Choose **Wi-Fi** and **Scan Wi-Fi**. Allow precise location while using the app and turn on Location. Android may limit scan frequency. Net Sentry only adds results timestamped during the scan. Each address represents a Wi-Fi access point (BSSID). Client stations and raw monitor-mode frames are outside the scope of this scanner.
-- Choose **BLE** to listen for advertisements for 15 seconds. Android 12 and newer use Nearby devices permission. Older Android versions need location. BLE does not require pairing. Some beacons may be filtered. A rotating address can create several rows for one physical device.
+- Choose **BLE** to listen for advertisements for 15 seconds. It uses the Nearby devices permission. BLE does not require pairing. Some beacons may be filtered. A rotating address can create several rows for one physical device.
 - **BT** starts a separate Bluetooth inquiry only when you tap Scan. Targets usually need to be discoverable. This can temporarily affect Bluetooth audio. Device classes and signal strength depend on what Android reports.
 - **Network** opens first. **Scan my network** pings the addresses of a private IPv4 Wi-Fi or Ethernet network (at most the phone's /24, one echo request each) and collects the gateway and 15 seconds' worth of Bonjour (mDNS/DNS-SD) announcements for IPP/IPPS, AirPlay, Cast, SMB, HTTP/HTTPS, RAOP, HomeKit and workstations. Tap **Replied** to isolate ping replies. When ping cannot run, for example with a VPN, only announced services are listed and the app says so. **Advanced** offers discovery without pinging. Only scan networks you own or have permission to scan.
 - LAN sightings count once per IP per scan. Several services can share a row. One device may have multiple addresses. Names and stars follow the address, even when you change networks or an address is reassigned.
@@ -22,9 +22,21 @@ Install the debug APK on your test phone. Install 0.11 over 0.2 through 0.10 wit
 
 Each tab states what it cannot see. When a scan returns nothing, a card says why and offers the fix, such as turning on Location or opening the Wi-Fi settings. The app explains a permission before Android asks for it. Expert tools and technical details are under **Advanced**.
 
-The app is available in English, German and French. It follows the phone's language, and Android 13 and newer can set it per app. Messages from Android itself and the text saved by device diagnostics are not retranslated.
+The app is available in English, German and French. It follows the phone's language, which Android settings can override for this app. It also follows the system's light or dark theme. Messages from Android itself and the text saved by device diagnostics are not retranslated.
 
 **Advanced → Export backup** writes every inventory to a JSON file you choose. **Restore backup** merges such a file: newer readings win, and local names and favorites are kept. The file contains device addresses and names, so keep it private.
+
+## New devices, sharing and tools
+
+A device on the **Network** tab is marked **Not marked as yours** until you mark it as known, one at a time or with **Mark all as known** under **Advanced**. The **Not known** filter shows only those.
+
+**Advanced → Alert me about new devices** checks about every 15 minutes and notifies you of addresses and host names not seen before. It is off by default. It only checks the network you were connected to when you switched it on, recognised by its subnet, gateway, DNS servers and domain. The first check records what is there. It uses ping only, so devices that ignore ping are not reported. Android may delay checks, and a changed IP address without a host name looks like a new device.
+
+**Share list (CSV)** shares the entries currently shown. **Open router sign-in page** opens the gateway in your browser. **Internet speed test** transfers up to 30 MB with speed.cloudflare.com after you start it; Cloudflare sees your public IP address. Add the **Scan network** tile to Android's quick settings to start a scan from there.
+
+## Reporting problems
+
+After a crash or freeze, the next start offers a report. **Advanced → Report a problem** opens the same report at any time. It holds the app and Android version, the phone model, your description and the error, with IP and MAC addresses removed. Nothing is sent until you pick where to share it.
 
 ## Diagnostics
 
@@ -64,7 +76,7 @@ A changed checksum triggers a download to private cache. The app checks the pack
 
 ## Build and test
 
-The build needs Python 3 on PATH (or set PYTHON to the executable) to generate the offline identification asset from ../src/categorizer.py and ../src/data/oui.csv. Open this directory in Android Studio or use the Gradle wrapper with JDK 17 or 21 and Android SDK 35. Set ANDROID_HOME or the sdk.dir property in local.properties. Run from this directory on Windows.
+The build needs Python 3 on PATH (or set PYTHON to the executable) to generate the offline identification asset from ../src/categorizer.py and ../src/data/oui.csv. Open this directory in Android Studio or use the Gradle wrapper with JDK 21 and Android SDK 36. Set ANDROID_HOME or the sdk.dir property in local.properties. Run from this directory on Windows.
 
     .\gradlew.bat testDebugUnitTest assembleDebug
 

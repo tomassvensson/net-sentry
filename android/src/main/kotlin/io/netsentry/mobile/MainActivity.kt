@@ -1,5 +1,9 @@
 package io.netsentry.mobile
 
+import android.Manifest
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -19,6 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -42,16 +47,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.DateFormat
 import java.util.Date
 
-private val Night = Color(0xFF0B1421)
-private val Panel = Color(0xFF162638)
-private val Light = Color(0xFFEAF2FB)
-private val Mist = Color(0xFFA8BBD0)
-private val Mint = Color(0xFF60E0C0)
-private val Sky = Color(0xFF92C7FF)
-
 private class Actions(
     val select: (Radio, Boolean) -> Unit, val clear: () -> Unit, val edit: (String, String?, Boolean) -> Unit,
-    val discover: () -> Unit, val export: () -> Unit, val restore: () -> Unit, val scan: () -> Unit
+    val discover: () -> Unit, val export: () -> Unit, val restore: () -> Unit,
+    val known: (Collection<String>, Boolean) -> Unit, val watch: (Boolean) -> Unit, val router: () -> Unit,
+    val scan: () -> Unit
 )
 
 class MainActivity : ComponentActivity() {
@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
     private val updates by viewModels<Updates>()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handle(intent)
         enableEdgeToEdge()
         setContent {
             val state by scanner.state.collectAsStateWithLifecycle()
@@ -72,25 +73,64 @@ class MainActivity : ComponentActivity() {
                 if (it != null) scanner.importBackup(it)
             }
             var explain by rememberSaveable { mutableStateOf(false) }
-            MaterialTheme(colorScheme = darkColorScheme(primary = Mint, background = Night,
-                surface = Panel, onSurface = Light, onBackground = Light)) {
+            var alerts by remember { mutableStateOf(Watch.enabled(this)) }
+            fun startAlerts() {
+                alerts = Watch.enable(this, activeInventory(this))
+                if (alerts) scanner.setKnown(state.rows.map { it.address }, true)
+                else scanner.notice(R.string.alerts_need_lan)
+            }
+            val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+                if (it) startAlerts() else scanner.notice(R.string.alerts_denied)
+            }
+            NetSentryTheme {
                 val actions = Actions(select = scanner::select, clear = scanner::clear, edit = scanner::personalize,
                     discover = { scanner.discover() }, export = { export.launch("net-sentry-backup.json") },
-                    restore = { restore.launch(arrayOf("application/json", "application/octet-stream")) }) {
+                    restore = { restore.launch(arrayOf("application/json", "application/octet-stream")) },
+                    known = scanner::setKnown,
+                    watch = { on ->
+                        if (!on) {
+                            Watch.disable(this)
+                            alerts = false
+                        } else notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    },
+                    router = { if (!openRouter()) scanner.notice(R.string.router_missing) }) {
                     when {
                         state.seconds > 0 -> scanner.stop()
                         state.demo || scanner.allowed() -> scanner.start()
                         else -> explain = true
                     }
                 }
-                Dashboard(state, updates, actions)
+                Dashboard(state, updates, alerts, actions)
+                CrashPrompt(updates.version.orEmpty())
                 if (explain) Rationale(
-                    location = android.Manifest.permission.ACCESS_FINE_LOCATION in scanner.permissions(),
+                    location = Manifest.permission.ACCESS_FINE_LOCATION in scanner.permissions(),
                     proceed = { explain = false; request.launch(scanner.permissions()) },
                     demo = { explain = false; scanner.select(state.radio, true) },
                     dismiss = { explain = false })
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent) {
+        if (intent.getBooleanExtra(EXTRA_SCAN, false)) scanner.requestScan()
+    }
+
+    /** Opens the gateway's web page, only if it has a private address. */
+    private fun openRouter(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val gateway = cm.getLinkProperties(cm.activeNetwork)?.routes.orEmpty().filter { it.isDefaultRoute }
+            .mapNotNull { it.gateway?.hostAddress }.firstOrNull { privateHost(it) != null } ?: return false
+        return runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://$gateway/"))) }.isSuccess
+    }
+
+    override fun onStart() {
+        super.onStart()
+        scanner.reload()
     }
 
     override fun onStop() {
@@ -101,10 +141,15 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Dashboard(s: Screen, updates: Updates, actions: Actions) {
-    val text = LocalContext.current.resources
+private fun Dashboard(s: Screen, updates: Updates, alerts: Boolean, actions: Actions) {
+    val context = LocalContext.current
+    val text = context.resources
+    val colors = MaterialTheme.colorScheme
+    var report by rememberSaveable { mutableStateOf(false) }
+    var speed by remember { mutableStateOf(false) }
+    var onlyUnknown by rememberSaveable(s.radio) { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    val tint = if (s.radio == Radio.WIFI) Mint else Sky
+    val tint = if (s.radio == Radio.WIFI) colors.primary else colors.secondary
     val scanning = s.seconds > 0
     val lan = s.radio == Radio.LAN
     val count = s.rows.size
@@ -123,16 +168,17 @@ private fun Dashboard(s: Screen, updates: Updates, actions: Actions) {
         }
     }
     var onlyReplies by remember(s.replies == null) { mutableStateOf(false) }
-    val visible = remember(s.rows, onlyReplies, s.replies, query, favorites, recent, order, now, text) {
-        browse(if (onlyReplies) s.rows.filter { s.replies?.contains(it.address) == true } else s.rows, query,
+    val visible = remember(s.rows, onlyReplies, onlyUnknown, s.replies, query, favorites, recent, order, now, text) {
+        val replied = if (onlyReplies) s.rows.filter { s.replies?.contains(it.address) == true } else s.rows
+        browse(if (onlyUnknown) replied.filterNot { it.known } else replied, query,
             favorites, recent, order, now, s.radio, text::category)
     }
-    Column(Modifier.fillMaxSize().background(Night).safeDrawingPadding().padding(horizontal = 16.dp),
+    Column(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         // Wraps rather than squeezes when fonts are large or words are long.
         FlowRow(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
-                Text("Net Sentry ${updates.version}", color = Light, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                Text("Net Sentry ${updates.version}", color = colors.onSurface, fontSize = 19.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.semantics { heading() })
                 Text(stringResource(if (s.demo) R.string.mode_demo else R.string.mode_local),
                     color = tint, letterSpacing = 1.sp, fontSize = 10.sp, fontWeight = FontWeight.Bold)
@@ -144,15 +190,15 @@ private fun Dashboard(s: Screen, updates: Updates, actions: Actions) {
                 }
             }
         }
-        FlowRow(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(4.dp),
+        FlowRow(Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(16.dp)).padding(4.dp),
             horizontalArrangement = Arrangement.SpaceBetween) {
             Radio.entries.forEach { radio ->
                 val chosen = radio == s.radio
                 Button(onClick = { actions.select(radio, s.demo) },
                     modifier = Modifier.semantics { selected = chosen; role = Role.Tab },
                     enabled = !s.busy && !scanning, shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = if (chosen) tint else Panel,
-                        contentColor = if (chosen) Night else Mist),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (chosen) tint else colors.surface,
+                        contentColor = if (chosen) colors.background else colors.onSurfaceVariant),
                     contentPadding = PaddingValues(12.dp, 8.dp)) { Text(stringResource(radio.title)) }
             }
         }
@@ -166,13 +212,13 @@ private fun Dashboard(s: Screen, updates: Updates, actions: Actions) {
                             Radio.WIFI -> R.string.count_wifi
                             Radio.BLE -> R.string.count_ble
                             Radio.CLASSIC -> R.string.count_classic
-                        }, visible.size, count), color = Light, fontWeight = FontWeight.Bold, fontSize = 20.sp,
+                        }, visible.size, count), color = colors.onSurface, fontWeight = FontWeight.Bold, fontSize = 20.sp,
                             modifier = Modifier.semantics { heading() })
                         Text(stringResource(R.string.summary, s.rows.count { it.recent(now) }, s.rows.count { it.favorite }),
-                            color = Mist, fontSize = 13.sp)
+                            color = colors.onSurfaceVariant, fontSize = 13.sp)
                     }
                     if (!s.demo && count > 0) TextButton(onClick = { confirm = true }, enabled = !scanning && !s.busy) {
-                        Text(stringResource(R.string.clear), color = Mist)
+                        Text(stringResource(R.string.clear), color = colors.onSurfaceVariant)
                     }
                 }
                 // Two lines keep the results in view; a tap shows the rest.
@@ -182,22 +228,38 @@ private fun Dashboard(s: Screen, updates: Updates, actions: Actions) {
                     Radio.WIFI -> R.string.limits_wifi
                     Radio.BLE -> R.string.limits_ble
                     Radio.CLASSIC -> R.string.limits_classic
-                }), color = Mist, fontSize = 13.sp, maxLines = if (allLimits) Int.MAX_VALUE else 2,
+                }), color = colors.onSurfaceVariant, fontSize = 13.sp, maxLines = if (allLimits) Int.MAX_VALUE else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clickable(onClickLabel = stringResource(
                         if (allLimits) R.string.hide_details else R.string.show_details)) { allLimits = !allLimits })
                 TextButton(onClick = { advanced = !advanced }) {
                     Text(stringResource(R.string.advanced) + if (advanced) " ▴" else " ▾")
                 }
-                if (advanced) Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).padding(12.dp)) {
+                if (advanced) Column(Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(16.dp)).padding(12.dp)) {
                     if (lan && !s.demo) TextButton(onClick = actions.discover, enabled = !s.busy && !scanning) {
                         Text(stringResource(R.string.discover_only))
                     }
                     ToolsBar(s)
+                    if (lan && !s.demo) {
+                        Row(Modifier.fillMaxWidth().toggleable(alerts, role = Role.Switch, onValueChange = actions.watch),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.alerts_switch), Modifier.weight(1f), color = colors.onSurface)
+                            Switch(alerts, onCheckedChange = null)
+                        }
+                        Text(stringResource(R.string.alerts_note), color = colors.onSurfaceVariant, fontSize = 13.sp)
+                        TextButton(onClick = actions.router) { Text(stringResource(R.string.router_page)) }
+                        TextButton(onClick = { speed = true }) { Text(stringResource(R.string.speed_title)) }
+                    }
+                    if (count > 0) FlowRow {
+                        TextButton(onClick = { shareCsv(context, visible, s.radio) }) { Text(stringResource(R.string.share_csv)) }
+                        if (lan) TextButton(onClick = { actions.known(s.rows.map { it.address }, true) },
+                            enabled = !s.busy && !scanning) { Text(stringResource(R.string.mark_all_known)) }
+                    }
                     UpdateButton(updates)
-                    Text(stringResource(R.string.backup_title), color = Light, fontWeight = FontWeight.Bold,
+                    TextButton(onClick = { report = true }) { Text(stringResource(R.string.report_problem)) }
+                    Text(stringResource(R.string.backup_title), color = colors.onSurface, fontWeight = FontWeight.Bold,
                         modifier = Modifier.semantics { heading() })
-                    Text(stringResource(R.string.backup_note), color = Mist, fontSize = 13.sp)
+                    Text(stringResource(R.string.backup_note), color = colors.onSurfaceVariant, fontSize = 13.sp)
                     FlowRow {
                         TextButton(onClick = actions.export, enabled = !s.busy && !scanning) {
                             Text(stringResource(R.string.backup_export))
@@ -218,6 +280,8 @@ private fun Dashboard(s: Screen, updates: Updates, actions: Actions) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (s.replies != null) FilterChip(selected = onlyReplies, onClick = { onlyReplies = !onlyReplies },
                             label = { Text(stringResource(R.string.filter_replied, s.replies.size)) })
+                        if (lan) FilterChip(selected = onlyUnknown, onClick = { onlyUnknown = !onlyUnknown },
+                            label = { Text(stringResource(R.string.filter_unknown)) })
                         FilterChip(selected = favorites, onClick = { favorites = !favorites },
                             label = { Text(stringResource(R.string.filter_starred)) })
                         FilterChip(selected = recent, onClick = { recent = !recent },
@@ -237,10 +301,10 @@ private fun Dashboard(s: Screen, updates: Updates, actions: Actions) {
                         }
                     }
                     if (visible.isEmpty()) TextButton(onClick = {
-                        query = ""; onlyReplies = false; favorites = false; recent = false
+                        query = ""; onlyReplies = false; onlyUnknown = false; favorites = false; recent = false
                     }) { Text(stringResource(R.string.no_matches)) }
                 }
-                if (s.storageError) Text(stringResource(R.string.storage_error), color = Color(0xFFFFAC91))
+                if (s.storageError) Text(stringResource(R.string.storage_error), color = colors.error)
                 if (count == 0 && !s.busy && s.problem == null) {
                     Canvas(Modifier.fillMaxWidth().height(170.dp)) {
                         val radius = size.minDimension * .43f
@@ -250,22 +314,23 @@ private fun Dashboard(s: Screen, updates: Updates, actions: Actions) {
                         drawCircle(tint, 5.dp.toPx(), center)
                         drawCircle(tint, 4.dp.toPx(), center + Offset(-radius * .4f, radius * .26f))
                     }
-                    Text(stringResource(R.string.empty_title), color = Light, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                    Text(stringResource(R.string.empty_text), color = Mist, modifier = Modifier.padding(top = 6.dp))
+                    Text(stringResource(R.string.empty_title), color = colors.onSurface, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.empty_text), color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                 }
             }
             items(visible, key = { "${s.demo}-${s.radio}-${it.address}" }) { entry ->
                 SignalCard(entry, tint, s.radio, entry.recent(now), !s.demo && !scanning,
                     star = { actions.edit(entry.address, entry.alias, !entry.favorite) },
+                    known = { actions.known(listOf(entry.address), !entry.known) },
                     rename = { editing = entry })
             }
         }
         if (scanning) LinearProgressIndicator(progress = { if (s.pingTotal > 0) s.pingDone.toFloat() / s.pingTotal else (15 - s.seconds) / 15f },
             modifier = Modifier.fillMaxWidth(), color = tint)
-        Text(s.message(text), color = Mist, fontSize = 13.sp, modifier = Modifier.heightIn(max = 96.dp)
+        Text(s.message(text), color = colors.onSurfaceVariant, fontSize = 13.sp, modifier = Modifier.heightIn(max = 96.dp)
             .verticalScroll(rememberScrollState()).padding(vertical = 8.dp))
         Button(onClick = actions.scan, enabled = !s.busy, colors = ButtonDefaults.buttonColors(
-            containerColor = tint, contentColor = Night), shape = RoundedCornerShape(16.dp),
+            containerColor = tint, contentColor = colors.background), shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).heightIn(min = 52.dp)) {
             Text(when {
                 s.pingTotal > 0 -> stringResource(R.string.stop_ping, s.pingDone, s.pingTotal)
@@ -280,6 +345,8 @@ private fun Dashboard(s: Screen, updates: Updates, actions: Actions) {
             }, fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
     }
+    if (report) ReportDialog(updates.version.orEmpty(), null) { report = false }
+    if (speed) SpeedDialog { speed = false }
     editing?.let { row ->
         var alias by remember(row.address) { mutableStateOf(row.alias.orEmpty()) }
         AlertDialog(onDismissRequest = { editing = null }, title = { Text(stringResource(R.string.name_title)) },
@@ -307,7 +374,8 @@ private fun Dashboard(s: Screen, updates: Updates, actions: Actions) {
 private fun date(time: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date(time))
 
 @Composable
-private fun SignalCard(row: Reading, tint: Color, radio: Radio, recent: Boolean, tools: Boolean, star: () -> Unit, rename: () -> Unit) {
+private fun SignalCard(row: Reading, tint: Color, radio: Radio, recent: Boolean, tools: Boolean, star: () -> Unit,
+                       known: () -> Unit, rename: () -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var advanced by rememberSaveable { mutableStateOf(false) }
     val identity = remember(row, radio) { Directory.identify(row, radio) }
@@ -315,27 +383,29 @@ private fun SignalCard(row: Reading, tint: Color, radio: Radio, recent: Boolean,
     val title = text.title(identity)
     val unknown = stringResource(R.string.unknown)
     val favorite = stringResource(if (row.favorite) R.string.star_remove else R.string.star_add)
-    Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp))
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(colors.surface, RoundedCornerShape(16.dp))
         .clickable(onClickLabel = stringResource(if (expanded) R.string.hide_details else R.string.show_details)) {
             expanded = !expanded
         }.padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = star, modifier = Modifier.semantics { contentDescription = favorite }) {
-                Text(if (row.favorite) "★" else "☆", color = if (row.favorite) Color(0xFFFFCD66) else Mist, fontSize = 24.sp,
+                Text(if (row.favorite) "★" else "☆", color = if (row.favorite) colors.tertiary else colors.onSurfaceVariant, fontSize = 24.sp,
                     modifier = Modifier.clearAndSetSemantics {})
             }
             // Decorative: the category is also written out below.
             Text(deviceIcon(identity.category, radio), fontSize = 17.sp,
                 modifier = Modifier.padding(end = 6.dp).clearAndSetSemantics {})
             Text(title, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                color = Light, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                color = colors.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
             row.signal?.let { Text("  $it dBm", color = tint, fontWeight = FontWeight.Bold) }
         }
         val summary = listOfNotNull(identity.category.takeUnless { it == "Unknown" }?.let(text::category), identity.vendor)
             .filterNot { title.startsWith(it) }.joinToString("  ·  ")
         if (summary.isNotEmpty()) Text(summary, color = tint, fontSize = 13.sp)
+        if (radio == Radio.LAN && !row.known) Text(stringResource(R.string.badge_new), color = colors.tertiary, fontSize = 12.sp)
         val address = row.address.takeUnless { title == it && it.length <= 16 }
-        Text(listOfNotNull(text.detail(row.detail), address).joinToString("  ·  "), color = Mist, fontSize = 12.sp)
+        Text(listOfNotNull(text.detail(row.detail), address).joinToString("  ·  "), color = colors.onSurfaceVariant, fontSize = 12.sp)
         val signal = row.signal
         if (signal != null) {
             val graph = stringResource(R.string.signal_graph, signal, row.history.min(), row.history.max())
@@ -343,7 +413,7 @@ private fun SignalCard(row: Reading, tint: Color, radio: Radio, recent: Boolean,
                 val w = size.width
                 val h = size.height
                 val bar = w * .44f
-                drawLine(Night, Offset(0f,h/2), Offset(bar,h/2), 6.dp.toPx(), StrokeCap.Round)
+                drawLine(colors.background, Offset(0f,h/2), Offset(bar,h/2), 6.dp.toPx(), StrokeCap.Round)
                 drawLine(tint, Offset(0f,h/2), Offset(bar * strength(signal),h/2), 6.dp.toPx(), StrokeCap.Round)
                 var last: Offset? = null
                 row.history.forEachIndexed { index, dbm ->
@@ -356,13 +426,16 @@ private fun SignalCard(row: Reading, tint: Color, radio: Radio, recent: Boolean,
             }
         }
         Text(stringResource(if (recent) R.string.recent else R.string.history) + "  ·  ${date(row.last)}", fontSize = 12.sp,
-            color = if (recent) tint else Mist)
+            color = if (recent) tint else colors.onSurfaceVariant)
         if (expanded) {
-            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Mist.copy(alpha = .2f))
+            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = colors.onSurfaceVariant.copy(alpha = .2f))
+            if (radio == Radio.LAN) TextButton(onClick = known) {
+                Text(stringResource(if (row.known) R.string.unmark_known else R.string.mark_known))
+            }
             TextButton(onClick = rename) { Text(stringResource(if (row.alias == null) R.string.name_add else R.string.name_edit)) }
-            Text(stringResource(R.string.field_name, row.alias ?: row.name ?: row.hostname ?: unknown), color = Light)
-            if (row.alias != null && row.name != null) Text(stringResource(R.string.advertised_as, row.name), color = Mist)
-            Text(stringResource(R.string.field_category, text.category(identity.category)), color = Light)
+            Text(stringResource(R.string.field_name, row.alias ?: row.name ?: row.hostname ?: unknown), color = colors.onSurface)
+            if (row.alias != null && row.name != null) Text(stringResource(R.string.advertised_as, row.name), color = colors.onSurfaceVariant)
+            Text(stringResource(R.string.field_category, text.category(identity.category)), color = colors.onSurface)
             val source = when (identity.vendorSource) {
                 "Bonjour" -> R.string.source_bonjour
                 "advertisement format" -> R.string.source_advert
@@ -370,9 +443,9 @@ private fun SignalCard(row: Reading, tint: Color, radio: Radio, recent: Boolean,
                 else -> R.string.source_ieee
             }
             Text(stringResource(R.string.field_vendor,
-                identity.vendor?.let { "$it (${stringResource(source)})" } ?: unknown), color = Light)
-            if (radio == Radio.LAN) Text(stringResource(R.string.field_ip, row.address), color = Light)
-            Text(stringResource(R.string.first_seen, date(row.first)), fontSize = 13.sp, color = Light)
+                identity.vendor?.let { "$it (${stringResource(source)})" } ?: unknown), color = colors.onSurface)
+            if (radio == Radio.LAN) Text(stringResource(R.string.field_ip, row.address), color = colors.onSurface)
+            Text(stringResource(R.string.first_seen, date(row.first)), fontSize = 13.sp, color = colors.onSurface)
             TextButton(onClick = { advanced = !advanced }) {
                 Text(stringResource(R.string.advanced) + if (advanced) " ▴" else " ▾")
             }
@@ -383,19 +456,19 @@ private fun SignalCard(row: Reading, tint: Color, radio: Radio, recent: Boolean,
                     Radio.WIFI -> R.string.type_wifi
                     Radio.BLE -> R.string.type_ble
                     Radio.CLASSIC -> R.string.type_classic
-                })), color = Light)
-                row.hostname?.let { Text(stringResource(R.string.field_hostname, it), color = Mist) }
+                })), color = colors.onSurface)
+                row.hostname?.let { Text(stringResource(R.string.field_hostname, it), color = colors.onSurfaceVariant) }
                 val platform = Regex("(?i)Android|Windows|Linux|Darwin|macOS|iOS|FreeBSD|OpenWrt|RouterOS")
                     .find(row.detail)?.value
-                if (platform != null) Text(stringResource(R.string.field_platform, platform), color = Light)
-                Text(stringResource(R.string.field_mac, identity.mac ?: stringResource(R.string.unavailable)), color = Light)
+                if (platform != null) Text(stringResource(R.string.field_platform, platform), color = colors.onSurface)
+                Text(stringResource(R.string.field_mac, identity.mac ?: stringResource(R.string.unavailable)), color = colors.onSurface)
                 if (identity.mac == null && radio == Radio.LAN)
-                    Text(stringResource(R.string.mac_hint), color = Mist, fontSize = 12.sp)
-                if (radio == Radio.BLE) Text(stringResource(R.string.ble_hint), color = Mist, fontSize = 12.sp)
-                if (signal == null) Text(stringResource(R.string.sightings, row.count), color = Mist)
+                    Text(stringResource(R.string.mac_hint), color = colors.onSurfaceVariant, fontSize = 12.sp)
+                if (radio == Radio.BLE) Text(stringResource(R.string.ble_hint), color = colors.onSurfaceVariant, fontSize = 12.sp)
+                if (signal == null) Text(stringResource(R.string.sightings, row.count), color = colors.onSurfaceVariant)
                 else {
-                    Text(stringResource(R.string.readings_plotted, row.count, row.history.size), color = Mist, fontSize = 13.sp)
-                    Text(stringResource(R.string.range, row.history.min(), row.history.max()), color = Mist, fontSize = 13.sp)
+                    Text(stringResource(R.string.readings_plotted, row.count, row.history.size), color = colors.onSurfaceVariant, fontSize = 13.sp)
+                    Text(stringResource(R.string.range, row.history.min(), row.history.max()), color = colors.onSurfaceVariant, fontSize = 13.sp)
                 }
             }
         }

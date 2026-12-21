@@ -109,7 +109,6 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun fetch(address: String): String? {
         val cm = app.getSystemService(ConnectivityManager::class.java)
         val network = cm.activeNetwork ?: throw UserError(ui(R.string.net_none))

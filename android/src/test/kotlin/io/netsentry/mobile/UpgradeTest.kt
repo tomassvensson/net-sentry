@@ -11,7 +11,7 @@ import org.robolectric.annotation.Config
 
 /** An update must keep what older releases saved. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [36])
 class UpgradeTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
@@ -32,6 +32,13 @@ class UpgradeTest {
         assertEquals("Tag", row.name)
         assertEquals(listOf(-60, -50), row.history)
         assertFalse(row.favorite)
+    }
+
+    @Test fun fromTheThirdSchemaAddsKnown() {
+        val row = upgrade(3, ", alias TEXT, favorite INTEGER NOT NULL DEFAULT 0, mac TEXT, vendor_hint TEXT, hostname TEXT",
+            ",'Keys',1,NULL,NULL,'keys.local'")
+        assertEquals("keys.local", row.hostname)
+        assertFalse(row.known)
     }
 
     @Test fun fromTheSecondSchemaKeepsNamesAndStars() {

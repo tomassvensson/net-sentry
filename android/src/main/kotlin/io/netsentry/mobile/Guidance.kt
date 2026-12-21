@@ -3,7 +3,6 @@ package io.netsentry.mobile
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -11,7 +10,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -42,7 +40,7 @@ enum class Problem(val title: Int, val text: Int, val fix: Int?) {
     fun settings(context: Context): Intent? = when (this) {
         PERMISSION -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
         LOCATION -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-        WIFI, LAN -> if (Build.VERSION.SDK_INT >= 29) Intent(Settings.Panel.ACTION_WIFI) else Intent(Settings.ACTION_WIFI_SETTINGS)
+        WIFI, LAN -> Intent(Settings.Panel.ACTION_WIFI)
         BLUETOOTH -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
         PING -> Intent(Settings.ACTION_WIRELESS_SETTINGS)
         THROTTLED, NOTHING -> null
@@ -52,10 +50,10 @@ enum class Problem(val title: Int, val text: Int, val fix: Int?) {
 @Composable
 fun ProblemCard(problem: Problem, radio: Radio, retry: () -> Unit) {
     val context = LocalContext.current
-    Column(Modifier.fillMaxWidth().background(Color(0xFF3A2D1C), RoundedCornerShape(16.dp)).padding(16.dp)
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(16.dp)).padding(16.dp)
         .semantics { liveRegion = LiveRegionMode.Polite }) {
-        Text(stringResource(problem.title), fontWeight = FontWeight.Bold, color = Color(0xFFFFCD66))
-        Text(stringResource(problem.explanation(radio)), color = Color(0xFFEAF2FB))
+        Text(stringResource(problem.title), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.tertiary)
+        Text(stringResource(problem.explanation(radio)), color = MaterialTheme.colorScheme.onTertiaryContainer)
         problem.fix?.let { label ->
             Button(onClick = {
                 val intent = problem.settings(context)

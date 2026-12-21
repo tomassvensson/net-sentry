@@ -52,6 +52,7 @@ class Scanner(private val app: Application) : AndroidViewModel(app) {
     private var lan: Lan? = null
     private var classic: BluetoothAdapter? = null
     private var started = 0L
+    private var scanWhenLoaded = false
     private val current get() = ui.value.radio
 
     init {
@@ -62,9 +63,44 @@ class Scanner(private val app: Application) : AndroidViewModel(app) {
                 result.getOrNull()?.let { saved.putAll(it) }
                 ui.update { it.copy(busy = false, storageError = result.isFailure) }
                 select(Radio.LAN, false)
+                if (scanWhenLoaded) requestScan()
             }
         }
     }
+
+    /** Scan the network as soon as the saved list is there, for the quick settings tile. */
+    fun requestScan() {
+        scanWhenLoaded = ui.value.busy
+        if (scanWhenLoaded || ui.value.seconds > 0) return
+        select(Radio.LAN, false)
+        start()
+    }
+
+    /** Picks up what a background check saved while the app was not in front. */
+    fun reload() {
+        if (ui.value.busy || ui.value.seconds > 0 || ui.value.demo) return
+        worker.execute {
+            val result = runCatching { db.load(Radio.LAN) }.getOrNull() ?: return@execute
+            main.post {
+                if (ui.value.seconds > 0) return@post
+                saved[Radio.LAN] = result
+                if (current == Radio.LAN && !ui.value.demo) ui.update { it.copy(rows = result.sorted()) }
+            }
+        }
+    }
+
+    fun setKnown(addresses: Collection<String>, known: Boolean) {
+        val radio = current
+        val simulated = ui.value.demo
+        val list = if (simulated) Readings(ui.value.rows) else saved.getValue(radio)
+        val edited = addresses.mapNotNull { list.setKnown(it, known) }
+        ui.update { it.copy(rows = list.sorted()) }
+        if (!simulated) worker.execute {
+            if (runCatching { db.save(radio, edited) }.isFailure) ui.update { it.copy(storageError = true) }
+        }
+    }
+
+    fun notice(id: Int) = ui.update { it.copy(message = ui(id)) }
 
     fun select(radio: Radio, simulated: Boolean) {
         stop()
@@ -112,8 +148,8 @@ class Scanner(private val app: Application) : AndroidViewModel(app) {
 
     fun permissions(): Array<String> =
         if (current == Radio.LAN) emptyArray()
-        else if (current != Radio.WIFI && Build.VERSION.SDK_INT >= 31) arrayOf(BLUETOOTH_SCAN, BLUETOOTH_CONNECT)
-        else arrayOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION)
+        else if (current == Radio.WIFI) arrayOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION)
+        else arrayOf(BLUETOOTH_SCAN, BLUETOOTH_CONNECT)
 
     fun allowed() = permissions().all { app.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
@@ -189,8 +225,7 @@ class Scanner(private val app: Application) : AndroidViewModel(app) {
             }
         }
         val filter = IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION)
-        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(listener, filter, Context.RECEIVER_NOT_EXPORTED)
-        else app.registerReceiver(listener, filter)
+        app.registerReceiver(listener, filter, Context.RECEIVER_NOT_EXPORTED)
         receiver = listener
         if (!manager.startScan()) stop(problem = Problem.THROTTLED)
     }
@@ -336,8 +371,7 @@ class Scanner(private val app: Application) : AndroidViewModel(app) {
             }
         }
         val filter = IntentFilter(BluetoothDevice.ACTION_FOUND)
-        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(listener, filter, Context.RECEIVER_EXPORTED)
-        else app.registerReceiver(listener, filter)
+        app.registerReceiver(listener, filter, Context.RECEIVER_EXPORTED)
         receiver = listener
         if (!adapter.startDiscovery()) return stop(problem = Problem.BLUETOOTH)
         classic = adapter

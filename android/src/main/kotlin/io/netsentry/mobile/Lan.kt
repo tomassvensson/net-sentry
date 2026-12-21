@@ -3,11 +3,10 @@ package io.netsentry.mobile
 import android.net.Network
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 
-/** One foreground session. Older Android releases only resolve one service at a time. */
+/** One foreground session, resolving one service at a time. */
 @Suppress("DEPRECATION")
 class Lan(private val manager: NsdManager, private val network: Network,
           private val found: (String, ServiceHints, String) -> Unit) {
@@ -44,10 +43,8 @@ class Lan(private val manager: NsdManager, private val network: Network,
             }
             try {
                 val service = "_$type._tcp."
-                if (Build.VERSION.SDK_INT >= 33)
-                    manager.discoverServices(service, NsdManager.PROTOCOL_DNS_SD, network,
-                        { task -> main.post(task) }, listener)
-                else manager.discoverServices(service, NsdManager.PROTOCOL_DNS_SD, listener)
+                manager.discoverServices(service, NsdManager.PROTOCOL_DNS_SD, network,
+                    { task -> main.post(task) }, listener)
                 listeners.add(listener)
             } catch (_: RuntimeException) { failures++ }
         }

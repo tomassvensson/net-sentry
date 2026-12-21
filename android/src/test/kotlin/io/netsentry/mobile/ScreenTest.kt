@@ -14,7 +14,7 @@ import java.util.Locale
 
 /** Drives the real activity in each language, without radios. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w360dp-h740dp")
+@Config(sdk = [36], qualifiers = "w360dp-h740dp")
 class ScreenTest {
     @get:Rule val app = createAndroidComposeRule<MainActivity>()
 

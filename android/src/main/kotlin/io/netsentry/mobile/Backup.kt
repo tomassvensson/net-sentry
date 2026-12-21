@@ -14,7 +14,8 @@ fun encodeBackup(inventories: Inventories): String = JSONObject().put("format", 
                 .put("radio", radio.name).put("address", row.address).putOpt("name", row.name)
                 .put("detail", row.detail).put("first", row.first).put("last", row.last).put("count", row.count)
                 .put("history", JSONArray(row.history)).putOpt("alias", row.alias).put("favorite", row.favorite)
-                .putOpt("mac", row.mac).putOpt("vendor", row.vendorHint).putOpt("hostname", row.hostname))
+                .putOpt("mac", row.mac).putOpt("vendor", row.vendorHint).putOpt("hostname", row.hostname)
+                .put("known", row.known))
         })
     }).toString()
 
@@ -34,7 +35,7 @@ fun decodeBackup(text: String): Inventories {
                 row.getLong("first"), row.getLong("last"), row.getLong("count"),
                 List(history.length()) { history.getInt(it) }.filter { it in -127..-1 }.takeLast(32),
                 optional("alias")?.take(64), row.getBoolean("favorite"), optional("mac"), optional("vendor"),
-                optional("hostname"))
+                optional("hostname"), row.optBoolean("known"))
             require(reading.address.isNotBlank() && reading.address.length <= 100 && reading.first > 0 &&
                 reading.last >= reading.first && reading.count > 0) { "Bad entry" }
             Radio.valueOf(row.getString("radio")) to reading
@@ -50,6 +51,6 @@ fun merge(current: Reading?, restored: Reading): Reading {
     return newer.copy(
         name = newer.name ?: older.name, first = minOf(current.first, restored.first),
         count = maxOf(current.count, restored.count), alias = current.alias ?: restored.alias,
-        favorite = current.favorite || restored.favorite, mac = newer.mac ?: older.mac,
+        known = current.known || restored.known, favorite = current.favorite || restored.favorite, mac = newer.mac ?: older.mac,
         vendorHint = newer.vendorHint ?: older.vendorHint, hostname = newer.hostname ?: older.hostname)
 }
