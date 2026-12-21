@@ -55,8 +55,9 @@ The following are **out of scope**:
 
 ## Security Measures in Place
 
-- **SAST:** Medium/high Bandit findings fail CI.
-- **Dependency scanning:** Dependabot, blocking `pip-audit`, and Trivy.
+- **SAST:** CI reports medium/high Bandit findings without failing the run.
+- **Dependency scanning:** Dependabot, plus `pip-audit` and Trivy, which report
+  without failing CI.
 - **Reproducible dependencies:** A universal `uv.lock` is checked in CI and
   consumed by CI and the production image without re-resolution.
 - **Container scanning:** Trivy Docker image scan in CI.
