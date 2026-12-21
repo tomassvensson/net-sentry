@@ -43,7 +43,8 @@ jobs:
       - name: Unit tests and debug build
         working-directory: android
         run: |
-          export JAVA_HOME="$JAVA_HOME_17_X64"
+          # Robolectric needs Java 21 to run Android 16.
+          export JAVA_HOME="$JAVA_HOME_21_X64"
           sh gradlew --no-daemon testDebugUnitTest assembleDebug lintDebug
 
   lint:
