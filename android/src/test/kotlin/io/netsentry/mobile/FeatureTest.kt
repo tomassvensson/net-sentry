@@ -50,6 +50,7 @@ class FeatureTest {
         assertEquals("Foo::bar at Ping.kt:58)", scrub("Foo::bar at Ping.kt:58)"))
         val report = problemReport("0.12", "16", "Maker Model", "Scanning 10.0.0.1", null)
         assertFalse("10.0.0.1" in report)
+        assertTrue("Where: LAN: no matches" in problemReport("0.12", "16", "Maker Model", "", null, "LAN: no matches"))
     }
 
     @Test fun csvQuotesAndDefusesFormulas() {

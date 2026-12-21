@@ -44,7 +44,7 @@
             <td><a href="/nearby/{{ d.identity }}">{{ d.name or 'Not advertised' }}</a></td><td>{{ d.source }}</td><td>{{ d.manufacturer or 'Not advertised' }}</td><td>{{ d.model or 'Not advertised' }}</td><td>{{ d.address or 'Not supplied' }}</td>
             <td class="time">{{ d.first_seen|local_time }}</td><td class="time">{{ d.last_seen|local_time }}</td><td class="number">{{ d.scan_count }}</td>
             <td class="time"><a class="notify-mode" href="/nearby/{{ d.identity }}">{% set mode = modes.get(d.identity, 'default') %}{% if mode == 'own' %}🔔 Own settings{% elif mode == 'never' %}🔕 Never{% else %}Default ({{ 'on' if watch else 'off' }}){% endif %}</a></td>
-        </tr>{% else %}<tr><td colspan="9">No present endpoints recorded yet. Phones may hide their names or not be discoverable.</td></tr>{% endfor %}</tbody>
+        </tr>{% else %}<tr><td colspan="9">No present endpoints recorded yet. Phones may hide their names or not be discoverable. <button type="button" class="report-link" data-report="Nearby: nothing recorded">Didn’t find what you were looking for?</button></td></tr>{% endfor %}</tbody>
     </table></div>
     <nav aria-label="Pagination">{% if page > 1 %}<a href="/nearby?page={{ page - 1 }}">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page < pages %}<a href="/nearby?page={{ page + 1 }}">Next</a>{% endif %}</nav>
 </main>

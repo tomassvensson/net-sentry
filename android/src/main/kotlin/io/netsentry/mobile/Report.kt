@@ -55,8 +55,9 @@ private val addresses = Regex(
 /** Removes IP and MAC addresses. Line numbers such as `File.kt:12` are not addresses. */
 fun scrub(text: String) = addresses.replace(text, "[address]")
 
-fun problemReport(version: String, android: String, model: String, description: String, crash: String?) =
-    listOfNotNull("Net Sentry $version", "Android $android", model,
+fun problemReport(version: String, android: String, model: String, description: String, crash: String?,
+                  where: String? = null) =
+    listOfNotNull("Net Sentry $version", "Android $android", model, where?.let { "Where: $it" },
         description.trim().takeIf { it.isNotEmpty() }?.let { "\nWhat I was doing:\n${scrub(it)}" },
         crash?.let { "\nError:\n$it" }).joinToString("\n")
 
@@ -68,10 +69,10 @@ class NetSentryApp : Application() {
 }
 
 @Composable
-fun ReportDialog(version: String, crash: String?, close: () -> Unit) {
+fun ReportDialog(version: String, crash: String?, where: String? = null, close: () -> Unit) {
     val context = LocalContext.current
     var description by rememberSaveable { mutableStateOf("") }
-    val report = problemReport(version, Build.VERSION.RELEASE, "${Build.MANUFACTURER} ${Build.MODEL}", description, crash)
+    val report = problemReport(version, Build.VERSION.RELEASE, "${Build.MANUFACTURER} ${Build.MODEL}", description, crash, where)
     AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.report_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -103,7 +104,7 @@ fun CrashPrompt(version: String) {
         Crashes.dismiss(context)
         crash = null
     }
-    if (review) ReportDialog(version, found, ::done)
+    if (review) ReportDialog(version, found, close = ::done)
     else AlertDialog(onDismissRequest = ::done, title = { Text(stringResource(R.string.crash_title)) },
         text = { Text(stringResource(R.string.crash_text)) },
         confirmButton = { Button(onClick = { review = true }) { Text(stringResource(R.string.crash_review)) } },

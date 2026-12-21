@@ -57,6 +57,15 @@ class ScreenTest {
         app.onNodeWithText(text(R.string.try_demo)).assertIsDisplayed()
     }
 
+    @Test fun offersAReportWhenNothingMatches() {
+        awaitLoaded()
+        app.onNodeWithText(text(R.string.try_demo)).performClick()
+        app.onNode(hasSetTextAction()).performTextInput("no such device")
+        app.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text(R.string.missing_link)))
+        // The dialog is not opened: under Robolectric a text field in a dialog never settles.
+        app.onNodeWithText(text(R.string.missing_link)).assertHasClickAction()
+    }
+
     @Test fun translatesStoredDetails() {
         val german = Configuration(app.activity.resources.configuration).apply { setLocale(Locale.GERMANY) }
         val text = app.activity.createConfigurationContext(german).resources

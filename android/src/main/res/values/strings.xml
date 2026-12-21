@@ -302,4 +302,5 @@
     <string name="speed_result">Download %1$s Mbit/s · Upload %2$s Mbit/s · Delay %3$d ms</string>
     <string name="speed_failed">The speed test failed. Check the internet connection.</string>
     <string name="tile_label">Scan network</string>
+    <string name="missing_link">Didn’t find what you were looking for?</string>
 </resources>

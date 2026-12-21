@@ -1,7 +1,10 @@
 {# Inlined so nothing blocks the first paint; the theme must apply before it to avoid a flash. #}
 <style>{{ static_text('css/nav.css') }}
-{{ static_text('css/notifications.css') }}</style>
+{{ static_text('css/notifications.css') }}
+{{ static_text('css/report.css') }}</style>
+<meta name="net-sentry-version" content="{{ app_version }}">
 <script nonce="{{ request.state.csp_nonce }}">{{ static_text('js/theme.js') }}</script>
+<script src="/static/js/report.js"></script>
 <script src="/static/js/dom.js" defer></script>
 <script src="/static/js/port-mode.js" defer></script>
 <script src="/static/js/shortcuts.js" defer></script>

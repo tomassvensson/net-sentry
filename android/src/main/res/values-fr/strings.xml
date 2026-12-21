@@ -301,4 +301,5 @@
     <string name="speed_result">Réception %1$s Mbit/s · Envoi %2$s Mbit/s · Délai %3$d ms</string>
     <string name="speed_failed">Le test a échoué. Vérifiez la connexion Internet.</string>
     <string name="tile_label">Analyser le réseau</string>
+    <string name="missing_link">Vous n’avez pas trouvé ce que vous cherchiez ?</string>
 </resources>

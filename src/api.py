@@ -585,6 +585,7 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+templates.env.globals["app_version"] = app.version
 
 # Register rate-limit exceeded handler
 app.state.limiter = limiter

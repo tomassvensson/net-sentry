@@ -2314,3 +2314,31 @@ def test_radio_charts_follow_capture_page(page: Page, base_url: str):
     finally:
         with get_session(_engine) as session:
             session.query(RadioCapture).filter_by(interface="demo-radio").delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_problem_report_is_shown_and_sent_only_on_request(page: Page, base_url: str) -> None:
+    outside: list[str] = []
+    page.on("request", lambda request: None if request.url.startswith(base_url) else outside.append(request.url))
+    page.goto(base_url + "/?q=no-such-device-anywhere")
+    page.evaluate("setTimeout(() => { throw new Error('boom for 192.168.1.20 and AA:BB:CC:DD:EE:FF') }, 0)")
+    page.evaluate("window.NetSentryReport.record('failed GET /devices/AA:BB:CC:DD:EE:FF?q=secret')")
+    page.get_by_role("button", name="Didn’t find what you were looking for?").click()
+    dialog = page.locator("dialog.report-dialog")
+    report = dialog.locator("pre")
+    expect(report).to_contain_text("Where: Device list: nothing to show")
+    expect(report).to_contain_text("boom for [address] and [address]")
+    expect(report).to_contain_text("/devices/[id]")
+    for private in ("192.168.1.20", "AA:BB:CC", "secret", "no-such-device"):
+        expect(report).not_to_contain_text(private)
+    dialog.locator("textarea").fill("Find my printer")
+    expect(report).to_contain_text("Find my printer")
+    issue = dialog.get_by_role("button", name="Open GitHub issue")
+    expect(issue).to_be_disabled()
+    assert outside == []
+    dialog.get_by_role("checkbox").check()
+    expect(issue).to_be_enabled()
+    dialog.get_by_role("button", name="Close").click()
+    expect(dialog).to_have_count(0)
+    expect(page.get_by_role("button", name="Report a problem")).to_be_visible()

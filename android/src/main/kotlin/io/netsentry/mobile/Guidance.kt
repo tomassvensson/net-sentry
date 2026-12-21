@@ -48,7 +48,7 @@ enum class Problem(val title: Int, val text: Int, val fix: Int?) {
 }
 
 @Composable
-fun ProblemCard(problem: Problem, radio: Radio, retry: () -> Unit) {
+fun ProblemCard(problem: Problem, radio: Radio, retry: () -> Unit, missing: () -> Unit) {
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(16.dp)).padding(16.dp)
         .semantics { liveRegion = LiveRegionMode.Polite }) {
@@ -63,6 +63,7 @@ fun ProblemCard(problem: Problem, radio: Radio, retry: () -> Unit) {
                     runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
             }) { Text(stringResource(label)) }
         }
+        TextButton(onClick = missing) { Text(stringResource(R.string.missing_link)) }
     }
 }
 

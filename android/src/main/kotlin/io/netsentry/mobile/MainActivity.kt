@@ -146,6 +146,8 @@ private fun Dashboard(s: Screen, updates: Updates, alerts: Boolean, actions: Act
     val text = context.resources
     val colors = MaterialTheme.colorScheme
     var report by rememberSaveable { mutableStateOf(false) }
+    // Set while reporting from an empty or unexpected result, to say which one it was.
+    var missing by rememberSaveable { mutableStateOf<String?>(null) }
     var speed by remember { mutableStateOf(false) }
     var onlyUnknown by rememberSaveable(s.radio) { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
@@ -269,7 +271,7 @@ private fun Dashboard(s: Screen, updates: Updates, alerts: Boolean, actions: Act
                         }
                     }
                 }
-                s.problem?.let { ProblemCard(it, s.radio, actions.scan) }
+                s.problem?.let { ProblemCard(it, s.radio, actions.scan) { missing = "${s.radio.name}: ${it.name}" } }
                 if (count > 0) {
                     OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
                         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
@@ -303,6 +305,9 @@ private fun Dashboard(s: Screen, updates: Updates, alerts: Boolean, actions: Act
                     if (visible.isEmpty()) TextButton(onClick = {
                         query = ""; onlyReplies = false; onlyUnknown = false; favorites = false; recent = false
                     }) { Text(stringResource(R.string.no_matches)) }
+                    if (visible.isEmpty()) TextButton(onClick = { missing = "${s.radio.name}: no matches" }) {
+                        Text(stringResource(R.string.missing_link))
+                    }
                 }
                 if (s.storageError) Text(stringResource(R.string.storage_error), color = colors.error)
                 if (count == 0 && !s.busy && s.problem == null) {
@@ -346,6 +351,7 @@ private fun Dashboard(s: Screen, updates: Updates, alerts: Boolean, actions: Act
         }
     }
     if (report) ReportDialog(updates.version.orEmpty(), null) { report = false }
+    missing?.let { where -> ReportDialog(updates.version.orEmpty(), null, where) { missing = null } }
     if (speed) SpeedDialog { speed = false }
     editing?.let { row ->
         var alias by remember(row.address) { mutableStateOf(row.alias.orEmpty()) }

@@ -20,7 +20,9 @@
      */
     function message(action, url, method, detail, status) {
         const reason = String(detail || 'Network request failed').replace(/\s+/g, ' ').slice(0, 200);
-        return `${timestamp()} — ${action} failed (${method.toUpperCase()} ${path(url)}${status ? ', HTTP ' + status : ''}): ${reason}`;
+        const failure = `${action} failed (${method.toUpperCase()} ${path(url)}${status ? ', HTTP ' + status : ''}): ${reason}`;
+        window.NetSentryReport?.record(failure);
+        return `${timestamp()} — ${failure}`;
     }
     /**
      * @param {string} action

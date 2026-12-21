@@ -62,6 +62,10 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 
 ---
 
+## Reporting problems
+
+Every dashboard page has **Report a problem**, and empty results ask **Didn’t find what you were looking for?**. Both show the whole report first: version, page, browser, your description and the errors this browser tab ran into, without IP or MAC addresses, device page names or search terms. The errors stay in the tab. Nothing is sent automatically, to your server or to the project. Copy the report, or tick the box and open a prefilled public GitHub issue.
+
 ## Quick Start
 
 ### Prerequisites

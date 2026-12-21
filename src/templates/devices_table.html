@@ -54,7 +54,7 @@
     <td>{% if item.device.ip_address|can_scan %}<button type="button" class="btn" data-port-scan="{{ item.device.mac_address }}"{% if item.device.open_ports %} data-known="1"{% endif %} title="Scan {{ item.device.ip_address }}">Scan ports</button>{% else %}<span title="A reachable IP address is required">No IP address</span>{% endif %}{% if item.device.port_scan_requested_at %} <span data-local-title title="Requested {{ item.device.port_scan_requested_at|time_marker }}. Automatically retried after discovery cycles.">Waiting for device</span>{% endif %}</td>
 </tr>
 {% else %}
-<tr class="no-match"><td colspan="15">{% if device_filter and device_filter.active %}No devices match this filter.{% else %}No devices yet.{% endif %}</td></tr>
+<tr class="no-match"><td colspan="15">{% if device_filter and device_filter.active %}No devices match this filter.{% else %}No devices yet.{% endif %} <button type="button" class="report-link" data-report="Device list: nothing to show">Didn’t find what you were looking for?</button></td></tr>
 {% endfor %}
 
 {% if pages > 1 %}

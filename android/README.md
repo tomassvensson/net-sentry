@@ -36,7 +36,7 @@ A device on the **Network** tab is marked **Not marked as yours** until you mark
 
 ## Reporting problems
 
-After a crash or freeze, the next start offers a report. **Advanced → Report a problem** opens the same report at any time. It holds the app and Android version, the phone model, your description and the error, with IP and MAC addresses removed. Nothing is sent until you pick where to share it.
+After a crash or freeze, the next start offers a report. **Advanced → Report a problem** opens the same report at any time. Empty or unexpected results also offer it as **Didn’t find what you were looking for?**, naming that result. It holds the app and Android version, the phone model, your description and the error, with IP and MAC addresses removed. Nothing is sent until you pick where to share it.
 
 ## Diagnostics
 
