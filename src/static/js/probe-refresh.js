@@ -3,6 +3,19 @@
     const auto = /** @type {HTMLInputElement} */ (document.getElementById('probe-auto'));
     const status = /** @type {HTMLElement} */ (document.getElementById('probe-refresh-status'));
     let pending = false;
+    const networks = /** @type {HTMLDetailsElement} */ (document.getElementById('network-filter'));
+    let editing = false;
+    networks.addEventListener('change', () => { editing = true; });
+    networks.addEventListener('click', event => {
+        if (!(event.target instanceof HTMLButtonElement)) return;
+        const mode = event.target.dataset.netMode;
+        if (!mode) return;
+        editing = true;
+        for (const input of networks.querySelectorAll('input')) {
+            if (input.type === 'hidden') input.value = mode;
+            else if (input.value === mode) input.checked = true;
+        }
+    });
     /** @param {Document} next @param {string} selector */
     function update(next, selector) {
         const old = document.querySelector(selector);
@@ -26,6 +39,7 @@
             const next = new DOMParser().parseFromString(await response.text(), 'text/html');
             if (!next.querySelector('#probe-health')) throw new Error('Reload the dashboard to check your session');
             if (!auto.checked) return;
+            if (!editing && !networks.open) update(next, '#network-filter');
             for (const selector of ['#probe-health', '#probe-charts', '#probes > summary', '#probe-results']) {
                 update(next, selector);
             }

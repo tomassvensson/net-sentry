@@ -15,12 +15,21 @@
         .probe-grid section { max-height:12rem; overflow:auto; padding:.6rem; background:var(--bg); border-radius:6px; }
         .probe-meter { display:grid; grid-template-columns:5rem 1fr 3rem; align-items:center; font-variant-numeric:tabular-nums; }
         .probe-meter meter { width:100%; } .probe-meter span:last-child { text-align:right; }
+        #network-filter { flex:1 1 21rem; min-width:0; }
+        #network-filter .scroll { max-height:18rem; }
+        #network-filter th { position:sticky; top:0; background:var(--primary); }
+        #network-filter :is(td,th):not(:first-child) { width:5rem; text-align:center; }
+        #network-filter td label { display:block; cursor:pointer; padding:.15rem; }
+        #network-filter input[value="include"] { accent-color:#30bda5; }
+        #network-filter input[value="exclude"] { accent-color:#d94f55; }
+        #network-filter tr:has(input[value="include"]:checked) { background:#30bda518; }
+        #network-filter tr:has(input[value="exclude"]:checked) { background:#d94f5518; }
     </style>
     {% include "nearby_styles.html" %}
 </head>
 <body>
     {% include "demo_banner.html" %}
-{% set filters = '&recognition=' ~ probes.identity ~ '&lan=' ~ probes.network ~ '&before=' ~ radio.before %}
+{% set filters = '&recognition=' ~ probes.identity ~ '&lan=' ~ probes.network ~ '&before=' ~ radio.before ~ probes.ssids.suffix %}
 <header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Nearby devices</h1><a href="/nearby?page={{ page }}&amp;probe_page={{ probes.page }}{{ filters }}">Refresh</a><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
 <main>
     <details class="notify" id="probes" open>
@@ -46,6 +55,34 @@
                     {% endfor %}
                 </select>
             </label>
+            <details id="network-filter">
+                <summary>Requested or advertised networks · {{ 'Filtered' if probes.ssids.suffix else 'All' }}</summary>
+                <div class="row">
+                    <span>Set all choices</span>
+                    <button type="button" data-net-mode="include">All</button>
+                    <button type="button" data-net-mode="exclude">None</button>
+                    <button type="button" data-net-mode="ignore">Ignore all</button>
+                </div>
+                <div class="scroll">
+                    <table aria-label="Network selection">
+                        <thead><tr><th>Network</th><th>Include</th><th>Exclude</th><th>Ignore</th></tr></thead>
+                        <tbody>
+                        {% for key, name in probes.ssids.choices.items() %}
+                            <tr>
+                                <td>{% if loop.index <= 3 %}<strong>{{ name }}</strong>{% else %}<bdi>{{ name }}</bdi>{% endif %}</td>
+                                {% for mode in ['include','exclude','ignore'] %}
+                                <td><label><input type="radio" name="{{ key }}" value="{{ mode }}" aria-label="{{ mode|capitalize }} {{ name }}" {% if probes.ssids.rules[key] == mode %}checked{% endif %}></label></td>
+                                {% endfor %}
+                            </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% for key, mode in probes.ssids.rules.items() if key not in probes.ssids.choices %}
+                <input type="hidden" name="{{ key }}" value="{{ mode }}">
+                {% endfor %}
+                <p class="hint">Include matches any selected name. Exclude hides the whole row. With no includes, all other rows appear. “Any network” means a wildcard request. The first row controls names discovered after applying.</p>
+            </details>
             <button type="submit">Apply filters</button>
             <a href="/nearby?page={{ page }}#probes">Clear filters</a>
         </form>
@@ -89,7 +126,7 @@
             {% if probes.page < probes.pages %}<a href="/nearby?page={{ page }}&amp;probe_page={{ probes.page + 1 }}{{ filters }}#probes">Next probes</a>{% endif %}
         </nav>
         {% endif %}
-        {% elif probes.identity != 'all' or probes.network != 'all' %}
+        {% elif probes.identity != 'all' or probes.network != 'all' or probes.ssids.suffix %}
         <p class="hint">No probe records match these filters.</p>
         {% else %}
         <p class="hint">No probes recorded yet. Check the monitor adapter in <a href="/radio">Radio diagnostics</a>. Test discovery below runs separately.</p>

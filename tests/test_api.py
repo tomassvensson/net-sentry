@@ -98,6 +98,36 @@ def seeded_client(db_engine):
 
 
 class TestNearbyDiscovery:
+    def test_network_filter_wildcard_exclusion_and_future(self, client, db_engine):
+        import json
+
+        from src.api import _network_key
+
+        def add(index, names):
+            with get_session(db_engine) as session:
+                session.add(
+                    Device(
+                        mac_address=f"02:00:00:00:00:0{index}",
+                        device_type="wifi_client",
+                        wifi_metadata=json.dumps({"frame_types": ["Probe request"], "probed_ssids": names}),
+                    )
+                )
+
+        add(1, ["Any network"])
+        add(2, ["Any network", "A&B"])
+        add(3, [])
+        rules = {_network_key("Any network"): "include", _network_key("A&B"): "exclude", "net_future": "include"}
+        page = client.get("/nearby", params=rules).text
+        assert "02:00:00:00:00:01" in page and "02:00:00:00:00:02" not in page
+        assert "02:00:00:00:00:03" not in page
+        assert "A&amp;B" in page
+        add(4, ["New"])
+        page = client.get("/nearby", params=rules).text
+        assert "02:00:00:00:00:04" in page
+        rules["net_future"] = "exclude"
+        assert "02:00:00:00:00:04" not in client.get("/nearby", params=rules).text
+        assert "02:00:00:00:00:03" in client.get("/nearby?net_missing=include").text
+
     def test_probe_filters_are_independent(self, client, db_engine):
         now = datetime.now(UTC).timestamp()
         with get_session(db_engine) as session:

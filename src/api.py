@@ -11,6 +11,7 @@ Provides:
 - Device detail page at /devices/{mac}
 """
 
+import hashlib
 import json
 import logging
 import platform
@@ -2655,7 +2656,39 @@ def _probe_identity(device: Device, info: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _probe_page(session: Session, number: int, identity: str, network: str) -> dict[str, Any]:
+def _network_key(name: str) -> str:
+    # Keep raw, potentially sensitive SSIDs out of URLs and request logs.
+    return "net_" + hashlib.sha256(name.encode()).hexdigest()[:20]
+
+
+def _probe_networks(rows: list[dict[str, Any]], rules: dict[str, str]) -> dict[str, Any]:
+    """Snapshot the visible choices so new names inherit the future rule on refresh."""
+    names = {name for row in rows for name in row["networks"]}
+    names.discard("Any network")
+    choices = {
+        "net_future": "All future networks",
+        _network_key("Any network"): "Any network",
+        "net_missing": "No network recorded",
+    }
+    choices.update((_network_key(name), name) for name in sorted(names, key=lambda n: (n.casefold(), n)))
+    future = rules.get("net_future", "ignore")
+    for key in choices:
+        rules.setdefault(key, future if key not in {"net_missing", _network_key("Any network")} else "ignore")
+    return {
+        "choices": choices,
+        "rules": rules,
+        "include": "include" in rules.values(),
+        "suffix": "".join(f"&{key}={mode}" for key, mode in rules.items()) if set(rules.values()) != {"ignore"} else "",
+    }
+
+
+def _network_matches(names: list[str], filters: dict[str, Any]) -> bool:
+    keys = [_network_key(name) for name in names] or ["net_missing"]
+    modes = {filters["rules"][key] for key in keys}
+    return "exclude" not in modes and (not filters["include"] or "include" in modes)
+
+
+def _probe_page(session: Session, number: int, identity: str, network: str, rules: dict[str, str]) -> dict[str, Any]:
     rows = []
     cutoff = (datetime.now(UTC) - timedelta(minutes=5)).timestamp()
     records = session.query(Device).filter(Device.wifi_metadata.isnot(None))
@@ -2686,11 +2719,13 @@ def _probe_page(session: Session, number: int, identity: str, network: str) -> d
                     "channel": sample.get("channel"),
                 }
             )
+    filters = _probe_networks(rows, rules)
     rows = [
         row
         for row in rows
         if identity in ("all", row["identity"])
         and (network in ("all", row["lan_key"]) or (network == "seen" and row["lan_key"] != "none"))
+        and _network_matches(row["networks"], filters)
     ]
     rows.sort(key=lambda row: (row["at"].timestamp() if row["at"] else 0, row["mac"]), reverse=True)
     pages = max(1, (len(rows) + 49) // 50)
@@ -2703,6 +2738,7 @@ def _probe_page(session: Session, number: int, identity: str, network: str) -> d
         "identity": identity,
         "network": network,
         "labels": _LAN_LABELS,
+        "ssids": filters,
     }
 
 
@@ -2736,7 +2772,18 @@ def nearby_devices_page(
         request=request,
         name="nearby.html",
         context={
-            "probes": _probe_page(session, probe_page, recognition, lan),
+            "probes": _probe_page(
+                session,
+                probe_page,
+                recognition,
+                lan,
+                {
+                    key: value
+                    for key, value in request.query_params.items()
+                    if re.fullmatch(r"net_(?:future|missing|[a-f0-9]{20})", key)
+                    and value in {"include", "exclude", "ignore"}
+                },
+            ),
             "radio": probe_history(session, before),
             "devices": devices,
             "latest": latest,
