@@ -22,6 +22,7 @@ from typing import Any
 from sqlalchemy import Engine, func
 from sqlalchemy.orm import Session as DbSession
 
+from src import continuous_radio
 from src.alert import AlertManager
 from src.bluetooth_scanner import BLE_PLATFORMS, BluetoothDevice, scan_ble_devices, scan_bluetooth_devices
 from src.cli_export import _run_cli_export as _run_cli_export
@@ -183,16 +184,35 @@ def _run_scan_cycles(
 ) -> None:
     """Run one or more scan cycles using already-initialized resources."""
     if config.scan.continuous:
-        with watch_windows_nearby(
-            engine,
-            enabled=config.scan.windows_nearby_enabled,
-            bluetooth_enabled=config.scan.bluetooth_enabled,
+        save = functools.partial(_save_radio, engine, config, whitelist, alert_mgr)
+        with (
+            continuous_radio.watch_radio(config, save),
+            watch_windows_nearby(
+                engine,
+                enabled=config.scan.windows_nearby_enabled,
+                bluetooth_enabled=config.scan.bluetooth_enabled,
+            ),
         ):
             _run_continuous_scan(
                 engine, config, whitelist, alert_mgr, presence_monitor, mqtt_pub, rescan_ports=rescan_ports
             )
     else:
         _run_single_scan(engine, config, whitelist, alert_mgr, presence_monitor, mqtt_pub, rescan_ports=rescan_ports)
+
+
+def _save_radio(
+    engine: Engine, config: AppConfig, whitelist: WhitelistManager, alert_mgr: AlertManager, capture: MonitorCapture
+) -> None:
+    from src.observations import record_observations
+
+    data = _ScanData()
+    data.monitor_devices = capture
+    with continuous_radio.storage_lock, get_session(engine) as session:
+        for device in capture:
+            _upsert_monitor_device(session, device, whitelist, alert_mgr, config.scan.gap_seconds)
+        session.add(capture.diagnostics)
+        session.flush()
+        record_observations(session, data, datetime.now(UTC))
 
 
 def _run_continuous_scan(
@@ -286,7 +306,7 @@ def _run_single_scan(
         ha_lookup = build_ha_lookup(ha_devices)
         logger.info("Home Assistant: enriched lookup with %d entities.", len(ha_lookup))
 
-    with get_session(engine) as session:
+    with continuous_radio.storage_lock, get_session(engine) as session:
         record_collector_heartbeat(session, config.scan.interval_seconds)
         wifi_results, bt_results = _store_scan_results(
             session, scan_data, whitelist, alert_mgr, gap, config, ha_lookup, rescan_ports
@@ -371,7 +391,7 @@ def _cycle_facts(config: AppConfig, data: "_ScanData", started: datetime) -> Cyc
         ssdp=data.ssdp_devices,
         ipv6=data.ipv6_neighbors,
         wifi=data.wifi_networks,
-        monitor=data.monitor_devices,
+        monitor=data.saved_radio or data.monitor_devices,
         plugins=data.plugin_results,
         nearby=data.nearby_devices,
         port_scans=data.port_scans,
@@ -436,6 +456,7 @@ class _ScanData:
         "plugin_results",
         "port_scans",
         "router_states",
+        "saved_radio",
         "scanner_failures",
         "scanner_results",
         "ssdp_devices",
@@ -452,6 +473,7 @@ class _ScanData:
         self.netbios_names: dict[str, str] = {}
         self.ipv6_neighbors: list[Ipv6Neighbor] = []
         self.monitor_devices: list[MonitorModeDevice] = []
+        self.saved_radio: list[MonitorModeDevice] = []
         self.dhcp_devices: list[NetworkDevice] = []
         self.plugin_results: list[ScanResult] = []
         self.nearby_devices: NearbyCapture | None = None
@@ -530,7 +552,8 @@ def _build_scanner_tasks(
     if config.scan.ipv6_enabled:
         tasks["IPv6"] = scan_ipv6_neighbors
     if config.scan.monitor_mode_enabled:
-        tasks["Monitor"] = lambda: _import_and_scan_monitor(config)
+        worker = continuous_radio.current.get()
+        tasks["Monitor"] = worker.drain if worker else lambda: _import_and_scan_monitor(config)
     if config.scan.dhcp_enabled:
         tasks["DHCP"] = lambda: _import_and_scan_dhcp(config.scan.dhcp_lease_file)
     for plugin in _available_plugins():
@@ -563,6 +586,8 @@ def _dispatch_scanner_result(name: str, result: list[Any], data: "_ScanData") ->
         data.ssdp_devices = result
     elif name == "IPv6":
         data.ipv6_neighbors = result
+    elif name == "Monitor" and isinstance(result, continuous_radio.StoredDevices):
+        data.saved_radio = result
     elif name == "Monitor":
         data.monitor_devices = result
     elif name == "DHCP":
