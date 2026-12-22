@@ -2944,6 +2944,20 @@ def _with_local_times(text: str) -> Markup:
     return parts
 
 
+def _connectivity_context(session: Session) -> dict[str, Any]:
+    from src.connectivity import snapshot
+
+    return {
+        "monitor": snapshot(session, datetime.now(UTC).replace(tzinfo=None)),
+        "monitor_enabled": bool(_runtime_config and _runtime_config.scan.connectivity_enabled),
+    }
+
+
+@app.get("/internet/connectivity", response_class=HTMLResponse)
+def connectivity_panel(request: Request, session: DbSession, _user: UiAuthUser = None) -> HTMLResponse:
+    return templates.TemplateResponse(request=request, name="connectivity.html", context=_connectivity_context(session))
+
+
 @app.get("/internet", response_class=HTMLResponse)
 def internet_page(request: Request, session: DbSession, _user: UiAuthUser = None) -> HTMLResponse:
     """Line, traffic and traffic prioritization history."""
@@ -2956,6 +2970,7 @@ def internet_page(request: Request, session: DbSession, _user: UiAuthUser = None
         request=request,
         name="internet.html",
         context={
+            **_connectivity_context(session),
             "routers": history.routers(session),
             "configured": bool(router_types),
             "router_types": router_types,

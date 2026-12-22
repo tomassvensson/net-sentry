@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from src.api import app, get_db, set_engine
+from src.config import AppConfig, RouterConfig
+from src.connectivity import PUBLIC, check, record, snapshot, state, targets
 from src.database import get_session
 from src.demo_history import DEMO_ROUTER, extend_history
 from src.history import queries
@@ -56,6 +58,37 @@ def client(engine) -> Generator[TestClient]:
         yield made
     app.dependency_overrides.clear()
     set_engine(None)
+
+
+UP = {"Router": 0.5, **dict.fromkeys(PUBLIC, 15.0)}
+DOWN = {"Router": 0.5, **dict.fromkeys(PUBLIC)}
+
+
+def test_router_target_and_timeout():
+    config = AppConfig(routers=[RouterConfig(type="asuswrt", url="https://192.0.2.1:8443")])
+    assert targets(config)["Router"] == ("192.0.2.1", 8443)
+    with patch("src.connectivity.socket.create_connection", side_effect=TimeoutError):
+        assert check(("192.0.2.1", 8443)) is None
+    assert state({**UP, "Router": None}) == "Online"
+    assert state({**DOWN, "Router": None}) == "Router and internet unreachable"
+    assert state({**UP, "Google": None}) == "Partial reachability"
+    assert state(dict.fromkeys(PUBLIC)) == "External checks failed"
+
+
+def test_recovery_and_gap(engine, client):
+    with get_session(engine) as session:
+        for seconds, readings in [(0, UP), (10, DOWN), (20, DOWN), (30, UP), (100, UP)]:
+            record(session, NOW + timedelta(seconds=seconds), readings)
+        data = snapshot(session, NOW + timedelta(seconds=101))
+        assert data["status"] == "Online"
+        _latest, gap, back, outage, _initial = data["events"]
+        assert gap["state"] == "Monitoring gap"
+        assert outage["duration"] == "0:00:20" and outage["checks"] == 2
+        assert outage["end"] == back["at"] == NOW + timedelta(seconds=30)
+        assert outage["state"] == "Likely internet outage"
+        assert snapshot(session, NOW + timedelta(minutes=3))["stale"]
+    assert "Likely internet outage" in client.get("/internet/connectivity").text
+    assert "Monitoring gap" in client.get("/internet").text
 
 
 @pytest.mark.parametrize("part", ["line", "traffic", "priority"])

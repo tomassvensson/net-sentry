@@ -1,0 +1,30 @@
+<div data-connectivity-panel{% if monitor_enabled %} data-active{% endif %}>
+    {% if not monitor_enabled %}<p>Independent checks are off. Enable <code>scan.connectivity_enabled</code> in continuous mode to check the first router and three public destinations.</p>{% endif %}
+    {% if monitor %}
+    <div class="history-tiles">
+        <div class="history-tile"><span>Internet · last check</span><b>{{ monitor.status }}</b><small>{{ monitor.at|local_time }}</small></div>
+        {% for name, ms in monitor.readings.items() %}
+        <div class="history-tile">
+            <span>{{ name }}</span>
+            <b>{% if monitor.stale %}Stale{% elif ms is none %}Unreachable{% else %}{{ ms|compact_number }} ms{% endif %}</b>
+            <small>{{ 'Router management port' if name == 'Router' else 'TCP · port 443' }}</small>
+        </div>
+        {% endfor %}
+    </div>
+    <p class="history-note">Checked from this computer every 10 seconds. Times measure TCP connection setup. Partial reachability means at least one external destination answered. These checks do not test DNS or web content.</p>
+    <details id="connectivity-history" open>
+        <summary>Connection changes · latest 100 periods</summary>
+        <div class="history-scroll" style="max-height:15rem">
+            <table class="history-table" aria-label="Independent connectivity history">
+                <thead><tr><th>First observed</th><th>Until</th><th>Duration</th><th>Internet</th><th>Unreachable</th><th>Checks</th></tr></thead>
+                <tbody>
+                    {% for event in monitor.events %}
+                    <tr><td>{{ event.at|local_time }}</td><td>{{ event.end|local_time if event.end else 'Ongoing' }}</td>
+                        <td>{{ event.duration }}</td><td>{{ event.state }}</td><td>{{ event.failed }}</td><td>{{ event.checks }}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </details>
+    {% elif monitor_enabled %}<p>Waiting for the first check.</p>{% endif %}
+</div>

@@ -9,11 +9,19 @@
     {% include "nearby_styles.html" %}
     <script src="/static/js/request-errors.js" defer></script>
     {% include "history_assets.html" %}
+    <script src="/static/js/connectivity.js" defer></script>
 </head>
 <body>
 {% include "demo_banner.html" %}
 <header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Internet</h1><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
 <main>
+    {% if not request.scope.get("synthetic_demo") %}
+    <section class="history" id="connectivity">
+        <h2>Independent connectivity checks</h2>
+        <div id="connectivity-result">{% include "connectivity.html" %}</div>
+        <p id="connectivity-error" role="status" hidden></p>
+    </section>
+    {% endif %}
     {% for box in vpn %}
     <section class="card"><h2>{{ box.router }} · VPN peers</h2>
     <p>Last poll {{ box.at|local_time }}. Remote connections do not count as local presence.</p>

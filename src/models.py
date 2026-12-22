@@ -297,6 +297,17 @@ class EventState(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class ConnectivityPeriod(Base):
+    """Consecutive checks with the same reachable destinations."""
+
+    __tablename__ = "connectivity_periods"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    checked_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    checks: Mapped[int] = mapped_column(Integer, nullable=False)
+    readings: Mapped[dict[str, float | None]] = mapped_column(JSON, nullable=False)
+
+
 class RadioCapture(Base):
     """One compact summary per monitor capture; never stores packet payloads."""
 

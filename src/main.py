@@ -22,7 +22,7 @@ from typing import Any
 from sqlalchemy import Engine, func
 from sqlalchemy.orm import Session as DbSession
 
-from src import continuous_radio
+from src import connectivity, continuous_radio
 from src.alert import AlertManager
 from src.bluetooth_scanner import BLE_PLATFORMS, BluetoothDevice, scan_ble_devices, scan_bluetooth_devices
 from src.cli_export import _run_cli_export as _run_cli_export
@@ -186,6 +186,7 @@ def _run_scan_cycles(
     if config.scan.continuous:
         save = functools.partial(_save_radio, engine, config, whitelist, alert_mgr)
         with (
+            connectivity.watch(engine, config),
             continuous_radio.watch_radio(config, save),
             watch_windows_nearby(
                 engine,

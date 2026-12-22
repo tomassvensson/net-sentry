@@ -29,6 +29,7 @@ class ScanConfig:
     """Scan timing and behavior settings."""
 
     continuous: bool = False
+    connectivity_enabled: bool = False
     interval_seconds: int = 60
     gap_seconds: int = 300
     wifi_enabled: bool = True
@@ -555,6 +556,7 @@ def _parse_raw_config(raw: dict[str, Any]) -> AppConfig:
         s = raw["scan"]
         config.scan = ScanConfig(
             continuous=s.get("continuous", config.scan.continuous),
+            connectivity_enabled=s.get("connectivity_enabled") is True,
             interval_seconds=s.get("interval_seconds", config.scan.interval_seconds),
             gap_seconds=s.get("gap_seconds", config.scan.gap_seconds),
             wifi_enabled=s.get("wifi_enabled", config.scan.wifi_enabled),
