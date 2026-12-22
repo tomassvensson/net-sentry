@@ -299,7 +299,8 @@ class Masker:
         if address.version == 4:
             if address.is_private or address.is_link_local:
                 return text
-            if address in ipaddress.ip_network("100.64.0.0/10"):
+            # The carrier-grade NAT range is fixed by RFC 6598.
+            if address in ipaddress.ip_network("100.64.0.0/10"):  # NOSONAR
                 return text  # carrier-grade NAT, not reachable from the internet
         elif address.is_link_local:
             if int(address) & (2**64 - 1) < 0x10000:

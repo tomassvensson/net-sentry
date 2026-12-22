@@ -14,7 +14,8 @@ APK = Path("android/NetSentry.apk")
 MIME = "application/vnd.android.package-archive"
 PORT = 8785
 TTL = 1800
-_PRIVATE = tuple(IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+# The RFC 1918 private ranges are fixed by the standard.
+_PRIVATE = tuple(IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))  # NOSONAR
 
 
 def lan_address() -> str:
@@ -132,7 +133,8 @@ class ApkShare:
             if self.timer:
                 self.timer.cancel()
             self.token = secrets.token_urlsafe(24)
-            url = f"http://{self.host}:{PORT}/{self.token}/NetSentry.apk"
+            # Plain HTTP on the LAN: a phone would reject a self-signed certificate. The token expires.
+            url = f"http://{self.host}:{PORT}/{self.token}/NetSentry.apk"  # NOSONAR
             qr = segno.make_qr(url, error="m").png_data_uri(scale=8)
             loop = asyncio.get_running_loop()
             self.deadline = loop.time() + TTL

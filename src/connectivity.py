@@ -21,7 +21,8 @@ from src.models import ConnectivityPeriod
 logger = logging.getLogger(__name__)
 INTERVAL = 10
 STALE = timedelta(seconds=25)
-PUBLIC = {"Cloudflare": ("1.1.1.1", 443), "Google": ("8.8.8.8", 443), "Quad9": ("9.9.9.9", 443)}
+# Well-known public resolvers are the point of the reachability check.
+PUBLIC = {"Cloudflare": ("1.1.1.1", 443), "Google": ("8.8.8.8", 443), "Quad9": ("9.9.9.9", 443)}  # NOSONAR
 Readings = dict[str, float | None]
 
 
