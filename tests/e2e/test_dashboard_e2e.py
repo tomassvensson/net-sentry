@@ -1993,9 +1993,13 @@ def test_select_hide_show_again_and_delete(page: Page, base_url: str) -> None:
         expect(page.locator("#port-scan-status")).to_contain_text("Hid 2 devices")
         expect(page.locator("#device-table-body tr")).to_have_count(1)
         page.locator(".filter-result a", has_text="2 hidden").click()
+        # Ticking and filtering only work once a new page's scripts have run: wait_for_url waits for that.
+        page.wait_for_url(re.compile("hidden=include"))
         expect(page.locator(".hidden-badge")).to_have_count(2)
 
         page.locator("select[name=hidden]").select_option("only")
+        page.wait_for_url(re.compile("hidden=only"))
+        expect(page.locator("#device-table-body tr")).to_have_count(2)
         page.locator("#select-page").check()
         page.get_by_role("button", name="Show again").click()
         expect(page.locator("#port-scan-status")).to_contain_text("2 devices shown again")
