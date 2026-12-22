@@ -1145,3 +1145,15 @@ def test_dashboard_sorts_break_ties_before_paging(client, db_engine):
             assert re.findall(r"<code>02:00:00:00:00:0(\d)</code>", html) == list(expected)
         assert client.get(prefix + "sort=name&sort=name").status_code == 422
         assert client.get(prefix + "sort=ip&sort=name&order=asc").status_code == 422
+
+
+def test_capability_filter() -> None:
+    from src import api
+
+    rows = [api._capability_columns(traits) for traits in (["1 Mbps", "54 Mbps", "HT (802.11n)"], ["WPS"], [])]
+    assert rows[0] == {"capabilities": ["HT (802.11n)"], "rates": "1 to 54 Mbps"}
+    key = api._capability_key("HT (802.11n)")
+    for mode, kept in (("include", [True, False, False]), ("exclude", [False, True, True]), ("ignore", [True] * 3)):
+        filters = api._capability_filter(rows, {key: mode})
+        assert [api._capability_matches(row["capabilities"], filters) for row in rows] == kept
+    assert api._capability_filter(rows, {})["choices"][key] == ("HT (802.11n)", 1)

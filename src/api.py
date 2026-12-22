@@ -19,6 +19,7 @@ import re
 import secrets
 import stat
 import uuid
+from collections import Counter
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
@@ -2688,7 +2689,55 @@ def _network_matches(names: list[str], filters: dict[str, Any]) -> bool:
     return "exclude" not in modes and (not filters["include"] or "include" in modes)
 
 
-def _probe_page(session: Session, number: int, identity: str, network: str, rules: dict[str, str]) -> dict[str, Any]:
+_DATA_RATE = re.compile(r"([0-9.]+) Mbps")
+_LISTED_CAPABILITIES = 10
+
+
+def _capability_key(name: str) -> str:
+    return "cap_" + hashlib.sha256(name.encode()).hexdigest()[:20]
+
+
+def _capability_columns(traits: list[str]) -> dict[str, Any]:
+    """Named capabilities, and the many data rates summed up as one range."""
+    rates = sorted(float(found[1]) for trait in traits if (found := _DATA_RATE.fullmatch(trait)))
+    return {
+        "capabilities": [trait for trait in traits if not _DATA_RATE.fullmatch(trait)],
+        "rates": " to ".join(dict.fromkeys(f"{rate:g}" for rate in (rates[0], rates[-1]))) + " Mbps" if rates else "",
+    }
+
+
+def _capability_filter(rows: list[dict[str, Any]], rules: dict[str, str]) -> dict[str, Any]:
+    """The most common capabilities to choose from, and those already chosen."""
+    counts = Counter(name for row in rows for name in set(row["capabilities"]))
+    ranked = sorted(counts, key=lambda name: (-counts[name], name))
+    choices = {
+        _capability_key(name): (name, counts[name])
+        for index, name in enumerate(ranked)
+        if index < _LISTED_CAPABILITIES or _capability_key(name) in rules
+    }
+    active = {key: mode for key, mode in rules.items() if mode != "ignore"}
+    return {
+        "choices": choices,
+        "rules": rules,
+        "include": {key for key, mode in active.items() if mode == "include"},
+        "exclude": {key for key, mode in active.items() if mode == "exclude"},
+        "suffix": "".join(f"&{key}={mode}" for key, mode in active.items()),
+    }
+
+
+def _capability_matches(names: list[str], filters: dict[str, Any]) -> bool:
+    keys = {_capability_key(name) for name in names}
+    return not keys & filters["exclude"] and (not filters["include"] or bool(keys & filters["include"]))
+
+
+def _probe_page(
+    session: Session,
+    number: int,
+    identity: str,
+    network: str,
+    rules: dict[str, str],
+    capability_rules: dict[str, str],
+) -> dict[str, Any]:
     rows = []
     cutoff = (datetime.now(UTC) - timedelta(minutes=5)).timestamp()
     records = session.query(Device).filter(Device.wifi_metadata.isnot(None))
@@ -2713,19 +2762,21 @@ def _probe_page(session: Session, number: int, identity: str, network: str, rule
                     "label": label,
                     "at": datetime.fromisoformat(sample["at"]) if sample else None,
                     "networks": networks,
-                    "traits": sample.get("traits", info.get("capabilities", [])),
+                    **_capability_columns(sample.get("traits", info.get("capabilities", []))),
                     "count": sample.get("count"),
                     "signal": sample.get("signal"),
                     "channel": sample.get("channel"),
                 }
             )
     filters = _probe_networks(rows, rules)
+    capabilities = _capability_filter(rows, capability_rules)
     rows = [
         row
         for row in rows
         if identity in ("all", row["identity"])
         and (network in ("all", row["lan_key"]) or (network == "seen" and row["lan_key"] != "none"))
         and _network_matches(row["networks"], filters)
+        and _capability_matches(row["capabilities"], capabilities)
     ]
     rows.sort(key=lambda row: (row["at"].timestamp() if row["at"] else 0, row["mac"]), reverse=True)
     pages = max(1, (len(rows) + 49) // 50)
@@ -2739,6 +2790,7 @@ def _probe_page(session: Session, number: int, identity: str, network: str, rule
         "network": network,
         "labels": _LAN_LABELS,
         "ssids": filters,
+        "capabilities": capabilities,
     }
 
 
@@ -2782,6 +2834,11 @@ def nearby_devices_page(
                     for key, value in request.query_params.items()
                     if re.fullmatch(r"net_(?:future|missing|[a-f0-9]{20})", key)
                     and value in {"include", "exclude", "ignore"}
+                },
+                {
+                    key: value
+                    for key, value in request.query_params.items()
+                    if re.fullmatch(r"cap_[a-f0-9]{20}", key) and value in {"include", "exclude", "ignore"}
                 },
             ),
             "radio": probe_history(session, before),

@@ -37,7 +37,7 @@
         </div>
     </details>
     <div class="row">
-        {% set base = '/nearby?page=' ~ page ~ '&probe_page=' ~ probes.page ~ '&recognition=' ~ probes.identity ~ '&lan=' ~ probes.network ~ probes.ssids.suffix %}
+        {% set base = '/nearby?page=' ~ page ~ '&probe_page=' ~ probes.page ~ '&recognition=' ~ probes.identity ~ '&lan=' ~ probes.network ~ probes.ssids.suffix ~ probes.capabilities.suffix %}
         {% if radio.older %}<a href="{{ base }}&amp;before={{ radio.older }}#probe-charts">Older captures</a>{% endif %}
         {% if radio.before %}<a href="{{ base }}#probe-charts">Latest captures</a>{% endif %}
         <small class="hint">Signal and channel totals include only frames with measurements. One channel is heard at a time.</small>

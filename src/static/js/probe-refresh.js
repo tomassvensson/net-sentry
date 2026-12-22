@@ -4,7 +4,10 @@
     const status = /** @type {HTMLElement} */ (document.getElementById('probe-refresh-status'));
     let pending = false;
     const networks = /** @type {HTMLDetailsElement} */ (document.getElementById('network-filter'));
+    const capabilities = /** @type {HTMLDetailsElement} */ (document.getElementById('capability-filter'));
     let editing = false;
+    let capabilitiesEdited = false;
+    capabilities.addEventListener('change', () => { capabilitiesEdited = true; });
     function drawActivity() {
         const host = document.getElementById('probe-activity');
         if (!host) return;
@@ -60,6 +63,7 @@
             if (!next.querySelector('#probe-health')) throw new Error('Reload the dashboard to check your session');
             if (!auto.checked) return;
             if (!editing && !networks.open) update(next, '#network-filter');
+            if (!capabilitiesEdited && !capabilities.open) update(next, '#capability-filter');
             for (const selector of ['#probe-health', '#probe-charts', '#probes > summary', '#probe-results']) {
                 update(next, selector);
             }
