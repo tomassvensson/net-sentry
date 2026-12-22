@@ -317,6 +317,7 @@ class RadioCapture(Base):
     noise_avg_dbm: Mapped[float | None] = mapped_column(Float, nullable=True)
     snr_avg_db: Mapped[float | None] = mapped_column(Float, nullable=True)
     frequencies_mhz: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    probe_stats: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
 
 class NearbyDevice(Base):

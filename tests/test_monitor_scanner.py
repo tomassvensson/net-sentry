@@ -180,6 +180,25 @@ class TestRealFrames:
             / Dot11Elt(ID=0, info=ssid)
         )
 
+    def test_probes_are_counted_separately_from_beacons(self):
+        pytest.importorskip("scapy")
+        from scapy.all import Dot11, Dot11Elt, Dot11ProbeResp, RadioTap
+
+        response = (
+            RadioTap()
+            / Dot11(type=0, subtype=5, addr2=self.AP, addr3=self.AP)
+            / Dot11ProbeResp()
+            / Dot11Elt(ID=0, info=b"Demo")
+        )
+        frames = self._process(
+            self._probe(self.AP, b""), self._probe(self.AP, b"Demo"), response, self._beacon(self.AP)
+        )
+        meta = frames[self.AP.upper()].metadata
+        assert meta["probe_request"]["count"] == 2
+        assert meta["probe_request"]["networks"] == ["Any network", "Demo"]
+        assert meta["probe_response"]["count"] == 1
+        assert meta["probe_response"]["networks"] == ["Demo"]
+
     def test_beacon_is_an_access_point_with_signal(self) -> None:
         pytest.importorskip("scapy")
         devices = self._process(self._beacon(self.AP, present="dBm_AntSignal", dBm_AntSignal=-42))

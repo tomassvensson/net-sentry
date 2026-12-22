@@ -35,6 +35,7 @@ from src.scan_health import report_failure
 from src.wifi_metadata import merge_metadata, observe_wifi_packet
 
 logger = logging.getLogger(__name__)
+live_radio: dict[str, Any] = {}
 
 # Channels to hop through. Ones the adapter or regulatory domain rejects are dropped at runtime.
 _HOP_CHANNELS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 36, 40, 44, 48, 149, 153, 157, 161)
@@ -72,6 +73,15 @@ class MonitorCapture(list[MonitorModeDevice]):
     def __init__(self, devices: list[MonitorModeDevice], diagnostics: RadioCapture) -> None:
         super().__init__(devices)
         self.diagnostics = diagnostics
+        stats: dict[str, Any] = {"requests": 0, "responses": 0, "channels": {}, "signals": {}}
+        for device in devices:
+            for kind, field_name in (("probe_request", "requests"), ("probe_response", "responses")):
+                sample = device.metadata.get(kind, {})
+                stats[field_name] += sample.get("count", 0)
+                for group in ("channels", "signals"):
+                    for label, count in sample.get(group, {}).items():
+                        stats[group][label] = stats[group].get(label, 0) + count
+        diagnostics.probe_stats = stats
 
 
 @dataclass
@@ -214,6 +224,7 @@ class _ChannelHopper:
                 if not self._set_channel(tool_path, channel):
                     channels.remove(channel)
                     continue
+                live_radio["channel"] = channel
                 self._stop.wait(self._interval_seconds)
         if not channels:
             logger.warning(
@@ -371,6 +382,23 @@ def _update_device(
     _track_probed_ssid(devices, src_mac, frame_type, ssid)
 
 
+def _record_probe(sample: dict[str, Any], evidence: dict[str, Any], ssid: str | None, signal: float | None) -> None:
+    sample["count"] += 1
+    network = "Any network" if evidence.get("wildcard_probe") else ssid
+    if network and network not in sample["networks"] and len(sample["networks"]) < 16:
+        sample["networks"].append(network)
+    sample["traits"] = list(dict.fromkeys(sample.get("traits", []) + evidence["capabilities"]))[:48]
+    if signal is not None and -127 <= signal < 0:
+        sample["signal"] = signal
+        bucket = str(int(signal // 10) * 10)
+        signals = sample.setdefault("signals", {})
+        signals[bucket] = signals.get(bucket, 0) + 1
+    if channel := evidence.get("channel"):
+        sample["channel"] = channel
+        channels = sample.setdefault("channels", {})
+        channels[str(channel)] = channels.get(str(channel), 0) + 1
+
+
 def _process_dot11_packet(
     pkt: object,
     devices: dict[str, MonitorModeDevice],
@@ -397,6 +425,10 @@ def _process_dot11_packet(
     device = devices[src_mac]
     evidence = observe_wifi_packet(pkt)
     evidence["captured_at"] = scan_time.isoformat()
+    if dot11.type == 0 and dot11.subtype in (4, 5):
+        key = "probe_request" if dot11.subtype == 4 else "probe_response"
+        sample = device.metadata.setdefault(key, {"count": 0, "networks": [], "at": scan_time.isoformat()})
+        _record_probe(sample, evidence, ssid, signal)
     device.metadata = merge_metadata(device.metadata, evidence)
     device.is_access_point = device.is_access_point or bool(evidence["ap_evidence"])
     device.channel = evidence.get("channel") or device.channel
