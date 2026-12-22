@@ -79,8 +79,6 @@ def line_history(session: Session, router: str, hours: int, now: datetime) -> di
     """Chart series, the current values, and what happened on the line."""
     end = as_naive_utc(as_utc(now))
     start = end - timedelta(hours=hours)
-    step = step_seconds(timedelta(hours=hours))
-    first, times = _buckets(start, end, step)
     names = (
         "at",
         "online",
@@ -102,6 +100,8 @@ def line_history(session: Session, router: str, hours: int, now: datetime) -> di
         .order_by(LineSample.at)
         .all()
     )
+    step = step_seconds(timedelta(hours=hours))
+    first, times = _buckets(start, end, step)
     values: dict[str, list[list[float]]] = {name: [[] for _ in times] for name in (*_LOWEST, *_AVERAGE, *_COUNTED)}
     offline = [False] * len(times)
     last_count: dict[str, int] = {}
@@ -135,6 +135,17 @@ def line_history(session: Session, router: str, hours: int, now: datetime) -> di
         current["stale"] = end - rows[-1].at > CURRENT_FOR
     return {
         "router": router,
+        "readings": {
+            "start": _iso(start),
+            "end": _iso(end),
+            "gapMs": int(_NOT_WATCHING_AFTER.total_seconds() * 1000),
+            "times": [_iso(row.at) for row in rows],
+            "shade": [row.online is False for row in rows],
+            "series": {
+                name: [getattr(row, name) for row in rows]
+                for name in ("cpu_percent", "memory_percent", "used_down_bps", "used_up_bps")
+            },
+        },
         "step_seconds": step,
         "times": times,
         "series": series,

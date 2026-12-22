@@ -55,7 +55,8 @@
             <div class="chart" data-chart="{{ name }}"></div>
             {% endfor %}
         </div>
-        <p class="history-note">Shaded: no connection. Gaps: nothing was measured.</p>
+        <p class="history-note">Shading marks a router-reported disconnect or an unreachable router. Gaps mean no measurement. Zero throughput means no measured traffic and can occur while online.</p>
+        <p class="history-note">Throughput and router resources use actual reading times. Lines break at missing values and when readings are more than ten minutes apart.</p>
         <h2>What happened on the line</h2>
         <div class="history-scroll"><table class="history-table" data-table="events"><thead><tr><th>When</th><th>What</th><th>How long</th></tr></thead><tbody></tbody></table></div>
 

@@ -43,6 +43,18 @@ def sample(session, minutes_ago: float, **fields: Any) -> None:
     session.flush()
 
 
+def test_asus_chart_five_minute_poll_drift(session):
+    sample(session, 20.25, online=True, cpu_percent=7, memory_percent=79, used_down_bps=100)
+    sample(session, 14.6, online=True, cpu_percent=8, memory_percent=80, used_down_bps=0)
+    result = queries.line_history(session, BOX, 24, NOW)
+    readings = result["readings"]
+    assert [time[11:19] for time in readings["times"]] == ["11:39:45", "11:45:24"]
+    assert readings["series"]["used_down_bps"] == [100, 0]
+    assert readings["series"]["cpu_percent"] == [7, 8]
+    assert readings["series"]["memory_percent"] == [79, 80]
+    assert readings["gapMs"] == 600000
+
+
 def test_dips_show_and_errors_are_deltas(session) -> None:
     for ago, rate, crc in ((14, 100, 1000), (13, 40, 1010), (8, 90, 3), (7, 95, 5)):
         sample(session, ago, online=True, rate_down_kbit=rate, crc_errors=crc)

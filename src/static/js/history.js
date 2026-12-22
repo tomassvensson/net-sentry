@@ -9,6 +9,7 @@
 /**
  * What /api/v1/history/line returns, as far as this file reads it.
  * @typedef {object} LineData
+ * @property {{times: string[], start: string, end: string, gapMs: number, shade: boolean[], series: Record<string, Series>}} readings
  * @property {string[]} times
  * @property {boolean[]} offline
  * @property {Record<string, Series>} series
@@ -144,7 +145,8 @@
             (line.availability_percent === 100 ? '100' : Math.min(99.99, line.availability_percent).toFixed(2)) + ' %', 'online while watched');
         tile(root, 'errors', line.totals.crc_errors === null ? '–' : formats.count(line.totals.crc_errors), 'in this period');
 
-        chart('throughput', {title: 'Measured throughput', format: 'bits', zero: true, series: pair(s.used_down_bps, s.used_up_bps)});
+        const readings = line.readings;
+        chart('throughput', {...readings, title: 'Measured throughput', format: 'bits', zero: true, series: pair(readings.series.used_down_bps, readings.series.used_up_bps)});
         [['down', 'Download'], ['up', 'Upload']].forEach(([key, label]) => chart('rate-' + key, {
             title: label + ' sync rate', format: 'kbit', series: [
                 {name: 'In use', values: s[`rate_${key}_kbit`], color: 'chart-' + key},
@@ -245,10 +247,10 @@
         tile(root, 'memory', now?.memory_percent != null ? formats.percent(now.memory_percent) : '–');
         render(/** @type {HTMLElement} */ (root.querySelector('[data-chart="resources"]')), {
             title: 'Router CPU and memory',
-            times: line.times,
+            ...line.readings,
             format: 'percent',
             zero: true,
-            series: pair(line.series.cpu_percent, line.series.memory_percent, ['CPU', 'Memory']),
+            series: pair(line.readings.series.cpu_percent, line.readings.series.memory_percent, ['CPU', 'Memory']),
         });
     }
 

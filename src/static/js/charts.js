@@ -4,7 +4,7 @@
 /** @typedef {{name: string, color: string}} ChartLegendEntry */
 /** @typedef {ChartLegendEntry & {values: (number | null)[]}} ChartSeries */
 /** @typedef {{title: string, note?: string, empty?: string, legend?: ChartLegendEntry[]}} ChartFrameSpec */
-/** @typedef {ChartFrameSpec & {kind?: 'line' | 'bar' | 'stack', format: ChartFormat, times: string[], series: ChartSeries[], zero?: boolean, shade?: boolean[]}} ChartSeriesSpec */
+/** @typedef {ChartFrameSpec & {kind?: 'line' | 'bar' | 'stack', format: ChartFormat, times: string[], series: ChartSeries[], zero?: boolean, shade?: boolean[], start?: string, end?: string, gapMs?: number}} ChartSeriesSpec */
 /** @typedef {[start: string, end: string, kind?: string, color?: string]} ChartSpan */
 /** @typedef {{label: string, hint: string, color: string, kind: string, spans: ChartSpan[]}} ChartPeriodRow */
 /** @typedef {ChartFrameSpec & {start: string, end: string, rows: ChartPeriodRow[], columns?: string[]}} ChartPeriodsSpec */
@@ -254,8 +254,8 @@
         const step = times.length > 1 ? times[1] - times[0] : 3600000;
         const bars = spec.kind === 'bar';
         const stacked = spec.kind === 'stack';
-        const start = times[0];
-        const end = times[times.length - 1] + (bars ? step : 0);
+        const start = spec.start ? Date.parse(spec.start) : times[0];
+        const end = spec.end ? Date.parse(spec.end) : times[times.length - 1] + (bars ? step : 0);
         /** @type {{base: number[], top: (number | null)[]}[]} */
         const tops = [];
         let below = times.map(() => 0);
@@ -267,8 +267,8 @@
             });
         }
         const shown = stacked ? below : spec.series.flatMap(series => series.values).filter(value => value !== null);
-        let low = Math.min(...shown);
-        let high = Math.max(...shown);
+        let low = shown.reduce((a, b) => Math.min(a, b), Infinity);
+        let high = shown.reduce((a, b) => Math.max(a, b), -Infinity);
         if (bars || stacked || spec.zero) low = Math.min(0, low);
         else {
             const room = Math.max((high - low) * 0.15, Math.abs(high) * 0.02, 1);
@@ -294,7 +294,9 @@
         (spec.shade || []).forEach((on, index) => {
             if (!on) return;
             const from = x(times[index]);
-            const band = Math.max(2, x(times[index] + step) - from);
+            const next = times[index + 1];
+            const until = spec.gapMs ? (next - times[index] <= spec.gapMs ? next : times[index]) : times[index] + step;
+            const band = Math.max(2, x(until) - from);
             svg('rect', {x: from, y: PAD.top, width: band, height: bottom - PAD.top, class: 'chart-offline'}, root);
         });
         yTicks.forEach(value => {
@@ -345,7 +347,10 @@
                     }
                     run = [];
                 };
-                values.forEach((/** @type {number | null} */ value, index) => { if (value === null) flush(); else run.push(index); });
+                values.forEach((/** @type {number | null} */ value, index) => {
+                    if (value === null || (spec.gapMs && index && times[index] - times[index - 1] > spec.gapMs)) flush();
+                    if (value !== null) run.push(index);
+                });
                 flush();
             });
         }
@@ -372,7 +377,7 @@
             });
             if (stacked) lines.reverse(); // in the order they are stacked on screen
             if (spec.shade && spec.shade[chosen]) lines.push({name: 'in this interval', value: 'Offline'});
-            tooltip(plot, place, PAD.top, when(times[chosen]), lines);
+            tooltip(plot, place, PAD.top, spec.gapMs ? window.NetSentryTime.format(new Date(times[chosen]), 'datetime') : when(times[chosen]), lines);
         };
         const hide = () => {
             cross.setAttribute('visibility', 'hidden');
@@ -381,7 +386,20 @@
         };
         root.addEventListener('pointermove', event => {
             const at = start + (event.clientX - root.getBoundingClientRect().left - PAD.left) / (right - PAD.left) * (end - start);
-            show((bars ? Math.floor : Math.round)((at - start) / step));
+            if (!spec.gapMs) {
+                show((bars ? Math.floor : Math.round)((at - start) / step));
+                return;
+            }
+            let left = 0;
+            let last = times.length - 1;
+            while (left < last) {
+                const mid = Math.floor((left + last) / 2);
+                if (times[mid] < at) left = mid + 1;
+                else last = mid;
+            }
+            const nearest = left && at - times[left - 1] < times[left] - at ? left - 1 : left;
+            if (Math.abs(times[nearest] - at) > spec.gapMs) hide();
+            else show(nearest);
         });
         root.addEventListener('pointerleave', hide);
         root.addEventListener('focus', () => show(chosen));
@@ -416,7 +434,7 @@
             .map((time, index) => /** @type {[string, (number | null)[]]} */ ([time, spec.series.map(series => series.values[index])]))
             .filter(([, values]) => values.some(value => value !== null))
             .reverse()
-            .map(([time, values]) => [when(time), ...values.map(value => (value === null ? '–' : formats[spec.format](value)))]), wasOpen);
+            .map(([time, values]) => [spec.gapMs ? window.NetSentryTime.format(new Date(time), 'datetime') : when(time), ...values.map(value => (value === null ? '–' : formats[spec.format](value)))]), wasOpen);
     }
 
     /* Rows of periods on one time axis. rows: [{label, hint, color, kind, spans: [[start, end, kind?, color?]]}];
