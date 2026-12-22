@@ -36,6 +36,7 @@ interface NetSentryCharts {
     periods(host: ChartHost, spec: ChartPeriodsSpec): void;
     heatmap(host: ChartHost, spec: ChartHeatmapSpec): void;
     scatter(host: ChartHost, spec: ChartScatterSpec): void;
+    curves(host: ChartHost, spec: ChartCurvesSpec): void;
     formats: Record<ChartFormat, (value: number) => string>;
     duration(seconds: number): string;
     number(value: number): string;

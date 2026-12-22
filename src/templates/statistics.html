@@ -30,6 +30,20 @@
             <div class="chart" data-chart="bluetooth"></div>
             <div class="chart" data-chart="bluetooth-days"></div>
             <div class="wide">
+                <label class="stats-select">Smoothing
+                    <select data-smoothing>
+                        <option value="0">Off</option>
+                        {% for db in [1, 2, 3, 5, 8] %}<option value="{{ db }}"{% if db == 3 %} selected{% endif %}>±{{ db }} dB</option>{% endfor %}
+                    </select>
+                </label>
+                <label class="stats-select" title="Only without smoothing">Bar width (smoothing off)
+                    <select data-per-db disabled>
+                        {% for db in [1, 2, 5, 10] %}<option value="{{ db }}"{% if db == 5 %} selected{% endif %}>{{ db }} dB</option>{% endfor %}
+                    </select>
+                </label>
+                <div class="chart" data-chart="signal-density"></div>
+            </div>
+            <div class="wide">
                 <label class="stats-select">Devices
                     <select data-heat-kind aria-label="Which devices the heatmap shows">
                         <option value="all">All</option>

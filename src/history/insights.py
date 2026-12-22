@@ -4,7 +4,8 @@ Everything is computed from history already stored: visibility windows, router W
 hourly traffic and scan cycles. Weekly heatmaps and per-day counts use the browser's time zone.
 """
 
-from collections import defaultdict
+import math
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
@@ -154,6 +155,73 @@ def presence(session: Session, hours: int, now: datetime, tz: tzinfo) -> dict[st
         "offline": [not on for on in watched],
         "bluetooth_days": {"days": ble_days, "devices": [len(days[day]) for day in ble_days]},
         "heatmap": {"days": (end - heat_start).days, "values": heat},
+    }
+
+
+def signal_density(
+    session: Session, hours: int, now: datetime, smoothing_db: int = 3, per_db: int = 5
+) -> dict[str, Any]:
+    """How many devices were heard at each signal strength, as a kernel density estimate.
+
+    A device counts once, at its average signal in the period (weighted by scans), and adds a Gaussian curve
+    there with standard deviation ``smoothing_db``, so devices with nearly the same signal add up to one peak.
+    Heights are devices per ``per_db`` dB. Without smoothing this is a plain histogram with bins that wide.
+    Records merged into another device are left out, as are devices without a signal reading.
+    """
+    start, end = _window(hours, now)
+    windows = (
+        session.query(
+            VisibilityWindow.mac_address,
+            VisibilityWindow.signal_strength_dbm,
+            VisibilityWindow.scan_count,
+            Device.device_type,
+        )
+        .join(Device, Device.mac_address == VisibilityWindow.mac_address)
+        .filter(
+            Device.merged_into.is_(None),
+            VisibilityWindow.signal_strength_dbm < 0,
+            VisibilityWindow.last_seen >= start,
+            VisibilityWindow.first_seen <= end,
+        )
+    )
+    totals: dict[tuple[str, str], list[float]] = defaultdict(lambda: [0.0, 0])
+    for mac, signal, scans, device_type in windows.yield_per(5000):
+        if signal is None:  # filtered above; for the type checker
+            continue
+        entry = totals[kind_of(device_type), mac]
+        entry[0] += signal * max(scans, 1)
+        entry[1] += max(scans, 1)
+    devices: dict[str, list[float]] = defaultdict(list)
+    for (kind, _), (total, weight) in totals.items():
+        devices[kind].append(total / weight)
+    every = [signal for found in devices.values() for signal in found]
+    levels: list[int] = []
+    if every and smoothing_db:
+        reach = 3 * smoothing_db
+        levels = list(range(math.floor(min(every) - reach), math.ceil(max(every) + reach) + 1))
+    elif every:
+        levels = list(range(math.floor(min(every) / per_db) * per_db, (math.floor(max(every) / per_db) + 1) * per_db))
+
+    def curve(signals: list[float]) -> list[float]:
+        if not smoothing_db:
+            counted = Counter(math.floor(s / per_db) for s in signals)
+            return [counted[level // per_db] for level in levels]
+        scale = per_db / (smoothing_db * math.sqrt(2 * math.pi))
+        return [
+            round(scale * sum(math.exp(-(((level - s) / smoothing_db) ** 2) / 2) for s in signals), 3)
+            for level in levels
+        ]
+
+    groups = [("all", "All", every), *((kind, KINDS[kind], devices[kind]) for kind in KINDS if devices.get(kind))]
+    return {
+        "signals": levels,
+        "series": [
+            {"kind": kind, "name": name, "devices": len(found), "values": curve(found)}
+            for kind, name, found in groups
+            if found
+        ],
+        "smoothing_db": smoothing_db,
+        "per_db": per_db,
     }
 
 

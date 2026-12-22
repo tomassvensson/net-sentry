@@ -58,7 +58,7 @@ def priority_history_api(
     return history.priority_history(session, router, hours, datetime.now(UTC))
 
 
-StatisticsPart = Literal["presence", "signal", "connections", "roaming", "radios", "traffic", "scanner"]
+StatisticsPart = Literal["presence", "density", "signal", "connections", "roaming", "radios", "traffic", "scanner"]
 
 
 @router.get("/statistics/{part}")
@@ -68,6 +68,8 @@ def statistics_api(
     hours: _HistoryHours = 24,
     tz: Annotated[str | None, Query(max_length=64, description="The browser's IANA time zone.")] = None,
     mac_address: Annotated[str | None, Query(max_length=17)] = None,
+    smoothing: Annotated[int, Query(ge=0, le=20, description="Signal density smoothing in dB, 0 for none.")] = 3,
+    per_db: Annotated[int, Query(ge=1, le=20, description="Signal density is counted per this many dB.")] = 5,
     _user: AuthUser = None,
 ) -> dict[str, Any]:
     """One section of the statistics page, such as presence, signal (vs ping), roaming, radios or scanner."""
@@ -76,6 +78,8 @@ def statistics_api(
     now = datetime.now(UTC)
     if part == "presence":
         return insights.presence(session, hours, now, insights.zone(tz))
+    if part == "density":
+        return insights.signal_density(session, hours, now, smoothing, per_db)
     if part == "signal":
         return insights.signal_vs_ping(session, hours, now, mac_address)
     if part == "connections":

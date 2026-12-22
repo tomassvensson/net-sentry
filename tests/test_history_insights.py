@@ -151,6 +151,28 @@ def test_signal_against_link_rate(session) -> None:
     assert len(one["devices"]) == 2
 
 
+def test_signal_density(session) -> None:
+    session.query(VisibilityWindow).delete()
+    for mac, signal, scans in ((PHONE, -60, 1), (PHONE, -64, 3), (BUDS, -62, 1), (LAN, None, 1)):
+        session.add(
+            VisibilityWindow(
+                mac_address=mac, first_seen=NOW, last_seen=NOW, signal_strength_dbm=signal, scan_count=scans
+            )
+        )
+    session.flush()
+    data = insights.signal_density(session, 24, NOW_UTC)
+    everyone = data["series"][0]
+    assert everyone["devices"] == 2  # one device counts once, and one has no signal
+    # -63 (the phone, weighted by scans) and -62 add up to one peak between them
+    assert data["signals"][everyone["values"].index(max(everyone["values"]))] in (-63, -62)
+    assert sum(everyone["values"]) / data["per_db"] == pytest.approx(2, abs=0.02)  # the area is the device count
+    plain = insights.signal_density(session, 24, NOW_UTC, smoothing_db=0, per_db=5)
+    assert plain["signals"] == list(range(-65, -60))  # one 5 dB bin holds -63 and -62
+    assert plain["series"][0]["values"] == [2, 2, 2, 2, 2]
+    session.query(VisibilityWindow).delete()
+    assert insights.signal_density(session, 24, NOW_UTC)["series"] == []
+
+
 def test_worst_connections(session) -> None:
     for mac, attempts, replies, total in (
         (LAN, 100, 99, 99.0),

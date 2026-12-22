@@ -9,6 +9,13 @@
     const status = /** @type {HTMLElement} */ (root.querySelector('[data-status]'));
     const heatKind = /** @type {HTMLSelectElement} */ (root.querySelector('[data-heat-kind]'));
     const signalDevice = /** @type {HTMLSelectElement} */ (root.querySelector('[data-signal-device]'));
+    const smoothing = /** @type {HTMLSelectElement} */ (root.querySelector('[data-smoothing]'));
+    const perDb = /** @type {HTMLSelectElement} */ (root.querySelector('[data-per-db]'));
+    // A bar width only exists without smoothing; on curves it would merely rescale the axis, so they keep 5 dB.
+    const densityQuery = () => {
+        perDb.disabled = smoothing.value !== '0';
+        return `&smoothing=${smoothing.value}&per_db=${perDb.disabled ? 5 : perDb.value}`;
+    };
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
     const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const HOURS = Array.from({length: 24}, (_, hour) => String(hour).padStart(2, '0'));
@@ -28,6 +35,8 @@
      * @typedef {{name: string, mac_address: string}} DeviceRef
      * @typedef {{times: string[], offline: boolean[], kinds: Record<string, string>, series: Record<string, number[]>,
      *   bluetooth_days: {days: string[], devices: number[]}, heatmap: {days: number, values: Record<string, number[][]>}}} PresenceStats
+     * @typedef {{signals: number[], smoothing_db: number, per_db: number,
+     *   series: {kind: string, name: string, devices: number, values: number[]}[]}} DensityStats
      * @typedef {{devices: DeviceRef[], points: {signal: number, rtt: number | null, loss: number | null, count: number, name: string}[],
      *   speeds: {signal: number, speed_kbit: number, count: number, name: string}[]}} SignalStats
      * @typedef {{measured: number, min_attempts: number,
@@ -127,6 +136,21 @@
             note: `Last ${presenceData.heatmap.days} days, in your time zone. Hours when the collector was not running are left out.`,
             rows: DAYS, columns: HOURS, values: presenceData.heatmap.values[kind], format: 'count', unit: 'devices on average',
             color: KIND_COLORS[kind] || 'chart-down',
+        });
+    }
+
+    /** @param {DensityStats} data */
+    function showDensity(data) {
+        charts().curves(host('signal-density'), {
+            title: 'How many devices at which signal strength',
+            note: `Devices per ${data.per_db} dB. Each device counts once, at its average signal`
+                + (data.smoothing_db ? `, spread over about ±${data.smoothing_db} dB so that close values add up.` : '. No smoothing.'),
+            step: !data.smoothing_db,
+            x: data.signals, xFormat: 'dbm', xLabel: 'Signal', yLabel: `devices per ${data.per_db} dB`,
+            series: data.series.map(series => ({
+                name: `${series.name} (${series.devices})`, values: series.values, color: KIND_COLORS[series.kind] || 'chart-up',
+            })),
+            empty: 'No device with a signal reading in this period.',
         });
     }
 
@@ -310,12 +334,13 @@
         root.setAttribute('aria-busy', 'true');
         try {
             const mac = signalDevice.value;
-            const [presence, signal, connections, roaming, radios, traffic, scanner] = await Promise.all([
-                get('presence'), get('signal', mac ? '&mac_address=' + encodeURIComponent(mac) : ''), get('connections'),
+            const [presence, density, signal, connections, roaming, radios, traffic, scanner] = await Promise.all([
+                get('presence'), get('density', densityQuery()), get('signal', mac ? '&mac_address=' + encodeURIComponent(mac) : ''), get('connections'),
                 get('roaming'), get('radios'), get('traffic'), get('scanner'),
             ]);
             if (mine !== request) return;
             showPresence(presence);
+            showDensity(density);
             showSignal(signal, mac);
             showConnections(connections);
             showRoaming(roaming);
@@ -340,7 +365,16 @@
             status.textContent = /** @type {Error} */ (error).message;
         }
     }
+    async function loadDensity() {
+        try {
+            showDensity(await get('density', densityQuery()));
+        } catch (error) {
+            status.textContent = /** @type {Error} */ (error).message;
+        }
+    }
     range.addEventListener('change', load);
+    smoothing.addEventListener('change', loadDensity);
+    perDb.addEventListener('change', loadDensity);
     heatKind.addEventListener('change', showPresenceHeat);
     signalDevice.addEventListener('change', loadSignal);
     const start = () => load();

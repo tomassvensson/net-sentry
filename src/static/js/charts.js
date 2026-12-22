@@ -12,6 +12,7 @@
 /** @typedef {{x: number | null, y: number | null, size?: number, label?: string}} ChartPointInput */
 /** @typedef {{x: number, y: number, size?: number, label?: string}} ChartPoint */
 /** @typedef {ChartFrameSpec & {points: ChartPointInput[], x: {format: ChartFormat, label: string}, y: {format: ChartFormat, label: string, zero?: boolean}, color?: string, sizeLabel?: string}} ChartScatterSpec */
+/** @typedef {ChartFrameSpec & {x: number[], series: ChartSeries[], xFormat: ChartFormat, xLabel: string, yLabel: string, step?: boolean}} ChartCurvesSpec */
 /** @typedef {HTMLElement & {stopChart?: (() => void) | null}} ChartHost */
 /** @typedef {{name: string, value: string, color?: string}} ChartTipLine */
 
@@ -700,5 +701,87 @@
             () => points.map(point => [...(points.some(p => p.label) ? [point.label || ''] : []), xFormat(point.x), yFormat(point.y), String(point.size || 1)]), wasOpen);
     }
 
-    window.NetSentryCharts = {render, periods, heatmap, scatter, formats, duration, number, when};
+    /* Smooth curves over a numeric axis. x: rising positions; every series has one value per position. */
+    /**
+     * @param {ChartHost} host
+     * @param {ChartCurvesSpec} spec
+     */
+    function curves(host, spec) {
+        if (host.stopChart) host.stopChart();
+        const wasOpen = Boolean(host.querySelector('.chart-table[open]'));
+        const plot = frame(host, spec);
+        plot.style.height = HEIGHT + 'px';
+        if (!spec.x.length) {
+            plot.append(el('p', 'chart-empty', spec.empty || 'No data in this period.'));
+            host.stopChart = null;
+            return;
+        }
+        const xFormat = formats[spec.xFormat];
+        host.stopChart = observe(plot, width => {
+            // The axis ends where the data does: rounding it out to nice numbers would squeeze the curves.
+            const [xLow, xHigh] = [spec.x[0], spec.x[spec.x.length - 1]];
+            const xTicks = Array.from({length: Math.floor(xHigh / 10) - Math.ceil(xLow / 10) + 1}, (_, i) => (Math.ceil(xLow / 10) + i) * 10);
+            const yTicks = ticks(0, Math.max(...spec.series.flatMap(series => series.values.map(value => value || 0))) || 1, false);
+            const yHigh = yTicks[yTicks.length - 1];
+            const right = width - PAD.right;
+            const bottom = HEIGHT - PAD.bottom;
+            /** @param {number} value */
+            const x = value => PAD.left + (value - xLow) / ((xHigh - xLow) || 1) * (right - PAD.left);
+            /** @param {number} value */
+            const y = value => bottom - value / yHigh * (bottom - PAD.top);
+            const root = svg('svg', {
+                width, height: HEIGHT, viewBox: `0 0 ${width} ${HEIGHT}`, tabindex: 0, role: 'img',
+                'aria-label': spec.title + '. Arrow keys read the curves; a table follows.',
+            });
+            yTicks.forEach(value => {
+                svg('line', {x1: PAD.left, x2: right, y1: y(value), y2: y(value), class: 'chart-grid'}, root);
+                svg('text', {x: PAD.left - 6, y: y(value) + 4, 'text-anchor': 'end', class: 'chart-tick'}, root).textContent = number(value);
+            });
+            const every = Math.ceil(xTicks.length / Math.max(2, Math.floor(width / 70)));
+            xTicks.forEach((value, index) => {
+                if (index % every) return;
+                svg('text', {x: x(value), y: bottom + 17, 'text-anchor': 'middle', class: 'chart-tick'}, root).textContent = xFormat(value);
+            });
+            spec.series.forEach(series => {
+                // A step chart holds each value for the whole unit around its position.
+                const offsets = spec.step ? [-0.5, 0.5] : [0];
+                const line = series.values.flatMap((value, index) =>
+                    offsets.map(offset => `${x(Math.max(xLow, Math.min(xHigh, spec.x[index] + offset)))},${y(value || 0)}`)).join(' ');
+                svg('polyline', {points: line, class: 'chart-line', style: `stroke:var(--${series.color})`}, root);
+            });
+            const cursor = svg('line', {y1: PAD.top, y2: bottom, class: 'chart-cross', visibility: 'hidden'}, root);
+            let chosen = 0;
+            /** @param {number} index */
+            const show = index => {
+                chosen = Math.max(0, Math.min(spec.x.length - 1, index));
+                const at = x(spec.x[chosen]);
+                cursor.setAttribute('x1', at);
+                cursor.setAttribute('x2', at);
+                cursor.setAttribute('visibility', 'visible');
+                tooltip(plot, at, PAD.top, `${spec.xLabel} ${xFormat(spec.x[chosen])}`,
+                    spec.series.map(series => ({name: series.name, value: number(series.values[chosen] || 0), color: series.color})));
+            };
+            const hide = () => { cursor.setAttribute('visibility', 'hidden'); hideTip(plot); };
+            root.addEventListener('pointermove', event => {
+                const share = (event.clientX - root.getBoundingClientRect().left - PAD.left) / (right - PAD.left);
+                show(Math.round(xLow + share * (xHigh - xLow) - spec.x[0]));  // positions are 1 apart
+            });
+            root.addEventListener('pointerleave', hide);
+            root.addEventListener('focus', () => show(chosen));
+            root.addEventListener('blur', hide);
+            root.addEventListener('keydown', event => {
+                /** @type {Record<string, number>} */
+                const move = {ArrowLeft: chosen - 1, ArrowRight: chosen + 1, Home: 0, End: spec.x.length - 1};
+                if (event.key === 'Escape') hide();
+                if (!(event.key in move)) return;
+                event.preventDefault();
+                show(move[event.key]);
+            });
+            plot.replaceChildren(root);
+        });
+        tableView(host, [spec.xLabel, ...spec.series.map(series => `${series.name}, ${spec.yLabel}`)],
+            () => spec.x.map((value, index) => [xFormat(value), ...spec.series.map(series => number(series.values[index] || 0))]), wasOpen);
+    }
+
+    window.NetSentryCharts = {curves, render, periods, heatmap, scatter, formats, duration, number, when};
 })();
