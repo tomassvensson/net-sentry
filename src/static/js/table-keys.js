@@ -90,10 +90,10 @@
             if (link) { event.preventDefault(); link.click(); }
         } else if ((key === ' ' || key === 'x') && !interactive(event.target)) {
             const box = /** @type {HTMLInputElement | null} */ (row.querySelector('input[data-select]'));
-            if (box) { event.preventDefault(); box.click(); }  // a click, so the bulk bar counts it like a mouse tick
+            if (box?.offsetParent) { event.preventDefault(); box.click(); }  // not while that column is off  // a click, so the bulk bar counts it like a mouse tick
         } else if (key === 's' && !interactive(event.target)) {
             const button = /** @type {HTMLElement | null} */ (row.querySelector('button[data-status-mac]'));
-            if (button) { event.preventDefault(); button.click(); }
+            if (button?.offsetParent) { event.preventDefault(); button.click(); }  // not while the Tags column is off
             document.dispatchEvent(new CustomEvent('ns-table-keyboard'));
         }
     });

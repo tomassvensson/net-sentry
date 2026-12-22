@@ -72,6 +72,14 @@
             align-items: center;
             flex-wrap: wrap;
         }
+            flex-direction: column; align-items: stretch; max-height: 80vh; overflow-y: auto; padding: 0.5rem;
+        .column-menu { display: inline-block; position: relative; margin-right: 0.5rem; }
+        .column-menu > summary { list-style: none; }
+        .column-menu-panel { position: absolute; z-index: 30; top: 100%; left: 0; max-height: 70vh; overflow-y: auto; padding: 0.4rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35); }
+        .column-menu li { display: flex; align-items: center; gap: 0.3rem; list-style: none; padding: 0.1rem 0; white-space: nowrap; }
+        .column-menu li label { flex: 1; min-width: 11rem; cursor: pointer; }
+        .column-menu li .btn:disabled { opacity: 0.35; cursor: default; }
+        .column-menu li .btn { margin: 0; }
         .btn {
             padding: 0.4rem 0.8rem;
             border: 1px solid var(--border);
@@ -181,7 +189,7 @@
         .device-signal { text-align: right; font-variant-numeric: tabular-nums; }
         tr:hover { background: rgba(255,255,255,0.03); }
         #device-table-body tr.kbd-selected > td { background: rgba(255, 213, 79, 0.12); }
-        #device-table-body tr.kbd-selected > td:first-child { box-shadow: inset 3px 0 0 #ffd54f; }
+        #device-table-body tr.kbd-selected > td:nth-child(1 of :not([hidden])) { box-shadow: inset 3px 0 0 #ffd54f; }
         .badge {
             display: inline-block;
             padding: 0 0.35rem;
@@ -262,15 +270,22 @@
             <p class="status-hint">Keys: ↑ ↓ highlight a device, Space or x ticks it, Enter opens it, s edits its tags, Esc clears the highlight and ticks, / searches, r refreshes. g then an underlined letter opens that page (g d: devices); u goes up a level.</p>
         </div>
         {% include "device_filter.html" %}
-        <p class="sort-help">
+        <div class="sort-help">
             {% if sorts %}<a class="btn" href="/{% if filter_prefix %}?{{ filter_prefix[:-1] }}{% endif %}">Reset sort</a>{% endif %}
+            <details class="column-menu" id="column-menu">
+                <summary class="btn">Columns</summary>
+                <div class="column-menu-panel">
+                    <ul></ul>
+                    <button type="button" class="btn" data-reset-columns>Default columns</button>
+                </div>
+            </details>
             Click headings in priority order. Click a selected heading again to reverse it.
-        </p>
+        </div>
         <div class="table-scroll" role="region" aria-label="Devices">
         <table>
             <thead>
                 <tr>
-                    <th class="select-col" scope="col"><input type="checkbox" id="select-page" aria-label="Select all devices on this page" title="Select all devices on this page (Shift-click a row's box to select a range)"></th>
+                    <th class="select-col" scope="col" data-column="select" data-label="Tick boxes"><input type="checkbox" id="select-page" aria-label="Select all devices on this page" title="Select all devices on this page (Shift-click a row's box to select a range)"></th>
                     {% for key, label, description, initial_order in [
                         ('status', 'Tags', 'Sort by first tag. Click an icon to edit tags', 'desc'),
                         ('mac', 'MAC Address', 'Sort by MAC address', 'asc'),
@@ -289,7 +304,7 @@
                     ] %}
                     {% set direction = sorts.get(key) %}
                     {% set priority = (sorts|list).index(key) + 1 if direction else 0 %}
-                    <th{% if key == 'signal' %} class="device-signal"{% elif key in ('status', 'ip', 'type', 'last_seen', 'first_seen', 'ping_loss') %} class="narrow"{% endif %} scope="col" data-column="{{ key }}" aria-sort="{{ ('ascending' if direction == 'asc' else 'descending') if priority == 1 else 'none' }}">
+                    <th{% if key == 'signal' %} class="device-signal"{% elif key in ('status', 'ip', 'type', 'last_seen', 'first_seen', 'ping_loss') %} class="narrow"{% endif %} scope="col" data-column="{{ key }}" data-label="{{ label }}" aria-sort="{{ ('ascending' if direction == 'asc' else 'descending') if priority == 1 else 'none' }}">
                         <a class="sort-link" href="/?{{ filter_prefix }}{{ sort_query(sorts, key, initial_order) }}" title="{{ description }}{% if priority %}. Priority {{ priority }}, {{ 'ascending' if direction == 'asc' else 'descending' }}{% endif %}">{{ label }}{% if priority %}&nbsp;{% if sorts|length > 1 %}<sup>{{ priority }}</sup>{% endif %}{{ '▲' if direction == 'asc' else '▼' }}{% endif %}</a>
                     </th>
                     {% endfor %}
@@ -346,5 +361,6 @@
 <script src="/static/js/bulk.js" defer></script>
 <script src="/static/js/status-picker.js" defer></script>
 <script src="/static/js/table-keys.js" defer></script>
+<script src="/static/js/columns.js" defer></script>
 </body>
 </html>

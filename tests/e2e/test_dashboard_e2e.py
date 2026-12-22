@@ -2386,3 +2386,33 @@ def test_problem_report_is_shown_and_sent_only_on_request(page: Page, base_url: 
     dialog.get_by_role("button", name="Close").click()
     expect(dialog).to_have_count(0)
     expect(page.get_by_role("button", name="Report a problem")).to_be_visible()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_columns_can_be_hidden_moved_and_are_remembered(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    mac = "02:C0:1D:00:00:01"
+    with get_session(_engine) as session:
+        session.add(Device(mac_address=mac, device_type="bluetooth", device_name="Column buds"))
+    page.set_viewport_size({"width": 1920, "height": 900})
+    page.goto(base_url + "/?q=Column+buds")
+    headings = page.locator("thead th[data-column]:visible")
+    expect(headings.first).to_have_attribute("data-column", "select")
+    page.locator("#column-menu > summary").click()
+    page.get_by_role("checkbox", name="MAC Address").uncheck()
+    page.get_by_role("button", name="Move Name earlier").click()
+    page.get_by_role("button", name="Move Tick boxes later").click()
+    page.reload()
+    expect(page.locator('thead th[data-column="mac"]')).to_be_hidden()
+    order = page.locator("thead th[data-column]").evaluate_all("cells => cells.map(cell => cell.dataset.column)")
+    assert order.index("name") + 1 == order.index("category")
+    assert order[:2] == ["status", "select"]
+    row = page.locator("#device-table-body tr").first
+    assert row.locator("td[data-column]").evaluate_all("cells => cells.map(cell => cell.dataset.column)") == order
+    expect(row.locator('td[data-column="mac"]')).to_be_hidden()
+    with get_session(_engine) as session:
+        session.query(Device).filter_by(mac_address=mac).delete()
