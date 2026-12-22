@@ -194,8 +194,8 @@ def describe_udp_reply(port: int, data: bytes) -> tuple[str, str | None, str | N
         recursion = bool(data[3] & 0x80)
         return "dns", None, "answers queries" + (", offers recursion" if recursion else "")
     if text.startswith("HTTP/") or port == 1900:
-        server = re.search(r"^SERVER:\s*(.+?)\r?$", text, re.IGNORECASE | re.MULTILINE)
-        target = re.search(r"^ST:\s*(.+?)\r?$", text, re.IGNORECASE | re.MULTILINE)
+        server = re.search(r"^SERVER:[ \t]*([^ \t\r\n][^\r\n]*)", text, re.IGNORECASE | re.MULTILINE)
+        target = re.search(r"^ST:[ \t]*([^ \t\r\n][^\r\n]*)", text, re.IGNORECASE | re.MULTILINE)
         return "ssdp", server.group(1)[:120] if server else None, target.group(1)[:120] if target else _printable(data)
     if port == 137:
         names = _netbios_names(data)
