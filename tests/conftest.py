@@ -35,6 +35,15 @@ _T1 = datetime(2025, 1, 1, 12, 5, 0, tzinfo=UTC)
 # ---------------------------------------------------------------------------
 
 
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Run the browser tests last.
+
+    Playwright's session fixtures keep an event loop running in the main thread until the
+    session ends, so a later test that calls ``asyncio.run()`` would fail.
+    """
+    items.sort(key=lambda item: item.get_closest_marker("e2e") is not None)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def assert_asyncio_mode_strict(pytestconfig: pytest.Config) -> None:
     """Assert that asyncio_mode is set to 'strict' in the pytest configuration.
