@@ -28,7 +28,8 @@
      * @typedef {{name: string, mac_address: string}} DeviceRef
      * @typedef {{times: string[], offline: boolean[], kinds: Record<string, string>, series: Record<string, number[]>,
      *   bluetooth_days: {days: string[], devices: number[]}, heatmap: {days: number, values: Record<string, number[][]>}}} PresenceStats
-     * @typedef {{devices: DeviceRef[], points: {signal: number, rtt: number | null, loss: number | null, count: number, name: string}[]}} SignalStats
+     * @typedef {{devices: DeviceRef[], points: {signal: number, rtt: number | null, loss: number | null, count: number, name: string}[],
+     *   speeds: {signal: number, speed_kbit: number, count: number, name: string}[]}} SignalStats
      * @typedef {{measured: number, min_attempts: number,
      *   loss: (DeviceRef & {loss_percent: number, attempts: number, rtt_ms: number | null})[],
      *   slow: (DeviceRef & {rtt_ms: number | null, rtt_max_ms: number | null, loss_percent: number | null})[]}} ConnectionStats
@@ -150,9 +151,17 @@
             title: 'Wi-Fi signal and packet loss', x: {label: 'signal', format: 'dbm'}, y: {label: 'lost', format: 'percent', zero: true},
             points: points('loss'), sizeLabel, empty, color: 'chart-up',
         });
+        scatter(host('signal-speed'), {
+            title: 'Wi-Fi signal and connection speed', x: {label: 'signal', format: 'dbm'}, y: {label: 'link rate', format: 'kbit', zero: true},
+            points: data.speeds.map(point => ({x: point.signal, y: point.speed_kbit, size: point.count, label: point.name})),
+            sizeLabel: 'readings', color: 'chart-realtime',
+            empty: 'The router reported no Wi-Fi signal and link rate in this period.',
+        });
         /** @type {HTMLElement} */ (root.querySelector('[data-signal-note]')).textContent = (all
             ? 'One dot per device and 2 dB of signal; bigger dots stand for more readings. '
-            : 'One dot per 5 minutes. ') + 'Signal as the router reports it. At most the last 7 days count: older ping history is kept per hour.';
+            : 'Ping charts: one dot per 5 minutes. Speed chart: one dot per signal value and 10 Mbit/s. ')
+            + 'Signal as the router reports it. Connection speed is the Wi-Fi link rate towards the device, not a speed test. '
+            + 'The ping charts count at most the last 7 days: older ping history is kept per hour.';
     }
 
     /** @param {ConnectionStats} data */

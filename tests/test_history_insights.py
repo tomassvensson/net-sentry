@@ -131,6 +131,26 @@ def test_signal_against_ping(session) -> None:
     assert insights.signal_vs_ping(session, 2160, NOW_UTC, None)["hours"] == 168
 
 
+def test_signal_against_link_rate(session) -> None:
+    for mac, days, signal, speed in (
+        (PHONE, 0, -45, 800_000),
+        (PHONE, 0, -46, 600_000),
+        (PHONE, 20, -70, 100_000),  # older than the ping charts reach
+        (BUDS, 0, -60, 300_000),
+        (BUDS, 0, -60, 0),  # no rate reported
+    ):
+        at = NOW - timedelta(days=days, minutes=1)
+        session.add(WifiSample(mac_address=mac, router="box", at=at, signal_dbm=signal, speed_down_kbit=speed))
+    session.flush()
+    everyone = insights.signal_vs_ping(session, 720, NOW_UTC, None)
+    phone = [(p["signal"], p["speed_kbit"], p["count"]) for p in everyone["speeds"] if p["name"] == "Phone"]
+    assert phone == [(-69, 100_000, 1), (-45, 700_000, 2)]
+    one = insights.signal_vs_ping(session, 720, NOW_UTC, PHONE)
+    assert [(p["signal"], p["speed_kbit"]) for p in one["speeds"]] == [(-70, 100_000), (-46, 600_000), (-45, 800_000)]
+    assert one["devices"] == everyone["devices"]  # choosing a device does not shorten the list
+    assert len(one["devices"]) == 2
+
+
 def test_worst_connections(session) -> None:
     for mac, attempts, replies, total in (
         (LAN, 100, 99, 99.0),

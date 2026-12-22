@@ -187,19 +187,51 @@ def _names(session: Session, macs: Iterable[str], hints: dict[str, str] | None =
     return found
 
 
+def _signal_vs_speed(
+    session: Session, hours: int, now: datetime, mac: str | None
+) -> tuple[set[str], list[dict[str, Any]]]:
+    """Devices with both readings, and the points of router-reported signal against link rate towards the device.
+
+    All devices: one point per device and 2 dB of signal, with the average rate. One device: one point per
+    signal value and 10 Mbit/s of rate, so that months of readings stay a chart a browser can draw.
+    """
+    start, end = _window(hours, now)
+    readings = session.query(WifiSample.mac_address, WifiSample.signal_dbm, WifiSample.speed_down_kbit).filter(
+        WifiSample.at >= start,
+        WifiSample.at <= end,
+        WifiSample.signal_dbm.is_not(None),
+        WifiSample.speed_down_kbit > 0,
+    )
+    with_data = {device for (device,) in readings.with_entities(WifiSample.mac_address).distinct()}
+    if mac:
+        readings = readings.filter(WifiSample.mac_address == mac)
+    bins: dict[tuple[str, int, int], list[int]] = defaultdict(lambda: [0, 0])
+    for device, signal, speed in readings.yield_per(5000):
+        if signal is None or speed is None:  # filtered above; for the type checker
+            continue
+        key = (device, signal, round(speed / 10_000)) if mac else (device, signal // 2 * 2 + 1, 0)
+        entry = bins[key]
+        entry[0] += speed
+        entry[1] += 1
+    points = [
+        {"mac_address": device, "signal": signal, "speed_kbit": round(total / count), "count": count}
+        for (device, signal, _), (total, count) in sorted(bins.items())
+    ]
+    return with_data, points
+
+
 def signal_vs_ping(session: Session, hours: int, now: datetime, mac: str | None) -> dict[str, Any]:
-    """Router-reported Wi-Fi signal against ping time and loss in the same 5 minutes.
+    """Router-reported Wi-Fi signal against ping time and loss in the same 5 minutes, and against link rate.
 
     All devices: one point per device and 2 dB of signal. One device: one point per 5 minutes. Ping rows are
-    merged into hours after a week, so at most the last week counts.
+    merged into hours after a week, so at most the last week counts for pings; link rates cover the whole period.
     """
+    speed_devices, speeds = _signal_vs_speed(session, hours, now, mac)
     start, end = _window(min(hours, 168), now)
     signals: dict[tuple[str, datetime], list[int]] = defaultdict(list)
     samples = session.query(WifiSample.mac_address, WifiSample.at, WifiSample.signal_dbm).filter(
         WifiSample.at >= start, WifiSample.at <= end, WifiSample.signal_dbm.is_not(None)
     )
-    if mac:
-        samples = samples.filter(WifiSample.mac_address == mac)
     for device, at, reading in samples:
         if reading is not None:
             signals[device, interval_start(at, FINE)].append(reading)
@@ -211,14 +243,15 @@ def signal_vs_ping(session: Session, hours: int, now: datetime, mac: str | None)
         PingSample.rtt_count,
         PingSample.rtt_sum_ms,
     ).filter(PingSample.seconds == FINE, PingSample.at >= start, PingSample.at <= end)
-    if mac:
-        pings = pings.filter(PingSample.mac_address == mac)
     pairs: list[tuple[str, float, int, int, int, float]] = []
     for device, at, attempts, replies, timed, total in pings:
         if (found := signals.get((device, at))) and attempts:
             pairs.append((device, sum(found) / len(found), attempts, replies, timed, total))
-    with_data = sorted({device for device, *_ in pairs})
-    names = _names(session, with_data if not mac else [*with_data, mac])
+    # The list of devices to choose from stays complete while one of them is chosen.
+    with_data = speed_devices | {device for device, *_ in pairs}
+    if mac:
+        pairs = [pair for pair in pairs if pair[0] == mac]
+    names = _names(session, with_data)
     points: list[dict[str, Any]]
     if mac:
         points = [
@@ -254,6 +287,7 @@ def signal_vs_ping(session: Session, hours: int, now: datetime, mac: str | None)
             ({"mac_address": m, "name": names.get(m, m)} for m in with_data), key=lambda d: d["name"].lower()
         ),
         "points": points,
+        "speeds": [{**point, "name": names[point["mac_address"]]} for point in speeds],
         "hours": int((end - start).total_seconds() // 3600),
     }
 

@@ -69,7 +69,7 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 | **Synthetic development data** | Hardware-free UI demo and collector replay; see [synthetic examples](examples/synthetic/README.md) |
 | **Device table filters** | Search and filter the table (tags, type, category, last seen, ports, address, notifications); save filters by name and pick one to open the table with |
 | **Bluetooth look-alikes** | Records with the same name and vendor, chains of rotating addresses with their signal, and merging them into one device; advertised services and message types kept |
-| **Statistics** | Devices around over time, weekly heatmaps, signal vs ping and loss, worst connections, Wi-Fi roaming, busiest devices and scanner health |
+| **Statistics** | Devices around over time, weekly heatmaps, signal vs ping, loss and connection speed, worst connections, Wi-Fi roaming, busiest devices and scanner health |
 | **Bulk actions** | Select devices in the table to hide them until they appear again, delete them with their history, or scan ports or Bluetooth info together |
 | **Ping history** | Ping time and packet loss over time on each device's page |
 | **Visibility windows** | Only start/end of each presence window is stored (efficient, not every ping) |
