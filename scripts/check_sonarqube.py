@@ -12,9 +12,18 @@ Environment variables:
 import argparse
 import json
 import sys
+import urllib.parse
 import urllib.request
 from base64 import b64encode
 from typing import Any
+
+
+def _api_url(base_url: str, path: str, **params: str) -> str:
+    """Build a request URL; only web addresses are allowed, so ``file:`` and the like cannot be opened."""
+    parts = urllib.parse.urlsplit(base_url)
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
+        raise ValueError(f"Not an http(s) server URL: {base_url}")
+    return f"{base_url.rstrip('/')}/{path}?{urllib.parse.urlencode(params)}"
 
 
 def get_quality_gate_status(base_url: str, project_key: str, token: str) -> dict[str, Any]:
@@ -28,7 +37,7 @@ def get_quality_gate_status(base_url: str, project_key: str, token: str) -> dict
     Returns:
         Quality gate status dictionary.
     """
-    url = f"{base_url}/api/qualitygates/project_status?projectKey={project_key}"
+    url = _api_url(base_url, "api/qualitygates/project_status", projectKey=project_key)
     auth = b64encode(f"{token}:".encode()).decode()
     req = urllib.request.Request(url, headers={"Authorization": f"Basic {auth}"})
 
@@ -49,7 +58,7 @@ def get_measures(base_url: str, project_key: str, token: str, metric_keys: list[
         Measures dictionary.
     """
     metrics = ",".join(metric_keys)
-    url = f"{base_url}/api/measures/component?component={project_key}&metricKeys={metrics}"
+    url = _api_url(base_url, "api/measures/component", component=project_key, metricKeys=metrics)
     auth = b64encode(f"{token}:".encode()).decode()
     req = urllib.request.Request(url, headers={"Authorization": f"Basic {auth}"})
 
