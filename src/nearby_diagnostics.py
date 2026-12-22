@@ -108,11 +108,39 @@ def _linux_report(interface: str) -> dict[str, Any]:
     return report
 
 
+def _driver_notes(report: dict[str, Any]) -> list[str]:
+    descriptions = {a["name"]: a.get("description") for a in report["adapters"]}
+    features = {
+        "p2p device discovery": "peer discovery",
+        "p2p background discovery": "background discovery",
+        "p2p service name discovery": "service name discovery",
+        "p2p service info discovery": "service info discovery",
+    }
+    notes: dict[str, list[str]] = {}
+    interface = ""
+    for line in report.get("drivers", []):
+        key, _, value = line.partition(":")
+        key, value = key.strip().casefold(), value.strip()
+        if key in {"interface name", "schnittstellenname", "nom de l’interface", "nom de l'interface"}:
+            interface = value
+        elif interface and key in features and value.casefold() in {"supported", "not supported"}:
+            notes.setdefault(interface, []).append(f"{features[key]} {value.lower()}")
+    result = []
+    for name, capabilities in notes.items():
+        label = f"{name} ({descriptions[name]})" if descriptions.get(name) else name
+        result.append(f"{label} reports Wi-Fi Direct " + ", ".join(capabilities) + ".")
+    return result
+
+
 def conclusions(report: dict[str, Any], *, bluetooth: bool) -> list[str]:
     """Say in words what the numbers mean and what to try next."""
     found: list[str] = []
     windows = report["host"].startswith("Windows")
     adapters, radios = report["adapters"], report["radios"]
+    if windows:
+        found.extend(_driver_notes(report))
+        if any(s.get("name") == "WFDSConMgrSvc" and s.get("status") == "Stopped" for s in report.get("services", [])):
+            found.append("WFDSConMgrSvc was stopped at sampling time. This alone does not explain an empty scan.")
     if windows and not adapters:
         found.append("Windows lists no Wi-Fi adapter, so Wi-Fi Direct and WCN cannot work.")
     if any(a["status"] in {"Disabled", "Not Present"} for a in adapters):
@@ -131,9 +159,9 @@ def conclusions(report: dict[str, Any], *, bluetooth: bool) -> list[str]:
         )
     if not wifi:
         found.append(
-            "Nothing answered over Wi-Fi Direct or WCN. Phones answer only while their Wi-Fi Direct screen is open: "
-            "open it on one phone and test again. If that phone still does not appear, this PC or its driver is "
-            "the likely cause."
+            "Nothing answered over Wi-Fi Direct or WCN. Open a phone's Wi-Fi Direct screen or start the "
+            "Net Sentry Android discoverability test and retry while it is active. "
+            "Ordinary Wi-Fi probe requests are separate from this test."
         )
     if present:
         found.append(f"{len(present)} endpoint(s) would be recorded by a normal scan.")

@@ -10,6 +10,26 @@ from src.api import app
 from src.nearby_diagnostics import NearbyTest, conclusions, nearby_test
 
 
+def test_driver_capabilities_are_separate():
+    report = {
+        "host": "Windows",
+        "adapters": [],
+        "radios": [],
+        "endpoints": [],
+        "drivers": [
+            "Interface name: USB",
+            "P2P Device Discovery : Not Supported",
+            "Interface name: Internal",
+            "P2P Device Discovery : Supported",
+            "P2P Background Discovery : Not Supported",
+            "P2P Service Info Discovery : Unknown",
+        ],
+    }
+    notes = conclusions(report, bluetooth=False)
+    assert "USB reports Wi-Fi Direct peer discovery not supported." in notes
+    assert "Internal reports Wi-Fi Direct peer discovery supported, background discovery not supported." in notes
+
+
 def windows_output(**extra):
     return json.dumps(
         {
