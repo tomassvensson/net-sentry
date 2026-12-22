@@ -154,6 +154,12 @@ def _start_server(port: int) -> tuple[Server, threading.Thread]:
 
 
 @pytest.fixture(scope="session")
+def browser_context_args(browser_context_args):
+    """Wide enough for the main page's buttons to be in the heading's line; narrower tests set their own size."""
+    return {**browser_context_args, "viewport": {"width": 1920, "height": 1080}}
+
+
+@pytest.fixture(scope="session")
 def base_url(tmp_path_factory) -> Generator[str]:
     """Start the FastAPI server once per test session and yield the base URL."""
     from src.api import set_engine
@@ -2416,3 +2422,18 @@ def test_columns_can_be_hidden_moved_and_are_remembered(page: Page, base_url: st
     expect(row.locator('td[data-column="mac"]')).to_be_hidden()
     with get_session(_engine) as session:
         session.query(Device).filter_by(mac_address=mac).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_header_buttons_collapse_into_a_menu(page: Page, base_url: str) -> None:
+    page.goto(base_url)
+    menu = page.get_by_role("button", name="Menu", exact=True)
+    expect(menu).to_be_hidden()
+    page.set_viewport_size({"width": 600, "height": 800})
+    expect(menu).to_be_visible()
+    expect(page.get_by_role("button", name="Refresh", exact=True)).to_be_visible()
+    expect(page.get_by_role("link", name="Statistics", exact=True)).to_be_hidden()
+    menu.click()
+    expect(page.get_by_role("link", name="Statistics", exact=True)).to_be_visible()
+    assert page.evaluate("document.querySelector('.header').offsetHeight") < 70
