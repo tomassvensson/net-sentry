@@ -1,5 +1,7 @@
 (() => {
     'use strict';
+    const period = /** @type {HTMLSelectElement} */ (document.getElementById('minutes'));
+    period.addEventListener('change', () => period.form?.requestSubmit());
     const charts = document.getElementById('capture-charts');
     if (charts) {
         const data = JSON.parse(charts.getAttribute('data-series') || '{}');
@@ -9,9 +11,9 @@
             const host = document.createElement('div');
             host.className = 'chart';
             charts.append(host);
-            window.NetSentryCharts.render(host, {title, format, times: data.times, series, zero: format === 'percent' || format === 'count'});
+            window.NetSentryCharts.render(host, {title, format, times: data.times, start: data.start, end: data.end, series, zero: format === 'percent' || format === 'count'});
         }
-        plot('Captured frames', 'count', [{name: 'Frames', values: data.frames, color: 'chart-down'}]);
+        plot('Captured frames per capture', 'count', [{name: 'Frames', values: data.frames, color: 'chart-down'}]);
         plot('Observed retries', 'percent', [{name: 'Retries', values: data.retry, color: 'chart-up'}]);
         plot('Bad FCS flags', 'percent', [{name: 'Bad FCS', values: data.fcs, color: 'chart-background'}]);
         plot('Mean signal and noise', 'dbm', [

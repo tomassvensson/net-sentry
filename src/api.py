@@ -2993,11 +2993,15 @@ def radio_diagnostics_page(
     _user: UiAuthUser = None,
     page: Annotated[int, Query(ge=1)] = 1,
     through: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+    minutes: Annotated[int, Query(ge=1, le=2160 * 60)] = 60,
 ) -> HTMLResponse:
     """Show observed capture indicators separately from router-reported radar events."""
     size = 25
     through = through or session.query(func.max(RadioCapture.id)).scalar() or 0
-    query = session.query(RadioCapture).filter(RadioCapture.id <= through)
+    end = datetime.now(UTC)
+    since = end - timedelta(minutes=minutes)
+    in_period = RadioCapture.started_at >= since.replace(tzinfo=None)
+    query = session.query(RadioCapture).filter(RadioCapture.id <= through, in_period)
     total = query.count()
     pages = max(1, (total + size - 1) // size)
     page = min(page, pages)
@@ -3014,7 +3018,14 @@ def radio_diagnostics_page(
         context={
             "captures": captures,
             "events": events,
-            "series": capture_series(captures),
+            "series": {
+                **capture_series(
+                    session.query(*RadioCapture.__table__.columns).filter(in_period).yield_per(5000), minutes
+                ),
+                "start": since.isoformat(),
+                "end": end.isoformat(),
+            },
+            "minutes": minutes,
             "page": page,
             "pages": pages,
             "total": total,

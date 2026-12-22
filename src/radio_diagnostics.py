@@ -2,7 +2,9 @@
 
 import hashlib
 import re
-from datetime import UTC, datetime
+from collections import defaultdict
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.exc import IntegrityError
@@ -10,22 +12,56 @@ from sqlalchemy.orm import Session
 
 from src.models import RadioCapture, RadioEvent
 
+_MAX_POINTS = 200
+_GAP = timedelta(minutes=15)  # a longer silence breaks the lines instead of being bridged
 
-def capture_series(captures: list[RadioCapture]) -> dict[str, list[Any]]:
-    """Use exactly the visible rows, oldest first. Missing driver readings stay missing."""
+
+def _mean(pairs: list[tuple[float | None, int]]) -> float | None:
+    """Weighted mean of the readings that exist."""
+    known = [(value, weight) for value, weight in pairs if value is not None and weight]
+    total = sum(weight for _, weight in known)
+    return sum(value * weight for value, weight in known) / total if total else None
+
+
+def _share(part: int, whole: int) -> float | None:
+    return 100 * part / whole if whole else None
+
+
+def capture_series(captures: Iterable[Any], minutes: int) -> dict[str, list[Any]]:
+    """Chart points for the captures of a period, oldest first; captures close together are combined.
+
+    A long period has too many captures to draw, so each point covers an equal slice of it.
+    Missing driver readings stay missing.
+    """
     from src.presence_calendar import as_utc
 
-    rows = captures[::-1]
-    return {
-        "times": [as_utc(c.started_at).isoformat() for c in rows],
-        "frames": [c.frames for c in rows],
-        "frequencies": [len(c.frequencies_mhz.split(",")) if c.frequencies_mhz else None for c in rows],
-        "retry": [100 * c.retry_frames / c.data_management_frames if c.data_management_frames else None for c in rows],
-        "fcs": [100 * c.bad_fcs_frames / c.flags_reported_frames if c.flags_reported_frames else None for c in rows],
-        "signal": [c.signal_avg_dbm for c in rows],
-        "noise": [c.noise_avg_dbm for c in rows],
-        "snr": [c.snr_avg_db for c in rows],
+    seconds = max(1, minutes * 60 // _MAX_POINTS)
+    slices: dict[int, list[Any]] = defaultdict(list)
+    for capture in captures:
+        slices[int(as_utc(capture.started_at).timestamp()) // seconds].append(capture)
+    result: dict[str, list[Any]] = {
+        name: [] for name in ("times", "frames", "frequencies", "retry", "fcs", "signal", "noise", "snr")
     }
+    previous = None
+    for number, rows in sorted(slices.items()):
+        at = datetime.fromtimestamp(number * seconds, UTC)
+        if previous is not None and at - previous > max(_GAP, timedelta(seconds=3 * seconds)):
+            for name, values in result.items():
+                values.append((previous + timedelta(seconds=seconds)).isoformat() if name == "times" else None)
+        previous = at
+        point = {
+            "times": at.isoformat(),
+            "frames": _mean([(c.frames, 1) for c in rows]),
+            "frequencies": _mean([(len(c.frequencies_mhz.split(",")) if c.frequencies_mhz else None, 1) for c in rows]),
+            "retry": _share(sum(c.retry_frames for c in rows), sum(c.data_management_frames for c in rows)),
+            "fcs": _share(sum(c.bad_fcs_frames for c in rows), sum(c.flags_reported_frames for c in rows)),
+            "signal": _mean([(c.signal_avg_dbm, c.signal_samples or 1) for c in rows]),
+            "noise": _mean([(c.noise_avg_dbm, c.noise_samples or 1) for c in rows]),
+            "snr": _mean([(c.snr_avg_db, c.signal_samples or 1) for c in rows]),
+        }
+        for name, value in point.items():
+            result[name].append(value)
+    return result
 
 
 class CaptureDiagnostics:

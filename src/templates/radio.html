@@ -30,19 +30,26 @@
 </head>
 <body>
     {% include "demo_banner.html" %}
-<header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Radio diagnostics</h1><a href="/radio">Refresh</a><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
+<header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Radio diagnostics</h1><a href="/radio?minutes={{ minutes }}">Refresh</a><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
 <main>
     <section>
         <h2>Observed Wi-Fi capture quality</h2>
+        <form method="get" action="/radio">
+            <label for="minutes">Period</label>
+            <select id="minutes" name="minutes">
+                {% for value, text in [(15, '15 minutes'), (30, '30 minutes'), (45, '45 minutes'), (60, '1 hour'), (360, '6 hours'), (1440, '24 hours'), (10080, '7 days'), (43200, '30 days'), (129600, '90 days')] %}
+                <option value="{{ value }}"{% if value == minutes %} selected{% endif %}>{{ text }}</option>{% endfor %}
+            </select>
+        </form>
         {% macro pager() %}
         {% if total %}<nav style="display:flex;flex-wrap:wrap;gap:1rem;margin:1rem 0">
-            {% if page > 1 %}<a href="/radio">Latest</a><a href="/radio?page={{ page-1 }}&amp;through={{ through }}">← Newer</a>{% endif %}
+            {% if page > 1 %}<a href="/radio?minutes={{ minutes }}">Latest</a><a href="/radio?minutes={{ minutes }}&amp;page={{ page-1 }}&amp;through={{ through }}">← Newer</a>{% endif %}
             <span>Page {{ page }} of {{ pages }} · {{ total }} captures</span>
-            {% if page < pages %}<a href="/radio?page={{ page+1 }}&amp;through={{ through }}">Older →</a><a href="/radio?page={{ pages }}&amp;through={{ through }}">Oldest</a>{% endif %}
+            {% if page < pages %}<a href="/radio?minutes={{ minutes }}&amp;page={{ page+1 }}&amp;through={{ through }}">Older →</a><a href="/radio?minutes={{ minutes }}&amp;page={{ pages }}&amp;through={{ through }}">Oldest</a>{% endif %}
         </nav>{% endif %}
         {% endmacro %}
         {{ pager() }}
-        {% if captures %}<div class="history history-grid" id="capture-charts" data-series="{{ series|tojson|forceescape }}"></div>{% endif %}
+        {% if series.times %}<div class="history history-grid" id="capture-charts" data-series="{{ series|tojson|forceescape }}"></div>{% endif %}
         <p class="hint"><strong>Observed retries</strong> is the share of captured Wi-Fi data and management frames marked as retransmissions. A sender usually retries when it misses an acknowledgment. Weak signals, interference and simultaneous transmissions can all cause retries. A retry may succeed.</p>
         <p class="hint">These are samples from the monitor adapter while it listens and hops channels. Retries and corrupt frames can indicate radio problems, but do not identify their cause or measure total packet loss. Frames missed by the adapter are not counted. Unsupported driver measurements stay unavailable.</p>
         <div class="scroll"><table class="capture">
@@ -55,10 +62,10 @@
                 <td>{% if c.noise_avg_dbm is not none %}{{ '%.1f'|format(c.noise_avg_dbm) }} dBm{% else %}Unavailable{% endif %}</td>
                 <td>{% if c.snr_avg_db is not none %}{{ '%.1f'|format(c.snr_avg_db) }} dB{% else %}Unavailable{% endif %}</td>
                 <td>{{ c.frequencies_mhz or 'Not reported' }}</td>
-            </tr>{% else %}<tr><td colspan="9">No monitor capture has completed yet. <button type="button" class="report-link" data-report="Radio: no capture">Didn’t find what you were looking for?</button></td></tr>{% endfor %}</tbody>
+            </tr>{% else %}<tr><td colspan="9">No monitor capture in this period. <button type="button" class="report-link" data-report="Radio: no capture">Didn’t find what you were looking for?</button></td></tr>{% endfor %}</tbody>
         </table></div>
         {{ pager() }}
-        <p class="hint">One aggregate row is stored per capture; packet contents are not saved. Charts cover the captures on this page, oldest first. Mean signal is across received frames, not a channel-wide noise measurement.</p>
+        <p class="hint">One aggregate row is stored per capture; packet contents are not saved. Charts cover the whole period. Over longer periods each point combines several captures: frames and frequencies are averages per capture. Mean signal is across received frames, not a channel-wide noise measurement.</p>
     </section>
     <section>
         <h2>Router-reported radar events</h2>

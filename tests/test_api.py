@@ -697,7 +697,7 @@ def test_radio_only_window_has_no_ping_loss_column(seeded_client):
 def test_radio_page_and_log_import(seeded_client, db_engine):
     page = seeded_client.get("/radio")
     assert page.status_code == 200
-    assert "No monitor capture has completed yet" in page.text
+    assert "No monitor capture in this period" in page.text
     assert "Automatic router log collection is not connected" in page.text
     log = "Dec 11 12:00:00 kernel: Radar detected on channel 100 <script>alert(1)</script>"
     assert seeded_client.post("/api/v1/radio/events/import", data={"log_text": log}).status_code == 403
