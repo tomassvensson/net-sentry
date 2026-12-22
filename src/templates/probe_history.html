@@ -13,23 +13,8 @@
     <summary>Radio activity · all transmitters</summary>
     {% if radio.samples %}
     <div class="probe-grid">
-        <section>
-            <strong>Requests and responses per interval</strong>
-            <svg viewBox="0 0 600 112" role="img" aria-label="Requests and responses over time" style="display:block;width:100%">
-                <path d="M0 104H600 M0 54H600 M0 4H600" stroke="currentColor" opacity=".2"/>
-                {% for item in radio.samples %}
-                {% set stats = item.probe_stats %}
-                {% set x = loop.index0 * 600 / loop.length %}
-                {% for field, color in [('requests','#30bda5'),('responses','#df9844')] %}
-                {% set height = 100 * stats[field] / radio.peak %}
-                <rect x="{{ x + loop.index0 * 4 }}" y="{{ 104-height }}" width="4" height="{{ height }}" fill="{{ color }}">
-                    <title>{{ item.started_at }} UTC · {{ stats[field] }} {{ field }}</title>
-                </rect>
-                {% endfor %}
-                {% endfor %}
-            </svg>
-            <small><span style="color:#30bda5">■</span> Requests · <span style="color:#df9844">■</span> Responses · scale 0–{{ radio.peak }}</small>
-            <br><small>{{ radio.samples[0].started_at|local_time }} – {{ radio.samples[-1].completed_at|local_time }}</small>
+        <section class="activity history">
+            <div id="probe-activity" class="chart" data-series="{{ radio.activity|tojson|forceescape }}"></div>
         </section>
         {% for title, groups, peak in [('Probe signal (dBm)', radio.signals, radio.signal_max), ('Probes by channel', radio.channels, radio.channel_max)] %}
         <section>

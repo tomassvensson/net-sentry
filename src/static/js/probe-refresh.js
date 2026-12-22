@@ -5,6 +5,19 @@
     let pending = false;
     const networks = /** @type {HTMLDetailsElement} */ (document.getElementById('network-filter'));
     let editing = false;
+    function drawActivity() {
+        const host = document.getElementById('probe-activity');
+        if (!host) return;
+        const data = JSON.parse(host.dataset.series || '{}');
+        window.NetSentryCharts.render(host, {
+            title: 'Requests and responses per interval', format: 'count', zero: true, times: data.times,
+            series: [
+                {name: 'Requests', values: data.requests, color: 'chart-realtime'},
+                {name: 'Responses', values: data.responses, color: 'chart-up'},
+            ],
+        });
+    }
+    drawActivity();
     networks.addEventListener('change', () => { editing = true; });
     networks.addEventListener('click', event => {
         if (!(event.target instanceof HTMLButtonElement)) return;
@@ -25,6 +38,13 @@
         old.querySelectorAll('details[id]').forEach(node => {
             fresh.querySelector('#' + CSS.escape(node.id))?.toggleAttribute('open', node.hasAttribute('open'));
         });
+        // Keep the chart's element, so that its opened table stays open across the refresh.
+        const chart = /** @type {HTMLElement | null} */ (old.querySelector('#probe-activity'));
+        const next_chart = /** @type {HTMLElement | null} */ (fresh.querySelector('#probe-activity'));
+        if (chart && next_chart) {
+            chart.dataset.series = next_chart.dataset.series;
+            next_chart.replaceWith(chart);
+        }
         old.replaceChildren(...Array.from(fresh.childNodes));
         old.querySelectorAll('.scroll,section').forEach((node, i) => {
             if (scroll[i]) node.scrollTo(scroll[i][1], scroll[i][0]);
@@ -43,6 +63,7 @@
             for (const selector of ['#probe-health', '#probe-charts', '#probes > summary', '#probe-results']) {
                 update(next, selector);
             }
+            drawActivity();
             status.textContent = 'Updated ' + new Date().toLocaleTimeString();
         } catch (error) {
             status.textContent = window.NetSentryRequests.message('Refresh probes', '/nearby', 'GET', String(error));
