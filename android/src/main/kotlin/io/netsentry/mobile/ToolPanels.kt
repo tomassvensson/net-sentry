@@ -50,6 +50,7 @@ fun ToolsBar(s: Screen) {
     AlertDialog(onDismissRequest = { show = false }, title = { Text(stringResource(R.string.tools_title, shown(active))) },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) {
             if (s.radio == Radio.WIFI) {
+                if (!s.demo) DirectTest()
                 val counts = channelCounts(s.rows.filter { it.recent(System.currentTimeMillis()) })
                 Text(stringResource(R.string.channels_title))
                 if (counts.isEmpty()) Text(stringResource(R.string.channels_empty))
