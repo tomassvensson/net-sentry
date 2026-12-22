@@ -112,27 +112,47 @@
     function timeAxis(root, start, end, x, bottom, width) {
         const span = end - start;
         const count = Math.max(2, Math.min(7, Math.floor(width / 125)));
-        const hour = 3600000;
-        const steps = [1, 2, 3, 6, 12, 24, 48, 168, 336, 720].map(value => value * hour);
+        const minute = 60000;
+        const hour = 60 * minute;
+        const steps = [...[1, 2, 5, 10, 15, 30].map(value => value * minute),
+            ...[1, 2, 3, 6, 12, 24, 48, 168, 336, 720].map(value => value * hour)];
         const step = steps.find(value => span / value <= count) || steps[steps.length - 1];
         const at = new Date(start);
-        at.setMinutes(0, 0, 0);
+        at.setSeconds(0, 0);
+        if (step < hour) at.setMinutes(Math.floor(at.getMinutes() / (step / minute)) * (step / minute));
+        else at.setMinutes(0);
         if (step >= 24 * hour) at.setHours(0);
-        else at.setHours(Math.floor(at.getHours() / (step / hour)) * (step / hour));
+        else if (step >= hour) at.setHours(Math.floor(at.getHours() / (step / hour)) * (step / hour));
+        /** @param {number} time */
+        const textFor = time => {
+            const label = when(time, false);
+            return step >= 24 * hour ? label.split(' ')[0] : span > 36 * hour ? label : label.split(' ')[1];
+        };
+        /** @type {{place: number, text: string}[]} */
+        let labels = [];
         for (let guard = 0; guard < 40 && at.getTime() <= end; guard++) {
             const time = at.getTime();
             if (time >= start) {
-                const label = when(time, false);
-                const text = step >= 24 * hour ? label.split(' ')[0] : span > 36 * hour ? label : label.split(' ')[1];
+                const text = textFor(time);
                 const place = x(time);
                 const half = text.length * 3.3;
                 if (place - half >= 0 && place + half <= width) {
-                    svg('text', {x: place, y: bottom + 17, 'text-anchor': 'middle', class: 'chart-tick'}, root).textContent = text;
+                    labels.push({place, text});
                 }
             }
             if (step >= 24 * hour) at.setDate(at.getDate() + step / (24 * hour));
             else at.setTime(time + step);
         }
+        // One time alone gives no scale: label both ends instead.
+        if (labels.length < 2 && span > 0) {
+            labels = [start, end].map(time => {
+                const text = textFor(time);
+                return {place: Math.max(text.length * 3.3, Math.min(width - text.length * 3.3, x(time))), text};
+            });
+        }
+        labels.forEach(({place, text}) => {
+            svg('text', {x: place, y: bottom + 17, 'text-anchor': 'middle', class: 'chart-tick'}, root).textContent = text;
+        });
     }
 
     /**
