@@ -1,0 +1,61 @@
+<div id="probe-health" class="row">
+    {% if radio.live.error %}<strong class="bad">Retrying · {{ radio.live.error }}</strong>
+    {% elif radio.live.started %}<strong class="ok">Listening</strong>
+    {% else %}<strong>No live receiver reported</strong>{% endif %}
+    <span>Channel at refresh <b>{{ radio.live.channel or '—' }}</b></span>
+    <span>Listening time · last 15 min <b>{{ radio.coverage }}%</b></span>
+    {% if radio.latest %}
+    <span>Last completed {{ radio.latest.completed_at|local_time }} · <b>{{ radio.latest.frames }}</b> frames</span>
+    {% endif %}
+    <a href="/radio">Radio diagnostics</a>
+</div>
+<details id="probe-charts" open>
+    <summary>Radio activity · all transmitters</summary>
+    {% if radio.samples %}
+    <div class="probe-grid">
+        <section>
+            <strong>Requests and responses per interval</strong>
+            <svg viewBox="0 0 600 112" role="img" aria-label="Requests and responses over time" style="display:block;width:100%">
+                <path d="M0 104H600 M0 54H600 M0 4H600" stroke="currentColor" opacity=".2"/>
+                {% for item in radio.samples %}
+                {% set stats = item.probe_stats %}
+                {% set x = loop.index0 * 600 / loop.length %}
+                {% for field, color in [('requests','#30bda5'),('responses','#df9844')] %}
+                {% set height = 100 * stats[field] / radio.peak %}
+                <rect x="{{ x + loop.index0 * 4 }}" y="{{ 104-height }}" width="4" height="{{ height }}" fill="{{ color }}">
+                    <title>{{ item.started_at }} UTC · {{ stats[field] }} {{ field }}</title>
+                </rect>
+                {% endfor %}
+                {% endfor %}
+            </svg>
+            <small><span style="color:#30bda5">■</span> Requests · <span style="color:#df9844">■</span> Responses · scale 0–{{ radio.peak }}</small>
+            <br><small>{{ radio.samples[0].started_at|local_time }} – {{ radio.samples[-1].completed_at|local_time }}</small>
+        </section>
+        {% for title, groups, peak in [('Probe signal (dBm)', radio.signals, radio.signal_max), ('Probes by channel', radio.channels, radio.channel_max)] %}
+        <section>
+            <strong>{{ title }}</strong>
+            {% for label, amount in groups %}
+            <div class="probe-meter"><span>{{ label }}{% if title == 'Probe signal (dBm)' %}…{{ label|int + 9 }}{% endif %}</span><meter min="0" max="{{ peak }}" value="{{ amount }}" aria-label="{{ title }} {{ label }}"></meter><span>{{ amount }}</span></div>
+            {% else %}<p class="hint">No measurements</p>{% endfor %}
+        </section>
+        {% endfor %}
+    </div>
+    <details id="probe-intervals">
+        <summary>Interval counts · {{ radio.samples|length }} captures</summary>
+        <div class="scroll" style="max-height:14rem">
+            <table aria-label="Probe history">
+                <thead><tr><th>Start</th><th>Status</th><th>Frames</th><th>Requests</th><th>Responses</th></tr></thead>
+                <tbody>{% for item in radio.samples|reverse %}
+                <tr><td>{{ item.started_at|local_time }}</td><td>{{ item.status }}</td><td>{{ item.frames }}</td><td>{{ item.probe_stats.requests }}</td><td>{{ item.probe_stats.responses }}</td></tr>
+                {% endfor %}</tbody>
+            </table>
+        </div>
+    </details>
+    <div class="row">
+        {% set base = '/nearby?page=' ~ page ~ '&probe_page=' ~ probes.page ~ '&recognition=' ~ probes.identity ~ '&lan=' ~ probes.network %}
+        {% if radio.older %}<a href="{{ base }}&amp;before={{ radio.older }}#probe-charts">Older captures</a>{% endif %}
+        {% if radio.before %}<a href="{{ base }}#probe-charts">Latest captures</a>{% endif %}
+        <small class="hint">Signal and channel totals include only frames with measurements. One channel is heard at a time.</small>
+    </div>
+    {% else %}<p>Waiting for the first probe interval.</p>{% endif %}
+</details>

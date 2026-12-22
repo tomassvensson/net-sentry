@@ -9,12 +9,94 @@
     <script src="/static/js/request-errors.js" defer></script>
     <script src="/static/js/nearby.js" defer></script>
     <script src="/static/js/nearby-test.js" defer></script>
+    <script src="/static/js/probe-refresh.js" defer></script>
+    <style>
+        .probe-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); gap:1rem; margin:.6rem 0; }
+        .probe-grid section { max-height:12rem; overflow:auto; padding:.6rem; background:var(--bg); border-radius:6px; }
+        .probe-meter { display:grid; grid-template-columns:5rem 1fr 3rem; align-items:center; font-variant-numeric:tabular-nums; }
+        .probe-meter meter { width:100%; } .probe-meter span:last-child { text-align:right; }
+    </style>
     {% include "nearby_styles.html" %}
 </head>
 <body>
     {% include "demo_banner.html" %}
-<header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Nearby devices</h1><a href="/nearby?page={{ page }}">Refresh</a><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
+{% set filters = '&recognition=' ~ probes.identity ~ '&lan=' ~ probes.network ~ '&before=' ~ radio.before %}
+<header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Nearby devices</h1><a href="/nearby?page={{ page }}&amp;probe_page={{ probes.page }}{{ filters }}">Refresh</a><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
 <main>
+    <details class="notify" id="probes" open>
+        <summary>Wi-Fi probe requests and responses · {{ probes.total }} records</summary>
+        <div class="row"><label><input id="probe-auto" type="checkbox" checked> Refresh probes every 15 seconds</label><span id="probe-refresh-status" role="status"></span></div>
+        {% include "probe_history.html" %}
+        <form class="row" method="get" action="/nearby#probes">
+            <input type="hidden" name="before" value="{{ radio.before }}">
+            <input type="hidden" name="page" value="{{ page }}">
+            <label>Recognition
+                <select name="recognition">
+                    {% for key, text in [('all', 'All devices'), ('known', 'Known'), ('unknown', 'Unknown')] %}
+                    <option value="{{ key }}" {% if probes.identity == key %}selected{% endif %}>{{ text }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>Our network
+                <select name="lan">
+                    <option value="all">All transmitters</option>
+                    <option value="seen" {% if probes.network == 'seen' %}selected{% endif %}>Ever seen on LAN</option>
+                    {% for key, text in probes.labels.items() %}
+                    <option value="{{ key }}" {% if probes.network == key %}selected{% endif %}>{{ text }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <button type="submit">Apply filters</button>
+            <a href="/nearby?page={{ page }}#probes">Clear filters</a>
+        </form>
+        <details>
+            <summary>How recognition and network status work</summary>
+            <p>Known means a device has a name or hostname, a whitelist entry or a recognition tag such as Family or Neighbour. A vendor or network name alone is insufficient. A name does not imply trust.</p>
+            <p>Recent LAN means a local observation or router confirmation within five minutes. Past LAN includes older records and devices reported offline. No LAN evidence means we have no match for this MAC. A device can use different addresses for probing and connecting.</p>
+            <p>Requests ask for networks. Responses advertise them. A private MAC is locally assigned and its prefix cannot reliably identify the manufacturer.</p>
+        </details>
+        <div id="probe-results">
+        {% if probes.total %}
+        <p class="hint">Each row shows the latest monitor capture for that transmitter and frame type. Frames include repeats. Older records lack separate counts and times. Select an address for device details.</p>
+        <div class="scroll" style="max-height:44rem">
+            <table aria-label="Wi-Fi probes">
+                <thead style="position:sticky;top:0;background:var(--surface)"><tr>
+                    <th>Capture start</th><th>Frame type</th><th>Frames</th><th>Transmitter</th><th>Type / evidence</th><th>Recognition</th><th>Our network</th><th>Requested or advertised networks</th><th>Channel</th><th>Signal</th>
+                </tr></thead>
+                <tbody>
+                {% for row in probes.rows %}
+                    <tr>
+                        <td>{{ row.at|local_time if row.at else 'Historical' }}</td>
+                        <td>{{ row.label }}</td><td>{{ row.count or '—' }}</td>
+                        <td><a href="/devices/{{ row.mac }}">{{ row.title }}</a><br><small class="hint"><code>{{ row.mac }}</code>{% if row.private %} · Private MAC{% endif %}</small></td>
+                        <td>{{ row.classification[0] }}<br><small class="hint">{{ row.classification[1] }}</small>
+                            {% if row.traits %}<details id="traits-{{ row.mac|replace(':','') }}-{{ row.label|replace(' ','') }}"><summary>Capabilities</summary>{{ row.traits|join(' · ') }}</details>{% endif %}
+                        </td>
+                        <td>{{ row.identity|capitalize }}</td>
+                        <td>{{ row.lan }}{% if row.seen %}<br><small class="hint">{{ row.seen|local_time }}</small>{% endif %}</td>
+                        <td style="overflow-wrap:anywhere">{{ row.networks|join(', ') or '—' }}</td>
+                        <td>{{ row.channel or '—' }}</td>
+                        <td style="white-space:nowrap">{{ row.signal|compact_number ~ ' dBm' if row.signal is not none else '—' }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if probes.pages > 1 %}
+        <nav aria-label="Probe pages">
+            {% if probes.page > 1 %}<a href="/nearby?page={{ page }}&amp;probe_page={{ probes.page - 1 }}{{ filters }}#probes">Previous probes</a>{% endif %}
+            <span>{{ probes.page }} of {{ probes.pages }}</span>
+            {% if probes.page < probes.pages %}<a href="/nearby?page={{ page }}&amp;probe_page={{ probes.page + 1 }}{{ filters }}#probes">Next probes</a>{% endif %}
+        </nav>
+        {% endif %}
+        {% elif probes.identity != 'all' or probes.network != 'all' %}
+        <p class="hint">No probe records match these filters.</p>
+        {% else %}
+        <p class="hint">No probes recorded yet. Check the monitor adapter in <a href="/radio">Radio diagnostics</a>. Test discovery below runs separately.</p>
+        {% endif %}
+        </div>
+    </details>
+    <h2>Discovery endpoints</h2>
     <p>WCN, Wi-Fi Direct and optional Classic Bluetooth discovery can reveal names and model information without joining your network or pairing. Windows reports present endpoints; paired Bluetooth devices count only while connected, because Windows also calls absent ones present. On Linux, only Wi-Fi Direct peers seen during the discovery interval are recorded. The names are supplied by devices and may be generic or inaccurate.</p>
     <p class="hint">These are discovery sightings, not proof of LAN access or a person's identity. Windows endpoint IDs are kept separately from MAC addresses; different protocols or changing IDs may represent the same physical device. BLE and captured Wi-Fi frames remain in the main device table.</p>
     <p class="hint">Windows discovery runs between collection cycles in continuous mode. Linux uses NetworkManager once per cycle. Refresh loads the latest saved sightings.</p>
@@ -70,7 +152,7 @@
             <td class="time"><a class="notify-mode" href="/nearby/{{ d.identity }}">{% set mode = modes.get(d.identity, 'default') %}{% if mode == 'own' %}🔔 Own settings{% elif mode == 'never' %}🔕 Never{% else %}Default ({{ 'on' if watch else 'off' }}){% endif %}</a></td>
         </tr>{% else %}<tr><td colspan="9">No present endpoints recorded yet. Phones may hide their names or not be discoverable. <button type="button" class="report-link" data-report="Nearby: nothing recorded">Didn’t find what you were looking for?</button></td></tr>{% endfor %}</tbody>
     </table></div>
-    <nav aria-label="Pagination">{% if page > 1 %}<a href="/nearby?page={{ page - 1 }}">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page < pages %}<a href="/nearby?page={{ page + 1 }}">Next</a>{% endif %}</nav>
+    <nav aria-label="Pagination">{% if page > 1 %}<a href="/nearby?page={{ page - 1 }}&amp;probe_page={{ probes.page }}{{ filters }}">Previous</a>{% endif %}<span>Page {{ page }} of {{ pages }}</span>{% if page < pages %}<a href="/nearby?page={{ page + 1 }}&amp;probe_page={{ probes.page }}{{ filters }}">Next</a>{% endif %}</nav>
 </main>
 </body>
 </html>

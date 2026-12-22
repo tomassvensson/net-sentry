@@ -98,6 +98,62 @@ def seeded_client(db_engine):
 
 
 class TestNearbyDiscovery:
+    def test_probe_filters_are_independent(self, client, db_engine):
+        now = datetime.now(UTC).timestamp()
+        with get_session(db_engine) as session:
+            for suffix, attrs in enumerate(
+                [
+                    {"label": "Demo Tablet", "model": "TestPad", "observations": {"signals": {"Wi-Fi frame": now}}},
+                    {"vendor": "Demo Vendor", "observations": {"signals": {"IPv6 neighbour": now}}},
+                    {
+                        "trust_status": "family",
+                        "observations": {"routers": {"ap": {"confirmed": now, "online": False, "checked": now}}},
+                    },
+                    {"observations": {"signals": {"Ping reply": now - 900}}},
+                ]
+            ):
+                session.add(
+                    Device(
+                        mac_address=f"02:00:00:00:00:0{suffix}",
+                        device_type="wifi_client",
+                        wifi_metadata='{"frame_types":["Probe request"]}',
+                        **attrs,
+                    )
+                )
+        page = client.get("/nearby?recognition=known&lan=none").text
+        assert "Demo Tablet · TestPad" in page and "Private MAC" in page
+        assert "Demo Vendor" not in page
+        recent = client.get("/nearby?recognition=unknown&lan=recent").text
+        assert "Demo Vendor" in recent and "Demo Tablet" not in recent
+        assert "02:00:00:00:00:03" not in recent
+        past = client.get("/nearby?lan=past").text
+        assert "02:00:00:00:00:02" in past and "02:00:00:00:00:03" in past
+        assert "No probe records match" in client.get("/nearby?lan=recent&recognition=known").text
+
+    def test_probe_capture_and_history(self, client, db_engine):
+        import json
+
+        data = {
+            "frame_types": ["Probe request", "Probe response"],
+            "frames": 999,
+            "probed_ssids": ["<script>"],
+            "wildcard_probe": True,
+            "probe_response": {
+                "at": "2026-03-01T10:01:00+00:00",
+                "networks": ["DemoNet"],
+                "count": 17,
+                "signal": -42,
+                "channel": 6,
+            },
+        }
+        with get_session(db_engine) as session:
+            session.add(Device(mac_address="02:00:00:00:00:01", device_type="wifi_ap", wifi_metadata=json.dumps(data)))
+        page = client.get("/nearby").text
+        assert "Probe request" in page and "Probe response" in page
+        assert "Any network, &lt;script&gt;" in page and "Historical" in page
+        assert "DemoNet" in page and "-42 dBm" in page and "<td>17</td>" in page
+        assert "<td>999</td>" not in page
+
     def test_empty_nearby_page_explains_discovery(self, client):
         response = client.get("/nearby")
         assert response.status_code == 200

@@ -73,7 +73,7 @@ from src.auth import (
     require_auth,
     require_ui_auth,
 )
-from src.categorizer import get_category_icon, get_category_label
+from src.categorizer import categorize_device, get_category_icon, get_category_label
 from src.dashboard_query import _NOT_MERGED as _NOT_MERGED
 from src.dashboard_query import _dashboard_context as _dashboard_context
 from src.dashboard_query import _devices_with_latest as _devices_with_latest
@@ -152,6 +152,7 @@ from src.number_format import compact_loss, compact_number
 from src.oui_lookup import is_randomized_mac, mac_label
 from src.port_scanner import decode_open_ports
 from src.presence_calendar import as_naive_utc, device_presence
+from src.probe_history import history as probe_history
 from src.radio_diagnostics import capture_series, import_radar_events
 from src.service_probe import split_services
 from src.tracing import instrument_fastapi
@@ -2594,11 +2595,126 @@ def get_merge_candidates(
     }
 
 
+_LAN_SIGNALS = {"IPv4 neighbour", "IPv6 neighbour", "Ping reply", "Ping sweep", "NetBIOS reply", "mDNS", "SSDP"}
+_LAN_LABELS = {"recent": "Recent LAN", "past": "Past LAN", "none": "No LAN evidence"}
+
+
+def _probe_lan(device: Device, cutoff: float) -> tuple[str, datetime | None]:
+    data = device.observations or {}
+    boxes = list(data.get("routers", {}).values())
+    signals = [at for source, at in data.get("signals", {}).items() if source in _LAN_SIGNALS]
+    latest = max([0, *signals, *(b.get("confirmed", 0) for b in boxes), *(b.get("measured", 0) for b in boxes)])
+    if not latest:
+        return ("past" if device.device_type == "network" or device.ip_address else "none"), None
+    offline = bool(boxes) and all(b.get("online") is False and b.get("checked", 0) >= latest for b in boxes)
+    state = "recent" if latest >= cutoff and not offline else "past"
+    return state, datetime.fromtimestamp(latest, UTC)
+
+
+def _probe_class(device: Device, info: dict[str, Any]) -> tuple[str, str]:
+    if "Probe response" in info.get("frame_types", []):
+        return "Access point", "High · sent a probe response"
+    if info.get("ap_evidence") or device.device_type == "wifi_ap":
+        return "Access point", "High · access point frames"
+    if info.get("wps_type"):
+        return str(info["wps_type"]), "Medium · self-reported WPS type"
+    model = device.model or info.get("model_name")
+    for value, source in ((model, "model"), (device.hostname, "hostname"), (device.device_name, "name")):
+        category = categorize_device(device_name=value)
+        if category != "unknown":
+            return get_category_label(category), f"Medium · {source} suggests this type"
+    if device.category and device.category != "unknown":
+        return get_category_label(device.category), "Low · saved category"
+    return "Wi-Fi client", "Device type uncertain · sent a request"
+
+
+def _probe_identity(device: Device, info: dict[str, Any]) -> dict[str, Any]:
+    mac = device.mac_address
+    name = device.label or device.device_name or device.hostname or info.get("device_name")
+    if name and name.casefold() in {mac.casefold(), "unknown", "unnamed device", "-"}:
+        name = None
+    tags = set(device.tags)
+    recognized = any(get_trust_status(tag).tone in {"good", "work"} for tag in tags)
+    known = device.is_whitelisted or recognized or bool(tags & {"guest", "neighbour", "public"})
+    known = known or bool(name and name != device.ssid and "unknown" not in tags)
+    private = is_randomized_mac(mac)
+    vendor = info.get("manufacturer") or device.vendor
+    if vendor and vendor.casefold() in {"unknown", "unknown vendor", "n/a", "-"}:
+        vendor = None
+    if not vendor and not private:
+        vendor = (mac_label(mac) or "").removesuffix(f" · {mac}")
+    model = device.model or info.get("model_name")
+    role = "Access point" if info.get("ap_evidence") or device.device_type == "wifi_ap" else "Wi-Fi client"
+    parts = dict.fromkeys(part for part in (name, vendor, model) if part)
+    return {
+        "mac": mac,
+        "title": " · ".join(parts) or device.ssid or role,
+        "private": private,
+        "classification": _probe_class(device, info),
+        "identity": "known" if known else "unknown",
+    }
+
+
+def _probe_page(session: Session, number: int, identity: str, network: str) -> dict[str, Any]:
+    rows = []
+    cutoff = (datetime.now(UTC) - timedelta(minutes=5)).timestamp()
+    records = session.query(Device).filter(Device.wifi_metadata.isnot(None))
+    for device in records:
+        info = load_metadata(device.wifi_metadata)
+        lan, seen = _probe_lan(device, cutoff)
+        sender = _probe_identity(device, info)
+        for key, label in (("probe_request", "Probe request"), ("probe_response", "Probe response")):
+            sample = info.get(key, {})
+            types = info.get("frame_types", [])
+            if not sample and label not in types and key not in types:
+                continue
+            networks = sample.get("networks", [])
+            if not sample and key == "probe_request":
+                networks = (["Any network"] if info.get("wildcard_probe") else []) + info.get("probed_ssids", [])
+            rows.append(
+                {
+                    **sender,
+                    "lan": _LAN_LABELS[lan],
+                    "lan_key": lan,
+                    "seen": seen,
+                    "label": label,
+                    "at": datetime.fromisoformat(sample["at"]) if sample else None,
+                    "networks": networks,
+                    "traits": sample.get("traits", info.get("capabilities", [])),
+                    "count": sample.get("count"),
+                    "signal": sample.get("signal"),
+                    "channel": sample.get("channel"),
+                }
+            )
+    rows = [
+        row
+        for row in rows
+        if identity in ("all", row["identity"])
+        and (network in ("all", row["lan_key"]) or (network == "seen" and row["lan_key"] != "none"))
+    ]
+    rows.sort(key=lambda row: (row["at"].timestamp() if row["at"] else 0, row["mac"]), reverse=True)
+    pages = max(1, (len(rows) + 49) // 50)
+    number = min(number, pages)
+    return {
+        "rows": rows[(number - 1) * 50 : number * 50],
+        "total": len(rows),
+        "page": number,
+        "pages": pages,
+        "identity": identity,
+        "network": network,
+        "labels": _LAN_LABELS,
+    }
+
+
 @app.get("/nearby", response_class=HTMLResponse)
 def nearby_devices_page(
     request: Request,
     session: DbSession,
     page: int = Query(default=1, ge=1),
+    probe_page: int = Query(default=1, ge=1),
+    before: int = Query(default=0, ge=0),
+    recognition: Literal["all", "known", "unknown"] = "all",
+    lan: Literal["all", "seen", "recent", "past", "none"] = "all",
     _user: UiAuthUser = None,
 ) -> HTMLResponse:
     """Display OS discovery endpoints independently of LAN and MAC identities."""
@@ -2620,6 +2736,8 @@ def nearby_devices_page(
         request=request,
         name="nearby.html",
         context={
+            "probes": _probe_page(session, probe_page, recognition, lan),
+            "radio": probe_history(session, before),
             "devices": devices,
             "latest": latest,
             "windows_host": windows_host(),
