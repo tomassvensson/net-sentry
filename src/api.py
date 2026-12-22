@@ -63,7 +63,7 @@ from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response as StarletteResponse
 from starlette.types import ASGIApp
 
-from src import android_share, device_settings, filter_routes, history_routes, network_tools
+from src import android_share, device_groups, device_settings, filter_routes, history_routes, network_tools
 from src.auth import (
     ACCESS_COOKIE_NAME,
     authenticate_user,
@@ -110,6 +110,7 @@ from src.history.record import TOTAL as TRAFFIC_TOTAL
 from src.identity import describe as identity_rows
 from src.models import (
     Device,
+    DeviceGroup,
     EventState,
     NearbyDevice,
     NearbyScan,
@@ -146,6 +147,7 @@ from src.notifications import (
     NotificationBatch,
     clock_marker,
     create_test_notification,
+    device_display_name,
     evaluate_notifications,
     initialise_watch,
     serialize_notification,
@@ -503,6 +505,11 @@ def _evaluate_notifications_once() -> None:
     with get_session(_engine) as session:
         evaluate_notifications(session)
     deliver_pending(_engine, _notification_config())
+    config = _notification_config()
+    if config.mqtt.enabled:
+        with get_session(_engine) as session:
+            messages = device_groups.mqtt_messages(session, config, datetime.now(UTC))
+        device_groups.publish(config, messages)
 
 
 def _notification_config() -> Any:
@@ -808,6 +815,8 @@ def _safe_local_redirect(value: str | None) -> str:
         return "/nearby"
     if value == "/alerts":
         return "/alerts"
+    if value == "/groups":
+        return "/groups"
     if value == "/internet":
         return "/internet"
     return "/"
@@ -2871,6 +2880,127 @@ def _nearby_form_context(watch: NearbyWatch | None) -> dict[str, Any]:
         "channel_labels": CHANNEL_LABELS,
         "channel_status": channel_status(config),
     }
+
+
+def _group_view(group: DeviceGroup) -> dict[str, Any]:
+    keys, topic = decode_channels(group.channels)
+    state = group.state or {}
+    status = "not checked yet"
+    if state.get("active") is not None:
+        here = sum(not member["away"] for member in state["members"].values())
+        status = f"{'TRUE' if state['active'] else 'false'} · {here} of {len(state['members'])} here"
+    columns = {column.name: getattr(group, column.name) for column in DeviceGroup.__table__.columns}
+    return {**columns, "channel_keys": keys, "ntfy_topic": topic or "", "status": status}
+
+
+@app.get("/groups", response_class=HTMLResponse)
+def groups_page(request: Request, session: DbSession, _user: UiAuthUser = None) -> HTMLResponse:
+    """Presence rules over groups of devices."""
+    devices = session.query(Device).filter(Device.merged_into.is_(None), Device.device_type != "wifi_ap")
+    return templates.TemplateResponse(
+        request=request,
+        name="groups.html",
+        context={
+            "groups": [_group_view(group) for group in session.query(DeviceGroup).order_by(DeviceGroup.name)],
+            "devices": [(d.mac_address, device_display_name(d, d.mac_address)) for d in devices],
+            "rules": device_groups.RULES,
+            "mqtt_enabled": _notification_config().mqtt.enabled,
+            **_nearby_form_context(None),
+        },
+    )
+
+
+class GroupForm(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    members: list[str] = Field(min_length=1, max_length=100)
+    rule: Literal["any", "all", "none", "at_least", "majority"]
+    at_least: int = Field(default=2, ge=1, le=100)
+    away_after_minutes: int = Field(default=15, ge=1, le=1440)
+    notify_on: bool = False
+    notify_off: bool = False
+    cooldown_minutes: int = Field(default=0, ge=0, le=1440)
+    channels: list[str] = []
+    ntfy_topic: str | None = Field(default=None, max_length=64)
+    timezone: str | None = Field(default=None, max_length=64)
+
+
+def _save_group(session: Session, group: DeviceGroup, form: GroupForm) -> dict[str, Any]:
+    members = list(dict.fromkeys(form.members))
+    if session.query(Device).filter(Device.mac_address.in_(members)).count() != len(members):
+        raise HTTPException(status_code=422, detail="A chosen device no longer exists; reload the page")
+    if form.rule == "at_least" and form.at_least > len(members):
+        raise HTTPException(status_code=422, detail="N is larger than the number of chosen devices")
+    spec = _channel_spec(form.channels, form.ntfy_topic)
+    # A changed rule starts from the current state, without notifying.
+    if (group.rule, group.at_least, group.members) != (form.rule, form.at_least, members):
+        group.state = None
+    group.name = form.name.strip()
+    group.members, group.rule, group.at_least = members, form.rule, form.at_least
+    group.away_after_minutes, group.cooldown_minutes = form.away_after_minutes, form.cooldown_minutes
+    group.notify_on, group.notify_off = form.notify_on, form.notify_off
+    group.channels = spec
+    group.timezone = valid_timezone(form.timezone) or group.timezone
+    session.add(group)
+    session.commit()
+    return {"id": group.id}
+
+
+def _group_or_404(session: Session, group_id: int) -> DeviceGroup:
+    group = session.get(DeviceGroup, group_id)
+    if group is None:
+        raise HTTPException(status_code=404, detail="Group not found")
+    return group
+
+
+@v1.post("/groups")
+@limiter.limit("60/minute")
+def create_group(
+    request: Request, form: Annotated[GroupForm, Form()], session: DbSession, _user: AuthUser = None
+) -> dict[str, Any]:
+    """Add a device group."""
+    return _save_group(session, DeviceGroup(), form)
+
+
+@v1.put("/groups/{group_id}", responses={404: {"description": "Group not found"}})
+@limiter.limit("60/minute")
+def update_group(
+    request: Request, group_id: int, form: Annotated[GroupForm, Form()], session: DbSession, _user: AuthUser = None
+) -> dict[str, Any]:
+    """Change a device group."""
+    return _save_group(session, _group_or_404(session, group_id), form)
+
+
+@v1.delete("/groups/{group_id}", responses={404: {"description": "Group not found"}})
+@limiter.limit("60/minute")
+def delete_group(request: Request, group_id: int, session: DbSession, _user: AuthUser = None) -> dict[str, Any]:
+    """Delete a device group and remove its sensor from Home Assistant."""
+    session.delete(_group_or_404(session, group_id))
+    session.commit()
+    config = _notification_config()
+    topic = device_groups.discovery_topic(config, group_id)
+    device_groups.publish(config, [{"topic": topic, "payload": "", "qos": 1, "retain": True}])
+    return {"deleted": group_id}
+
+
+@v1.post("/groups/{group_id}/test", responses={404: {"description": "Group not found"}})
+@limiter.limit("20/minute")
+def send_group_test(request: Request, group_id: int, session: DbSession, _user: AuthUser = None) -> dict[str, Any]:
+    """Send a sample notification to the group's saved channels."""
+    group = _group_or_404(session, group_id)
+    batch = NotificationBatch(session, datetime.now(UTC))
+    batch.add(
+        device_groups.GROUP_TEST,
+        f"Test notification for {group.name}",
+        "Real notifications for this group arrive this way.",
+        channels=group.channels,
+        timezone=group.timezone,
+    )
+    session.flush()
+    notification = batch.created[0]
+    results = deliver(outgoing(notification), _notification_config())
+    notification.delivery = format_results(results)
+    session.commit()
+    return {"results": results}
 
 
 @app.get("/nearby/{identity}", response_class=HTMLResponse)

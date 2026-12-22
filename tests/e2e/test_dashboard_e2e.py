@@ -2437,3 +2437,34 @@ def test_header_buttons_collapse_into_a_menu(page: Page, base_url: str) -> None:
     menu.click()
     expect(page.get_by_role("link", name="Statistics", exact=True)).to_be_visible()
     assert page.evaluate("document.querySelector('.header').offsetHeight") < 70
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
+def test_device_group_can_be_added_tested_and_deleted(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    mac = "02:6B:0B:00:00:01"
+    with get_session(_engine) as session:
+        session.add(Device(mac_address=mac, device_type="network", device_name="Group phone"))
+    try:
+        page.goto(base_url + "/groups")
+        form = page.locator('form[data-group=""]')
+        if not form.is_visible():
+            page.get_by_text("New group").click()
+        form.get_by_label("Name", exact=True).fill("Nobody home e2e")
+        form.get_by_label("True when").select_option("none")
+        form.get_by_role("checkbox", name=re.compile("Group phone")).check()
+        form.get_by_role("button", name="Add group").click()
+        saved = page.locator("details.group", has_text="Nobody home e2e")
+        saved.locator("summary").click()
+        saved.get_by_role("button", name="Send test notification").click()
+        expect(saved.locator("[data-message]")).to_contain_text("Test sent")
+        page.once("dialog", lambda dialog: dialog.accept())
+        saved.get_by_role("button", name="Delete").click()
+        expect(page.locator("details.group", has_text="Nobody home e2e")).to_have_count(0)
+    finally:
+        with get_session(_engine) as session:
+            session.query(Device).filter_by(mac_address=mac).delete()

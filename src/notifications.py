@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from src.models import CollectorRun, Device, NearbyWatch, Notification, PresenceWatch, VisibilityWindow
+from src.models import CollectorRun, Device, DeviceGroup, NearbyWatch, Notification, PresenceWatch, VisibilityWindow
 from src.notification_channels import NTFY, TOAST, decode_channels, encode_channels
 from src.presence_calendar import (
     as_naive_utc,
@@ -148,6 +148,7 @@ def _collector_channels(session: Session) -> tuple[str, str | None]:
     from src.events.store import channels_in_use, general_setting  # that module imports this one
 
     specs = [watch.channels for watch in settings] + channels_in_use(session)
+    specs += [channels for (channels,) in session.query(DeviceGroup.channels)]
     for spec in specs:
         channels, topic = decode_channels(spec)
         wanted.update(channels)
@@ -301,6 +302,10 @@ def evaluate_notifications(session: Session, now: datetime | None = None) -> lis
         merged = select(Device.mac_address).where(Device.merged_into.is_not(None))
         for watch in session.query(PresenceWatch).filter(PresenceWatch.mac_address.not_in(merged)).all():
             _evaluate_watch(session, batch, watch, coverage)
+        from src.device_groups import evaluate_group  # that module imports this one
+
+        for group in session.query(DeviceGroup).all():
+            evaluate_group(session, batch, group, coverage)
     session.query(Notification).filter(
         or_(
             Notification.read_at < as_naive_utc(batch.now - timedelta(days=KEEP_READ_DAYS)),

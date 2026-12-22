@@ -338,6 +338,8 @@ class MqttConfig:
     username: str | None = None
     password: str | None = None
     client_id: str = "net-sentry-scanner"
+    # Home Assistant's MQTT discovery prefix; device groups appear there as sensors.
+    discovery_prefix: str = "homeassistant"
 
 
 @dataclass
@@ -718,6 +720,7 @@ def _parse_raw_config(raw: dict[str, Any]) -> AppConfig:
             username=mq.get("username", config.mqtt.username),
             password=mq.get("password", config.mqtt.password),
             client_id=mq.get("client_id", config.mqtt.client_id),
+            discovery_prefix=mq.get("discovery_prefix", config.mqtt.discovery_prefix),
         )
 
     if "notifications" in raw:

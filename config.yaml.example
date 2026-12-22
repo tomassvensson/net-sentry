@@ -269,6 +269,8 @@ mqtt:
   username: null
   password: null
   client_id: "net-sentry-scanner"
+  # Device groups (the Groups page) appear in Home Assistant under this discovery prefix.
+  discovery_prefix: "homeassistant"
 
 # ---------------------------------------------------------------------------
 # Prometheus metrics

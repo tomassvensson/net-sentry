@@ -249,6 +249,28 @@ class PresenceWatch(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), nullable=False)
 
 
+class DeviceGroup(Base):
+    """A presence rule over several devices (see src/device_groups.py)."""
+
+    __tablename__ = "device_groups"
+    __table_args__ = ({"sqlite_autoincrement": True},)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    members: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    rule: Mapped[str] = mapped_column(String(10), nullable=False)
+    at_least: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
+    away_after_minutes: Mapped[int] = mapped_column(Integer, default=15, nullable=False)
+    notify_on: Mapped[bool] = mapped_column(default=True, nullable=False)
+    notify_off: Mapped[bool] = mapped_column(default=True, nullable=False)
+    cooldown_minutes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    channels: Mapped[str] = mapped_column(String(100), default="toast", nullable=False)
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # {"members": {mac: {"seen": iso, "away": bool}}, "active": bool}; None until first checked.
+    state: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    last_notified_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class Notification(Base):
     """A message shown to the operator as a toast on the web UI."""
 
