@@ -550,6 +550,7 @@ def test_loss_sort_survives_pagination_refresh_and_timer(page: Page, base_url: s
     page.get_by_role("link", name="Ping loss ▼", exact=True).click()
     expect(page.locator("#device-table-body tr").first.locator("code")).to_have_text(addresses[-1])
     expect(page.locator(".device-category").first).to_contain_text("Mobile Phone")
+    page.wait_for_load_state("load")  # the page buttons only work once the scripts have run
     page.locator(".pagination").get_by_role("button", name="2", exact=True).click()
     expect(page.locator("#device-table-body tr").first.locator("code")).to_have_text(addresses[4])
     expect(page).to_have_url(re.compile(r"page=2.*sort=ping_loss.*order=asc"))
