@@ -58,8 +58,49 @@ def _wps_fields(payload: bytes) -> dict[str, str]:
             text = "".join(char for char in text if char.isprintable()).strip()[:128]
             if text:
                 fields[_WPS_NAMES[tag]] = text
+        if tag == 0x1054 and len(payload[offset : offset + length]) == 8:
+            category = int.from_bytes(payload[offset : offset + 2], "big")
+            label = {
+                1: "Computer",
+                3: "Printer / scanner",
+                4: "Camera",
+                5: "Storage",
+                6: "Network equipment",
+                7: "Display",
+                8: "Media device",
+                9: "Gaming device",
+                10: "Telephone",
+                11: "Audio device",
+            }.get(category)
+            if label:
+                fields["wps_type"] = label
         offset += length
     return fields
+
+
+def _radio_traits(tag: int, payload: bytes) -> list[str]:
+    """Only decode explicitly advertised capabilities, never infer missing bands."""
+    if tag in (1, 50):
+        return [f"{(rate & 127) / 2:g} Mbps" for rate in payload if 0 < rate & 127 < 126]
+    if tag == 255 and payload:
+        return {35: ["HE (Wi-Fi 6)"], 59: ["6 GHz"], 108: ["EHT (Wi-Fi 7)"]}.get(payload[0], [])
+    if tag == 59:
+        return [
+            label
+            for lower, upper, label in ((81, 84, "2.4 GHz"), (115, 130, "5 GHz"), (131, 137, "6 GHz"))
+            if any(lower <= op <= upper for op in payload)
+        ]
+    if tag == 127:
+        return [
+            name
+            for bit, name in ((19, "BSS transition"), (31, "Interworking"), (32, "QoS map"))
+            if bit // 8 < len(payload) and payload[bit // 8] & (1 << (bit % 8))
+        ]
+    if tag == 221:
+        return {b"\x50\x6f\x9a\x09": ["Wi-Fi Direct"], b"\x00\x50\xf2\x02": ["WMM"], b"\x00\x50\xf2\x04": ["WPS"]}.get(
+            payload[:4], []
+        )
+    return []
 
 
 def observe_wifi_packet(packet: Any) -> dict[str, Any]:
@@ -118,6 +159,8 @@ def observe_wifi_packet(packet: Any) -> dict[str, Any]:
         if len(raw) < 2 or len(raw) < 2 + raw[1]:
             break
         tag, payload = raw[0], raw[2 : 2 + raw[1]]
+        if dot11.type == 0 and dot11.subtype in (4, 5):
+            result["capabilities"].extend(_radio_traits(tag, payload))
         if tag == 0 and dot11.type == 0 and dot11.subtype == 4:
             if payload:
                 result["probed_ssids"] = [payload.decode("utf-8", errors="replace")[:32]]

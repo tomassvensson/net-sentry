@@ -40,7 +40,7 @@ def test_probe_metadata_and_explicit_wps_fields():
     assert result["model_name"] == "Example model"
     assert result["device_name"] == "My camera"
     assert result["probed_ssids"] == ["Requested network"]
-    assert result["capabilities"] == ["HT (802.11n)"]
+    assert result["capabilities"] == ["HT (802.11n)", "WPS"]
     assert result["bssids"] == []
     assert result["channel"] == 1
     assert not result["ap_evidence"]
