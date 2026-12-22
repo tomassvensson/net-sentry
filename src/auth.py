@@ -34,8 +34,10 @@ Use the token::
 """
 
 import logging
+import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from typing import Any, cast
 from urllib.parse import quote
 
@@ -52,7 +54,13 @@ _bcrypt: Any = None
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token", auto_error=False)
 ACCESS_COOKIE_NAME = "net_sentry_access_token"
-_DUMMY_PASSWORD_HASH = "$2b$12$KvScd62IQgvmRNUtGL3g/eq2yyO/fMu8sK1aKPuR.CFHL5ciIJC1S"
+
+
+@cache
+def _dummy_hash() -> str:
+    """Hash of a random value, so that unknown usernames take as long to reject as wrong passwords."""
+    bcrypt = _load_bcrypt()
+    return str(bcrypt.hashpw(secrets.token_bytes(32), bcrypt.gensalt()).decode())
 
 
 def _load_jwt() -> Any:
@@ -269,7 +277,7 @@ def authenticate_user(username: str, password: str) -> bool:
     Returns:
         True if credentials are valid.
     """
-    password_hash = _api_users.get(username, _DUMMY_PASSWORD_HASH)
+    password_hash = _api_users.get(username) or _dummy_hash()
     valid = verify_password(password, password_hash)
     return valid and username in _api_users
 
