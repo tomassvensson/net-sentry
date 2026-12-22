@@ -1,4 +1,4 @@
-ARG PYTHON_IMAGE=python:3.13-slim@sha256:6771159cd4fa5d9bba1258caf0b82e6b73458c694d178ad97c5e925c2d0e1a91
+ARG PYTHON_IMAGE=python:3.13-slim@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534
 
 FROM ${PYTHON_IMAGE} AS builder
 
@@ -11,11 +11,15 @@ ENV UV_LINK_MODE=copy
 
 # Resolve and install only from the committed universal lock.  --locked makes
 # a stale pyproject/lock pair a build failure instead of silently re-resolving.
-RUN python -m pip install --no-cache-dir "uv==${UV_VERSION}"
+# Dependencies come from wheels only, so none of them can run a setup script.
+RUN python -m pip install --no-cache-dir --only-binary :all: "uv==${UV_VERSION}"
 
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY src/ src/
-RUN uv sync --locked --no-dev --extra postgres --no-editable --no-cache
+RUN uv sync --locked --no-dev --extra postgres --no-install-project --no-build --no-cache
+# Only the project itself is built here; its dependencies are already installed.
+# hadolint ignore=DL3059
+RUN uv sync --locked --no-dev --extra postgres --no-editable --no-cache  # NOSONAR
 
 FROM ${PYTHON_IMAGE}
 
@@ -24,15 +28,19 @@ LABEL description="Net Sentry - Network Device Visibility Tracker"
 
 WORKDIR /app
 
-# Install only the runtime tools needed by the enabled scanners.
+# Take the security updates released since the base image was built, then install
+# only the runtime tools needed by the enabled scanners. The app runs from its own
+# virtual environment, so the image's pip (and the outdated libraries bundled in it) goes.
 RUN apt-get update && \
+    apt-get upgrade -y && \
     apt-get install -y --no-install-recommends \
     net-tools \
     iproute2 \
     iputils-ping \
     bluetooth \
     bluez \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall -y pip
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
