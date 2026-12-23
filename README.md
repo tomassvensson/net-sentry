@@ -1,4 +1,4 @@
-# Net Sentry — Network Device Visibility Tracker
+# Net Sentry — Rogue device detection and network asset tracking
 
 [![CI](https://github.com/tomassvensson/net-sentry/actions/workflows/ci.yml/badge.svg)](https://github.com/tomassvensson/net-sentry/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/tomassvensson/net-sentry/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/tomassvensson/net-sentry/security/code-scanning)
@@ -15,7 +15,9 @@
 
 ---
 
-Net Sentry continuously or on-demand scans your wireless and wired environment for devices — WiFi access points, Bluetooth peripherals, ARP-visible hosts, mDNS/SSDP services, and IPv6 neighbours — and persists every *visibility window* (who was visible, when, and how strongly) in a local database.
+Net Sentry helps you spot unauthorized devices, track equipment and investigate suspicious changes on networks you manage. Start with the device inventory, label the assets you recognize and enable alerts for unfamiliar arrivals or unexpected changes. Open **Network Tools** to investigate an alert.
+
+The collector records visibility windows in a local database. Use them to see when a laptop disappeared, whether a printer returned after maintenance or when a previously unseen device first appeared. A nearby Wi-Fi or Bluetooth signal alone does not establish that the device joined your LAN.
 
 ![Searching the device table for one phone and opening its Wi-Fi, latency and traffic history](docs/images/dashboard-tour.gif)
 
@@ -46,6 +48,40 @@ Net Sentry continuously or on-demand scans your wireless and wired environment f
 ![Turning on notifications for nearby devices and receiving a test pop-up](docs/images/nearby-notification.gif)
 
 ---
+
+## Cybersecurity and asset tracking
+
+### Detect rogue devices and track assets
+
+1. **Build a baseline.** On the Devices page, compare names, vendors, IP and MAC addresses with your asset list and router clients. Tag recognized equipment. Randomized MAC addresses and reused IPs can make one device look like several.
+2. **Watch for exceptions.** In Alerts, choose which tags count as unknown, enable LAN join notifications and mark critical assets for offline alerts. Check scanner health before concluding that a missing asset has left.
+3. **Track groups.** In Groups, combine devices into a presence rule. For example, notify when every device in a pool of loan laptops is away. Choose an absence threshold that accounts for sleeping devices. Sort candidates by tags, name, vendor or estimated presence changes over 24 hours or seven days.
+
+### Which attacks can Net Sentry detect?
+
+These are indicators to investigate. The available evidence depends on the enabled collectors, router support and where the collector can observe traffic. Configure the relevant rules in **Alerts**. The last row uses a manual watch.
+
+| Possible threat | What Net Sentry sees | What to check first |
+|---|---|---|
+| Rogue device or unauthorized network access | An unrecognized device joins the LAN | Compare with guest access, new equipment and private MAC addresses. |
+| ARP spoofing or traffic interception | The gateway MAC changes or different MACs claim the same IP | Check for router replacement, failover or an address conflict. |
+| Evil twin Wi-Fi access point | A monitored network name appears on an unfamiliar access point or with weaker encryption | Compare the radio address and security mode with your own mesh nodes. |
+| DNS hijacking | The collector or a supported router reports changed DNS servers | Check VPN, ISP and administrator changes. |
+| Rogue DHCP server | A device accepts an address from an unexpected DHCP server | Compare with authorized DHCP servers and network changes. |
+| Unexpected remote access or service exposure | A scan finds a newly open TCP port, or a supported router reports a new forwarding rule or remote administration | Check recent software installs and intended router mappings. A LAN port alone does not prove Internet exposure. |
+| Port scanning or repeated connection attempts | The inbound watch sees one source attempt 10 distinct TCP ports or repeat an attempt 20 times within 60 seconds | Compare with monitoring, authorized scans and application retries. TCP attempts alone cannot establish a password attack. |
+
+### Investigate with Network Tools
+
+Open **Network Tools** at [the local dashboard](http://localhost:8000/network-tools).
+
+- **Router security review** shows recorded web ports, possible Telnet access, reported Wi-Fi encryption and firmware history. Firmware changes require two consecutive matching readings. Missing build details alone do not trigger an upgrade or downgrade alert.
+- **Other devices with open ports** suggests checks for file sharing, remote administration, printers and streaming services. Run individual checks or **Run all available checks** for listed devices on a trusted private network. The batch uses saved ports and skips services requiring manual review.
+- **Web checks** inspect redirects, certificate trust and IP matching, and selected HTTP response headers. They request the root path without signing in or following redirects. A failed TLS check stops the HTTPS request. A hostname certificate can fail an IP check even when its chain is trusted.
+- **Inbound activity** watches ICMP echo requests and new TCP attempts to the collector’s default IPv4 interface for ten minutes. It keeps up to 100 events in memory. It requires packet capture support and permissions. It cannot see traffic exchanged solely between other hosts on a switched network.
+- **Possible cameras** uses inventory clues and recorded RTSP ports. It does not open video streams.
+
+Net Sentry does not block attacks, inspect login credentials or establish whether a machine is compromised. Correlate findings with firewall, authentication and endpoint logs. Keep the dashboard and its inventory private. See [Security](#security) for deployment guidance.
 
 ## Features
 
