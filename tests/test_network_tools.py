@@ -186,7 +186,7 @@ def test_watch_stops_and_keeps_only_metadata(monkeypatch):
 
     def capture(**kwargs):
         assert not kwargs["store"]
-        packet = SimpleNamespace(src="192.0.2.2", proto=6, payload=SimpleNamespace(dport=443))
+        packet = SimpleNamespace(src="192.0.2.2", dst="192.0.2.1", proto=6, payload=SimpleNamespace(dport=443))
         for _ in range(20):
             kwargs["prn"]({"IP": packet})
         inbound.control("stopwatch")
@@ -197,6 +197,7 @@ def test_watch_stops_and_keeps_only_metadata(monkeypatch):
     result = inbound.control("activity")
     assert not result["running"] and result["text"] == "Stopped"
     assert "repeated attempts" in result["events"][0]
+    assert result["rows"][0]["destination"] == "192.0.2.1" and result["rows"][0]["source"] == "192.0.2.2"
     fake.conf.route.route.return_value = ("demo", "127.0.0.1", None)
     inbound._listen()
     assert "No default" in inbound.control("activity")["text"]

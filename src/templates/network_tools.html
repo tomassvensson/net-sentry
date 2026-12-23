@@ -62,7 +62,12 @@
         <p><a href="/alerts#alert-inbound_activity">Configure continuous monitoring and notifications</a> in Alerts. Changes take effect within the next notification cycle, normally 30 seconds. You can close this page.</p>
         <p>The default IPv4 interface shows incoming pings and TCP attempts. Retries and authorized monitoring can trigger alerts. Only the last 100 events appear here. Alerts are saved separately.</p>
         <button type="button" id="watch">Watch for 10 minutes</button><button type="button" id="stopwatch">Stop watching</button>
-        <pre id="activity"></pre>
+        <p id="activity"></p>
+        <p>These are opening packets. The capture does not verify connection success or login. Source names use current inventory and service names are estimated from ports.</p>
+        <div style="overflow:auto;max-height:26rem"><table style="width:100%;text-align:left" aria-label="Inbound activity">
+            <thead style="position:sticky;top:0;background:#162638"><tr><th>Time (UTC)</th><th>Source device</th><th>Source IP</th><th>Destination IP</th><th>Activity</th><th>Likely service</th></tr></thead>
+            <tbody id="incoming-rows"></tbody>
+        </table></div>
     </section>
     <section id="router-review">
         <h2>Router security review</h2>
@@ -148,7 +153,13 @@
             clearTimeout(timer);
             try {
                 const data = await requestCheck({tool});
-                el('activity').textContent = [data.text,...data.events].join('\n');
+                el('activity').textContent = data.text;
+                const body=el('incoming-rows');
+                body.replaceChildren();
+                for(const item of data.rows){
+                    const row=body.insertRow();
+                    for(const key of ['time','name','source','destination','kind','service']) row.insertCell().textContent=item[key]||'—';
+                }
                 el('watch').hidden = data.continuous || data.running;
                 el('stopwatch').hidden = data.continuous || !data.running;
                 timer = setTimeout(() => activity('activity'), data.running ? 5000 : 30000);

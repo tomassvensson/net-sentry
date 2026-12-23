@@ -268,7 +268,22 @@ def diagnose(session: Session, tool: str, host: str, device: int | None) -> dict
     if tool in {"watch", "activity", "stopwatch"}:
         from src.inbound import control
 
-        return control(tool)
+        activity = control(tool)
+        sources = {item["source"] for item in activity["rows"]}
+        if sources:
+            from src.events.store import table_name
+
+            names: dict[str, set[str]] = {}
+            for dev in session.query(Device).filter(
+                Device.ip_address.in_(sources), Device.merged_into.is_(None), Device.hidden_at.is_(None)
+            ):
+                if dev.ip_address and (name := table_name(dev)):
+                    names.setdefault(dev.ip_address, set()).add(name)
+            for item in activity["rows"]:
+                matches = names.get(item["source"], set())
+                if len(matches) == 1:
+                    item["name"] = next(iter(matches))
+        return activity
     if tool == "headers":
         return _headers_check(row, host)
     if tool == "certificate":

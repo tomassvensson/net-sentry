@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 _lock = threading.Lock()
-_events: deque[str] = deque(maxlen=100)
+_events: deque[dict[str, str]] = deque(maxlen=100)
 _recent: deque[tuple[float, str, int]] = deque(maxlen=2048)
 _stop = threading.Event()
 _status = {"text": "Stopped"}
@@ -35,7 +35,7 @@ def _expire(now: float) -> None:
             del _counts[source]
 
 
-def _record(source: str, port: int, now: float) -> None:
+def _record(source: str, port: int, now: float, destination: str = "") -> None:
     with _lock:
         _expire(now)
         _recent.append((now, source, port))
@@ -60,12 +60,23 @@ def _record(source: str, port: int, now: float) -> None:
                 f"{label} from {source}",
                 f"{ports[port]} {target} requests to this computer from {source} in 60 seconds.",
             )
-        _events.appendleft(f"{datetime.now(UTC):%H:%M:%S} UTC · {source} · {kind}")
+        from src.port_scanner import WELL_KNOWN_PORTS
+
+        service = {7680: "Windows Delivery Optimization", 5432: "PostgreSQL"}.get(port, WELL_KNOWN_PORTS.get(port, ""))
+        _events.appendleft(
+            {
+                "time": f"{datetime.now(UTC):%H:%M:%S} UTC",
+                "source": source,
+                "destination": destination,
+                "kind": kind,
+                "service": service,
+            }
+        )
 
 
 def _observe(packet: Any) -> None:
     ip = packet["IP"]
-    _record(str(ip.src), int(ip.payload.dport) if ip.proto == 6 else 0, time.monotonic())
+    _record(str(ip.src), int(ip.payload.dport) if ip.proto == 6 else 0, time.monotonic(), str(getattr(ip, "dst", "")))
 
 
 def _continuous(iface: str, address: str, rule: str) -> None:
@@ -176,7 +187,8 @@ def control(action: str) -> dict[str, Any]:
                 _stop.set()
         return {
             "text": _status["text"],
-            "events": list(_events),
+            "events": [f"{e['time']} · {e['source']} · {e['kind']}" for e in _events],
+            "rows": [dict(row) for row in _events],
             "running": bool(_worker and _worker.is_alive()),
             "continuous": bool(_limits),
         }
