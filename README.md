@@ -78,7 +78,7 @@ Open **Network Tools** at [the local dashboard](http://localhost:8000/network-to
 - **Router security review** shows recorded web ports, possible Telnet access, reported Wi-Fi encryption and firmware history. Firmware changes require two consecutive matching readings. Missing build details alone do not trigger an upgrade or downgrade alert.
 - **Other devices with open ports** suggests checks for file sharing, remote administration, printers and streaming services. Run individual checks or **Run all available checks** for listed devices on a trusted private network. The batch uses saved ports and skips services requiring manual review.
 - **Web checks** inspect redirects, certificate trust and IP matching, and selected HTTP response headers. They request the root path without signing in or following redirects. A failed TLS check stops the HTTPS request. A hostname certificate can fail an IP check even when its chain is trusted.
-- **Inbound activity** offers a ten-minute manual watch. For continuous monitoring, enable **Alerts → Network and security → Suspicious inbound activity**. The dashboard service watches its default IPv4 interface even with the browser closed and resumes after restart. By default, one source reaching 10 distinct TCP ports, 20 attempts to one port or 20 ICMP echo requests within 60 seconds triggers a notification. Adjust thresholds, channels and the 30-minute repeat cooldown in Alerts. The notification task checks for incidents about every 30 seconds. The live view keeps 100 recent events in memory. Alert history includes source IPs, which also go to your selected channels. Capture requires Scapy and packet capture permissions (Npcap on Windows). Traffic solely between other hosts is outside this watch.
+- **Inbound activity** offers a ten-minute manual watch. For continuous monitoring, enable **Alerts → Network and security → Suspicious inbound activity**. The dashboard service watches its default IPv4 interface even with the browser closed and resumes after restart. By default, one source reaching 10 distinct TCP ports, 20 attempts to one port or 20 ICMP echo requests within 60 seconds triggers a notification. Adjust thresholds, channels and the 30-minute repeat cooldown in Alerts. The notification task checks for incidents about every 30 seconds. The live view keeps the latest 100 events in memory. Read each row from the source device and IP to the collector’s destination IP and port. Names come from the current inventory and service labels are inferred from port numbers. A TCP opening packet does not tell you whether the connection or a login succeeded. Alert history includes source IPs, which also go to your selected channels. Capture requires Scapy and packet capture permissions (Npcap on Windows). Traffic solely between other hosts is outside this watch.
 - **Possible cameras** uses inventory clues and recorded RTSP ports. It does not open video streams.
 
 Net Sentry does not block attacks, inspect login credentials or establish whether a machine is compromised. Correlate findings with firewall, authentication and endpoint logs. Keep the dashboard and its inventory private. See [Security](#security) for deployment guidance.
@@ -545,6 +545,8 @@ The browser scripts stay plain JavaScript with no build step. Types are written 
 
 ## Security monitoring across devices
 
+Use the navigation buttons on any dashboard page to switch sections. On narrow screens, open **☰ Menu**. The current section is highlighted.
+
 Open **Security** for sensor status, findings before cooldown, recent alerts and links to the existing rules. Review unknown joins, gateway and DNS changes, additional DHCP servers, suspicious Wi-Fi networks, newly open ports and scanner failures. Check each rule and the general alert switch. For a known SSID, pin trusted BSSIDs before enabling strict checking. Include every legitimate mesh radio.
 
 **Alerts → Network security signals** uses your default channels unless overridden. IP and hardware addresses can be sent to those channels. Checks run about every 30 seconds with the dashboard closed. A 60-second window groups failed logins, firewall blocks, distinct blocked destinations and Wi-Fi authentication, deauthentication and disassociation bursts. Recognized IPS events and security warnings can alert immediately on the next check. Up to five notifications are generated per check, with a default 30-minute cooldown per source, finding and address.
@@ -552,6 +554,25 @@ Open **Security** for sensor status, findings before cooldown, recent alerts and
 1. Reserve private IPv4 addresses for the collector, ASUS and Synology. Enter the collector address and one address per sender in Alerts. Empty fields for all three disable syslog. Allow inbound UDP 5514 only on the private interface from those same senders. Update the firewall too if addresses change. UDP lacks sender authentication and encryption. Keep it on a trusted LAN and never forward this port from the internet.
 2. On ASUS, check **System Log → General Log → Remote log server**. In Synology **Log Center → Log Sending**, include system and connection logs. Send both to the collector on UDP 5514. Check the last receipt times under Security. Firmware and log language affect recognition. A receipt proves delivery only.
 3. Check AiProtection switches on Security when ASUS polling is available. Unknown means the firmware did not provide a recognized value. If IPS events are absent from syslog, export the AiProtection CSV and import it under Security. Historical imports retain up to 500 normalized records locally without replaying alerts. Raw messages and packet contents are discarded by this feed.
+
+### Investigate a firewall notification
+
+Open **Security → Live syslog** and select the sender. The preview refreshes every five seconds. Pause it to inspect a burst or select **Recognized only** to hide messages that did not match a rule. The preview holds the last 200 accepted messages in memory and clears when the receiver restarts. It shows receipt time in UTC, sender, classification and any parsed endpoints, ports and protocol. A blank field means the parser could not determine it.
+
+A firewall alert counts matching messages within a minute. Retries can generate several messages for one connection. Compare the source and destination columns to see whether one host contacted several ports. A block alone does not establish a successful intrusion. For older events, consult the original sender’s logs.
+
+### Monitor router configuration changes
+
+With **Network security signals** enabled, the collector checks configured routers about every five minutes. Open **Security → Router security settings** to see the last reading. The first valid value for each setting becomes its baseline. Unavailable readings preserve that baseline. Later changes use the rule’s notification channels and cooldown. Wi-Fi mode alerts trigger only on a downgrade.
+
+| Router | Readings when exposed by firmware and permissions |
+| --- | --- |
+| ASUSWRT | WAN administration, UPnP, WPS, firewall, DMZ host, port forwarding and rules, Wi-Fi modes, AiProtection master and individual switches, WireGuard peer slots 1–10 |
+| FRITZ!Box via TR-064 | Remote administration, UPnP, WPS, Wi-Fi modes, enabled mappings including wildcard forwarding, IPv6 firewall status and router account changes |
+
+The rule count and fingerprint reveal edits even when the number of rules stays the same. A wildcard mapping alone cannot confirm a DMZ. Check the AiProtection master switch alongside its individual switches. FRITZ!Box user changes and WireGuard slot enablement do not establish that someone created a VPN account. Explicit VPN account or peer creation messages can also trigger a syslog alert. No router settings are changed.
+
+### Traffic and correlation
 
 When available, per-client router byte counters are compared across full hours (at least six prior samples and a 100 MiB minimum). The monitor adapter separately compares sampled Wi-Fi bytes for known clients (six prior active intervals and 1 MiB minimum). Both default to four times the recent mean. Channel hopping, roaming and downloads can cause spikes. Blocked destination counts cover logged blocks only. Related observations over ten minutes use IP or inventory MAC matches. DHCP reuse and spoofing can lead to mistaken associations. These signals warrant review and cannot prove an attack or cover every connection between peers.
 
