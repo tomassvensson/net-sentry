@@ -81,7 +81,7 @@ def classify(line: str) -> str:
     ):
         return "AiProtection"
     if re.search(
-        r"fail(ed|ure)? (to |user )?(log ?in|login|sign in|password)|login (attempt )?fail|"
+        r"(?:fail|failed|failure) (to |user )?(log ?in|login|sign in|password)|login (attempt )?fail|"
         r"authentication fail|login incorrect|invalid password|incorrect password|failed to log in",
         text,
     ):
