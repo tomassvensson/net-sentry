@@ -32,6 +32,7 @@
     {% include "nearby_styles.html" %}
 </head>
 <body>
+{% include "navigation.html" %}
     {% include "demo_banner.html" %}
 {% set filters = '&recognition=' ~ probes.identity ~ '&lan=' ~ probes.network ~ '&before=' ~ radio.before ~ probes.ssids.suffix ~ probes.capabilities.suffix %}
 <header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Nearby devices</h1><a href="/nearby?page={{ page }}&amp;probe_page={{ probes.page }}{{ filters }}">Refresh</a><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>

@@ -1,9 +1,13 @@
 /* The main page's buttons share the heading's line; when they do not fit there, they move into a menu. */
 (() => {
     'use strict';
-    const header = /** @type {HTMLElement} */ (document.querySelector('.header'));
+    const header = /** @type {HTMLElement} */ (document.getElementById('main-menu')?.parentElement);
     const controls = /** @type {HTMLElement} */ (header.querySelector('.controls'));
     const toggle = /** @type {HTMLButtonElement} */ (header.querySelector('.menu-toggle'));
+
+    for (const link of controls.querySelectorAll('a')) {
+        if (link.pathname === location.pathname) link.setAttribute('aria-current', 'page');
+    }
 
     /** @param {boolean} open */
     function show(open) {

@@ -2524,3 +2524,18 @@ def test_security_overview(page: Page, base_url: str):
     expect(page.locator("output")).to_contain_text("new records")
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+@pytest.mark.e2e
+def test_shared_navigation_and_live_logs(page: Page, base_url: str):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(base_url + "/security")
+    expect(page.locator("#log-count")).to_contain_text("shown")
+    page.get_by_role("button", name="Menu", exact=True).click()
+    nav = page.get_by_role("navigation", name="Main navigation")
+    expect(nav.get_by_role("link")).to_have_count(10)
+    nav.get_by_role("link", name="Network tools").click()
+    expect(page.get_by_role("columnheader", name="Source IP")).to_be_visible()
+    page.set_viewport_size({"width": 1600, "height": 900})
+    nav.get_by_role("link", name="Statistics").click()
+    expect(page.get_by_role("heading", name="Statistics", exact=True)).to_be_visible()

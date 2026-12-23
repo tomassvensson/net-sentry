@@ -1,0 +1,23 @@
+<style>
+    .site-nav { display:flex; align-items:center; gap:.4rem; padding:.45rem .7rem; font:500 .85rem/1.5 system-ui; background:var(--surface,var(--card,#162638)); color:var(--text,#eaf2fb); border-bottom:1px solid #8296ab55; position:relative; z-index:20 }
+    .site-nav:not(.menu-open) { overflow:clip }
+    .site-nav .controls { display:flex; gap:.35rem; white-space:nowrap; margin:0; padding:0 }
+    .site-nav .btn { display:inline-block; background:transparent; color:inherit; border:1px solid #8296ab77; border-radius:.4rem; padding:.25rem .55rem; margin:0; text-decoration:none; font:inherit; cursor:pointer }
+    .site-nav .btn:hover,.site-nav .btn:focus-visible { background:#8296ab33 }
+    .site-nav .btn[aria-current] { color:#102337; background:#60e0c0 }
+    .site-nav .menu-toggle,.site-nav .brand { display:none }
+    .site-nav.collapsed .brand { display:block; font-weight:650 }
+    .site-nav.collapsed .menu-toggle { display:block; margin-left:auto }
+    .site-nav.collapsed .controls { display:none }
+    .site-nav.collapsed.menu-open .controls { position:absolute; top:100%; right:0; padding:.6rem; width:min(19rem,100%); box-sizing:border-box; max-height:80vh; overflow:auto; display:grid; background:var(--surface,var(--card,#162638)); box-shadow:0 6px 16px #0004 }
+    @media print { .site-nav { display:none } }
+</style>
+<nav class="site-nav" aria-label="Main navigation">
+    <span class="brand">Net Sentry</span>
+    <button type="button" class="btn menu-toggle" aria-expanded="false" aria-controls="main-menu" aria-label="Menu">☰</button>
+    <div class="controls" id="main-menu">
+        <a class="btn" href="/">Devices</a>
+        {% include "navigation_links.html" %}
+    </div>
+</nav>
+<script src="/static/js/header-menu.js" defer></script>
