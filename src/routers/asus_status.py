@@ -77,8 +77,9 @@ def fetch_asus_state(router: RouterConfig, label: str, parts: set[str]) -> Route
             firmware = []
             for name in ("firmver", "buildno", "extendno"):
                 value = read(f"nvram_get({name})").get(name)
-                if isinstance(value, str) and value.strip():
-                    firmware.append(value.strip())
+                if not isinstance(value, str) or not value.strip():
+                    break  # Never splice an extended identifier onto a missing base or build.
+                firmware.append(value.strip())
             state.firmware = ".".join(firmware) or None
             uptime = read("uptime()").get("uptime")
             state.uptime = _counter(uptime)

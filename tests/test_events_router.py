@@ -371,7 +371,19 @@ def test_reboot_and_update(world) -> None:
     assert world.titles() == []
     world.cycle(3, box(uptime=50, firmware="268.08.20"))
     world.cycle(4, box(uptime=110, firmware="268.08.25"))
+    assert world.titles() == [f"{BOX} restarted"]
+    world.cycle(5, box(uptime=170, firmware="268.08.25"))
     assert world.titles() == [f"{BOX} restarted", f"{BOX} firmware changed"]
+
+
+def test_firmware_detail_and_interrupted_confirmation(world) -> None:
+    world.on(catalogue.ROUTER_CHANGED)
+    for minute, value in enumerate(["1.2", "1.2.3", "1.2", "1.2.3", "1.2.30", None, "1.2.30"]):
+        world.cycle(minute, box(firmware=value))
+    assert world.titles() == []
+    world.cycle(7, box(firmware="1.2.30"))
+    world.cycle(8, box(firmware="1.2.30"))
+    assert world.titles() == [f"{BOX} firmware changed"]
 
 
 # -- I mesh ----------------------------------------------------------------------------------------------------

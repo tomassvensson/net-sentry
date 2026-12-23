@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta
 
+from src import firmware
 from src.events.facts import CycleFacts
 from src.events.store import Alerting, safe
 from src.notifications import clock_marker, format_duration
@@ -125,19 +126,22 @@ def check_router_changes(alerting: Alerting, facts: CycleFacts) -> None:
     """Reboots and firmware changes."""
     options = alerting.options
     for router in facts.routers:
-        if router.error:
-            continue
         subject = f"system|{router.router}"
         state = alerting.get(subject) or {"uptime": None, "firmware": None}
+        if router.error:
+            if state.pop("pending_firmware", None):
+                alerting.put(subject, state)
+            continue
         name = safe(router.router)
         before, uptime = state["uptime"], router.uptime
         rebooted = before is not None and uptime is not None and uptime + _UPTIME_SLACK < before
-        updated = bool(state["firmware"] and router.firmware and state["firmware"] != router.firmware)
+        previous = state["firmware"]
+        updated = firmware.observe(state, router.firmware)
         details = []
         if rebooted and uptime is not None and options["reboot"]:
             details.append(f"restarted at {clock_marker(alerting.now - timedelta(seconds=uptime))}")
         if updated and options["firmware"]:
-            details.append(f"firmware changed from {safe(state['firmware'])} to {safe(router.firmware)}")
+            details.append(f"firmware changed from {safe(previous)} to {safe(router.firmware)}")
         if details:
             what = "firmware changed" if updated and options["firmware"] else "restarted"
             alerting.alert(
@@ -145,7 +149,7 @@ def check_router_changes(alerting: Alerting, facts: CycleFacts) -> None:
                 f"{name} {what}",
                 f"{name}: {' and '.join(details)}, noticed {clock_marker(alerting.now)}.",
             )
-        state.update(uptime=uptime if uptime is not None else before, firmware=router.firmware or state["firmware"])
+        state["uptime"] = uptime if uptime is not None else before
         alerting.put(subject, state)
 
 

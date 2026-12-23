@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from src import firmware
 from src.events.store import table_name
 from src.history.record import TOTAL
 from src.models import (
@@ -131,6 +132,7 @@ def line_history(session: Session, router: str, hours: int, now: datetime) -> di
     current = None
     if rows:
         current = {name: getattr(rows[-1], name) for name in names if name != "at"}
+        current["firmware"] = firmware.history(session, router, end).get(router, {}).get("version")
         current["at"] = _iso(rows[-1].at)
         current["stale"] = end - rows[-1].at > CURRENT_FOR
     return {
