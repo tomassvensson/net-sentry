@@ -102,7 +102,8 @@ from src.events.catalogue import (
     SPECS,
     is_hidden_ssid,
 )
-from src.events.engine import ROUTER_PARTS
+from src.events.engine import ROUTER_PARTS, evaluate_events
+from src.events.facts import CycleFacts
 from src.events.store import forget, general_setting, resolve, save_event, save_general
 from src.events.wifi import LEVEL_NAMES, security_level
 from src.history import queries as history
@@ -487,6 +488,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     try:
         yield
     finally:
+        from src import inbound, security_feed
+
+        security_feed.configure(None)
+        inbound.shutdown()
         await android_share.share.close()
         for background in (task, notifier):
             background.cancel()
@@ -500,8 +505,27 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 
 def _evaluate_notifications_once() -> None:
+    from src import inbound, security_feed
+    from src.events.catalogue import INBOUND, SECURITY
+
     if _engine is None:
         return
+    with get_session(_engine) as session:
+        setting = resolve(session, INBOUND)
+        enabled = setting.enabled and general_setting(session)[0]
+        rule = resolve(session, SECURITY)
+        monitor = rule.enabled and general_setting(session)[0]
+    security_feed.configure(security_feed.settings(rule.options) if monitor else None)
+    if monitor:
+        now = datetime.now(UTC)
+        evaluate_events(_engine, CycleFacts(now, now, _notification_config(), security_tick=True), only=SECURITY)
+    else:
+        security_feed.snapshot()
+    incidents = inbound.background(setting.options if enabled else None)
+    if incidents:
+        now = datetime.now(UTC)
+        facts = CycleFacts(now, now, _notification_config(), inbound=incidents)
+        evaluate_events(_engine, facts, only=INBOUND)
     with get_session(_engine) as session:
         evaluate_notifications(session)
     deliver_pending(_engine, _notification_config())
@@ -3241,6 +3265,29 @@ def radio_diagnostics_page(
             "through": through,
         },
     )
+
+
+@app.get("/security", response_class=HTMLResponse)
+def security_page(request: Request, session: DbSession, _user: UiAuthUser) -> HTMLResponse:
+    from src.events.security import dashboard
+
+    return templates.TemplateResponse(request=request, name="security.html", context=dashboard(session))
+
+
+@v1.post("/security/import")
+@limiter.limit("5/minute")
+def import_security(
+    request: Request,
+    session: DbSession,
+    log_text: Annotated[str, Form(max_length=200000)],
+    source: Annotated[str, Form(max_length=32)],
+    _user: AuthUser = None,
+) -> dict[str, int]:
+    from src.events.security import import_log
+
+    if source not in ("AiProtection", "ASUS", "Synology") or len(log_text.splitlines()) > 2000:
+        raise HTTPException(422, "Choose a supported source and up to 2,000 lines")
+    return {"imported": import_log(session, source, log_text, datetime.now(UTC))}
 
 
 @v1.post("/radio/events/import")

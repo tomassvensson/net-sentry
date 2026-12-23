@@ -48,7 +48,7 @@
 </head>
 <body>
     {% include "demo_banner.html" %}
-<header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Alerts</h1><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
+<header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Alerts</h1><a href="/security">Security</a><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>
 <main>
     <p>Switch on the events you want to hear about. A switch takes effect immediately; options take effect when you save them. If an alert needs settings first, saving them switches it on. Each alert first learns what is normal, so switching it on does not announce everything that is already there.</p>
 
@@ -74,6 +74,7 @@
             <h3>{{ spec.title }}</h3>
             <p>{{ spec.summary }}</p>
             {% if spec.key in warnings %}<p class="warning">{{ warnings[spec.key] }}</p>{% endif %}
+            {% if spec.key == 'inbound_activity' %}<p><a href="/network-tools#inbound">View live inbound activity</a></p>{% endif %}
         </div>
         <details>
             <summary>Options</summary>

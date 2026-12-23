@@ -22,7 +22,7 @@
 </head>
 <body>
     <a href="/">← Net Sentry</a>
-    <h1>Network tools</h1>
+    <h1>Network tools</h1><a href="/security">Security</a>
     <section>
         <h2>Connection test</h2>
         <select id="device" aria-label="Saved device">
@@ -58,8 +58,9 @@
         </section>
     </div>
     <section>
-        <h2>Inbound activity</h2>
-        <p>Watch this computer’s default IPv4 interface for pings and new TCP attempts. Ten different ports or 20 attempts to one port from a source in 60 seconds are flagged. Normal software can trigger these patterns. Last 100 events in memory only.</p>
+        <h2 id="inbound">Inbound activity</h2>
+        <p><a href="/alerts#alert-inbound_activity">Configure continuous monitoring and notifications</a> in Alerts. Changes take effect within the next notification cycle, normally 30 seconds. You can close this page.</p>
+        <p>The default IPv4 interface shows incoming pings and TCP attempts. Retries and authorized monitoring can trigger alerts. Only the last 100 events appear here. Alerts are saved separately.</p>
         <button type="button" id="watch">Watch for 10 minutes</button><button type="button" id="stopwatch">Stop watching</button>
         <pre id="activity"></pre>
     </section>
@@ -148,7 +149,9 @@
             try {
                 const data = await requestCheck({tool});
                 el('activity').textContent = [data.text,...data.events].join('\n');
-                if (data.running) timer = setTimeout(() => activity('activity'), 5000);
+                el('watch').hidden = data.continuous || data.running;
+                el('stopwatch').hidden = data.continuous || !data.running;
+                timer = setTimeout(() => activity('activity'), data.running ? 5000 : 30000);
             } catch (error) { el('activity').textContent = error.message; }
         }
         el('watch').onclick = () => activity('watch');

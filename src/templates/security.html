@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security — Net Sentry</title>
+<link rel="icon" href="/static/radar.svg">
+{% include "page_assets.html" %}
+{% include "nearby_styles.html" %}
+<style>
+main { max-width:76rem; margin:auto; padding:1rem; overflow-wrap:anywhere }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr)); gap:.8rem }
+section, details { border:1px solid #8296ab66; border-radius:.6rem; padding:1rem; margin-bottom:1rem }
+h2 { font-size:1.15rem; margin:0 0 .7rem }
+article { border-top:1px solid #8296ab44; padding:.55rem 0 }
+small { opacity:.8 }
+textarea,input,select { max-width:100%; display:block; margin:.6rem 0 }
+textarea { width:100% }
+summary { cursor:pointer }
+</style>
+</head>
+<body>
+<header><a href="/">← Devices</a><h1>Security</h1><a href="/security">Refresh</a></header>
+<main id="security-overview">
+<div class="grid">
+<section><h2>Live monitoring</h2>
+<p>{{ 'Enabled' if active and rules[0].enabled else 'Off' }} · <a href="/alerts#alert-network_security">Configure sensors and delivery</a></p>
+{% for name,value in sources.items() %}<article><strong>{{ name }}</strong><br>{{ value }}</article>{% endfor %}
+{% if 'Receiver' not in sources %}<p>No syslog listener running. Allow one monitoring cycle after changing settings.</p>{% endif %}
+<small>{{ samples }} clients with hourly counters in the last day. Wi-Fi observations depend on channel coverage. Missing data can hide incidents.</small>
+</section>
+<section><h2>Protection rules</h2>
+{% if not active %}<p>General alerts are disabled.</p>{% endif %}
+{% for rule in rules %}<div><small>{{ 'On' if rule.enabled else 'Off' }}</small> · <a href="/alerts#alert-{{ rule.spec.key }}">{{ rule.spec.title }}</a></div>{% endfor %}
+</section>
+</div>
+<section><h2>Recent alerts · {{ alerts|length }}</h2>
+{% for alert in alerts %}<article><small>{{ alert.created_at|local_time }}</small> <strong>{{ alert.title }}</strong><br>{{ alert.message }}</article>
+{% else %}No recent security alerts.{% endfor %}</section>
+<details><summary>Sensor findings before notification cooldown · {{ observations|length }}</summary>
+{% for row in observations %}<article>{{ row.at[:19] }} UTC · {{ row.source }} · <strong>{{ row.kind }}</strong> · {{ row.actor }}<br>{{ row.detail }}</article>{% endfor %}
+</details>
+<details><summary>Import security history · {{ imports|length }} saved</summary>
+<p>Choose an AiProtection CSV or paste ASUS or Synology log lines. Only recognized metadata is saved. Imports never send notifications. Up to 2,000 lines and 200,000 characters per import. The latest 500 records are retained.</p>
+<form id="history">
+<select name="source" aria-label="Log source"><option>AiProtection</option><option>ASUS</option><option>Synology</option></select>
+<input type="file" aria-label="Load log" accept=".csv,.log,.txt">
+<textarea required name="log_text" maxlength="200000" rows="4" aria-label="Log text"></textarea>
+<button type="submit">Import history</button> <output role="status"></output>
+</form>
+{% for row in imports %}<article>{{ row.reported }} · {{ row.source }} · {{ row.kind }} · {{ row.actor }} {{ row.target }}</article>{% endfor %}
+</details>
+</main>
+<script nonce="{{ request.state.csp_nonce }}">
+'use strict';
+const form=document.querySelector('#history');
+const result=form.querySelector('output');
+form.querySelector('input').onchange=async event=>{
+    const file=event.target.files[0];
+    if(file) form.elements.log_text.value=await file.slice(0,800001).text();
+};
+form.onsubmit=async event=>{
+    event.preventDefault();
+    const token=document.cookie.split('; ').find(c=>c.startsWith('csrftoken='));
+    try {
+        const response=await fetch('/api/v1/security/import',{method:'POST',headers:{'X-CSRFToken':token?.slice(10)||''},body:new FormData(form)});
+        if(!response.ok) throw new Error('Import failed (HTTP '+response.status+'). Check size and source.');
+        result.textContent=(await response.json()).imported+' new records. Refresh to view.';
+    } catch(error) {result.textContent=String(error);}
+};
+</script>
+</body></html>

@@ -127,8 +127,23 @@ def arp(mac: str, ip: str, **fields: Any) -> NetworkDevice:
 
 
 # -- catalogue and engine --------------------------------------------------------------------------------------
+def test_inbound_alert_cooldown_and_pause(world):
+    key = catalogue.INBOUND
+    incidents = [("scan|192.0.2.1", "Scan", "Seen on ten ports")]
+    world.cycle(0, inbound=incidents)
+    assert not world.alerts()
+    world.on(key)
+    world.cycle(1, inbound=incidents)
+    world.cycle(2, inbound=[*incidents, ("ping|192.0.2.1", "Pings", "20 requests")])
+    assert world.alerts() == ["Scan", "Pings"]
+    world.cycle(32, inbound=incidents)
+    world.off(key)
+    world.cycle(65, inbound=incidents)
+    assert world.alerts() == ["Scan", "Pings", "Scan"]
+
+
 def test_every_alert_has_a_detector_and_fits_the_columns() -> None:
-    assert set(DETECTORS) == set(catalogue.BY_KEY) and len(catalogue.SPECS) == 22
+    assert set(DETECTORS) == set(catalogue.BY_KEY) and len(catalogue.SPECS) == 24
     assert {spec.group for spec in catalogue.SPECS} == {group for group, _ in catalogue.GROUPS}
     for spec in catalogue.SPECS:
         assert len(spec.kind) <= 30
@@ -858,8 +873,8 @@ def test_watched_device_only(world) -> None:
     assert world.alerts() == ["Ping got worse: Tablet"]
 
 
-# -- all nine, end to end --------------------------------------------------------------------------------------
-def test_all_nine_through_the_real_cycle_to_a_fake_ntfy_server(world) -> None:
+# -- end to end ------------------------------------------------------------------------------------------------
+def test_scan_and_inbound_alerts_to_a_fake_ntfy_server(world) -> None:
     received: list[dict[str, Any]] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -888,9 +903,20 @@ def test_all_nine_through_the_real_cycle_to_a_fake_ntfy_server(world) -> None:
         catalogue.SCANNER_FAILING: {"failures": 2},
         catalogue.PING_DEGRADED: {"window": 5},
     }
-    first_nine = catalogue.SPECS[:9]  # the router's are tested in test_events_router.py
-    for spec in first_nine:
-        world.on(spec.key, **options.get(spec.key, {}))
+    keys = {
+        catalogue.NEW_PORT,
+        catalogue.INBOUND,
+        catalogue.UNKNOWN_JOINS,
+        catalogue.ARP_SPOOFING,
+        catalogue.EVIL_TWIN,
+        catalogue.SUSPICIOUS_VISIBLE,
+        catalogue.NEARBY_LINGERS,
+        catalogue.NEARBY_LEAVES,
+        catalogue.SCANNER_FAILING,
+        catalogue.PING_DEGRADED,
+    }
+    for key in keys:
+        world.on(key, **options.get(key, {}))
 
     start = datetime.now(UTC)
 
@@ -944,6 +970,10 @@ def test_all_nine_through_the_real_cycle_to_a_fake_ntfy_server(world) -> None:
         data.scanner_failures = {"mDNS": "no socket"}
         run(step, data)
 
+    facts = CycleFacts(
+        start, start, config, inbound=[("scan|192.0.2.1", "Possible port scan", "Ten ports in one minute")]
+    )
+    evaluate_events(world.engine, facts, only=catalogue.INBOUND)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -955,8 +985,9 @@ def test_all_nine_through_the_real_cycle_to_a_fake_ntfy_server(world) -> None:
     with get_session(world.engine) as session:
         kinds = {row.kind for row in session.query(Notification).filter(Notification.kind.startswith("alert_"))}
         count = session.query(Notification).filter(Notification.kind.startswith("alert_")).count()
-    assert kinds == {spec.kind for spec in first_nine}
+    assert kinds == {catalogue.BY_KEY[key].kind for key in keys}
     assert len(received) == count
+    assert any("Possible port scan" in item["title"] for item in received)
     assert {item["topic"] for item in received} == {"test-only"}
     assert max(item["priority"] for item in received) == 5
 
@@ -1087,3 +1118,50 @@ def test_recent_alerts_are_escaped(client, in_memory_engine) -> None:
     page = client.get("/alerts").text
     assert "<b>bad</b>" not in page and "<script>x()" not in page
     assert '<time class="local-time" datetime="2026-12-16T08:00:00+00:00"' in page
+
+
+def test_security_sources(world: World, monkeypatch):
+    from collections import deque
+    from types import SimpleNamespace
+
+    from src import security_feed as feed
+    from src.events.security import dashboard, import_log
+    from src.routers.asus_status import client_usage
+
+    options = {"listen_ip": ["10.0.0.2"], "asus_ip": [GW], "nas_ip": ["10.0.0.3"]}
+    with pytest.raises(ValueError, match="distinct"):
+        feed.settings({**options, "nas_ip": [GW]})
+    with pytest.raises(ValueError, match="private"):
+        feed.settings({**options, "asus_ip": ["0.0.0.0"]})
+    monkeypatch.setattr(feed, "_settings", feed.settings(options))
+    for attr in ("_records", "_frames"):
+        monkeypatch.setattr(feed, attr, deque())
+    monkeypatch.setattr(feed, "_status", {})
+    world.on(catalogue.SECURITY, **options)
+    feed.ingest("10.0.0.5", "IPS attack detected")
+    assert not feed.status()
+    message = "10.0.0.3 Failed login from [10.0.0.4] secret"
+    for sender in (GW, "10.0.0.3"):
+        for _ in range(2):
+            feed.ingest(sender, message)
+    world.cycle(0, security_tick=True)
+    assert not world.alerts()
+    for sender in (GW, "10.0.0.3"):
+        feed.ingest(sender, message)
+    for i in range(5):
+        feed.ingest(GW, f"DROP SRC=10.0.0.4 DST=10.0.1.{i}")
+    for _ in range(12):
+        feed.observe(SimpleNamespace(type=0, subtype=12, FCfield=0, addr3=A), 100)
+    world.cycle(0.5, security_tick=True)
+    assert len(world.alerts()) == 5
+    assert any("Related security" in title for title in world.alerts())
+    assert feed.snapshot()[:2] == ([], [])
+    assert client_usage({A: {"rx_bytes": 123, "tx_bytes": 456}})
+    with get_session(world.engine) as session:
+        for count in (1, 0):
+            assert import_log(session, "Synology", message, T0) == count
+        assert import_log(session, "AiProtection", "2026-03-04 15:10:30,high,10.0.0.4", T0) == 1
+        view = dashboard(session)
+        assert len(view["observations"]) == 4
+        assert "secret" not in str(view["imports"])
+        assert view["imports"][1]["actor"] == "10.0.0.4"

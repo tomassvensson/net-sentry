@@ -7,7 +7,7 @@ from datetime import datetime
 from sqlalchemy import Engine
 
 from src.database import get_session
-from src.events import catalogue, digest, health, internet, lan, nearby, ports, router, wifi
+from src.events import catalogue, digest, health, internet, lan, nearby, ports, router, security, wifi
 from src.events.facts import CycleFacts, PortScanObservation
 from src.events.store import Alerting, general_setting, resolve
 from src.models import EventSetting
@@ -15,7 +15,22 @@ from src.routers import status
 
 logger = logging.getLogger(__name__)
 
+
+def check_inbound(alerting: Alerting, facts: CycleFacts) -> None:
+    if not facts.inbound:
+        return
+    alerting.prune(8)
+    sent = 0
+    for subject, title, detail in facts.inbound:
+        if alerting.alert(subject, title, detail):
+            sent += 1
+            if sent >= 5:
+                break
+
+
 DETECTORS: dict[str, Callable[[Alerting, CycleFacts], None]] = {
+    catalogue.SECURITY: security.check_security,
+    catalogue.INBOUND: check_inbound,
     catalogue.NEW_PORT: ports.check_new_ports,
     catalogue.UNKNOWN_JOINS: lan.check_unknown_joins,
     catalogue.ARP_SPOOFING: lan.check_arp_spoofing,

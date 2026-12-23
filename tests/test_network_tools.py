@@ -198,8 +198,55 @@ def test_watch_stops_and_keeps_only_metadata(monkeypatch):
     assert not result["running"] and result["text"] == "Stopped"
     assert "repeated attempts" in result["events"][0]
     fake.conf.route.route.return_value = ("demo", "127.0.0.1", None)
-    inbound._watch()
+    inbound._listen()
     assert "No default" in inbound.control("activity")["text"]
+
+
+def test_continuous_capture_and_alerts(monkeypatch):
+    import sys
+    import threading
+    from collections import deque
+    from unittest.mock import MagicMock
+
+    from src import inbound
+
+    fake = MagicMock()
+    fake.conf.route.route.return_value = ("demo", "192.0.2.1", None)
+    started = threading.Event()
+
+    def start():
+        fake.AsyncSniffer.call_args.kwargs["started_callback"]()
+        started.set()
+
+    fake.AsyncSniffer.return_value.start.side_effect = start
+    monkeypatch.setitem(sys.modules, "scapy.all", fake)
+    monkeypatch.setattr(inbound, "_recent", deque(maxlen=32))
+    monkeypatch.setattr(inbound, "_counts", {})
+    monkeypatch.setattr(inbound, "_events", deque())
+    monkeypatch.setattr(inbound, "_worker", None)
+    monkeypatch.setattr(inbound, "_stop", threading.Event())
+    monkeypatch.setattr(inbound, "_status", {})
+    options = {"ports": 3, "attempts": 4, "pings": 5}
+    try:
+        assert not inbound.background(options)
+        assert started.wait(3)
+        assert inbound.control("stopwatch")["continuous"]
+        for port in (80, 80, 81, 82, 80, 80, 80):
+            inbound._record("192.0.2.2", port, 1)
+        for _ in range(5):
+            inbound._record("192.0.2.3", 0, 2)
+        incidents = inbound.background(options)
+        assert len(incidents) == 3
+        assert "5 TCP" in incidents[1][2]
+        assert "Ping burst" in incidents[2][1]
+        assert not inbound.background(options)
+        fake.AsyncSniffer.assert_called_once()
+        assert fake.AsyncSniffer.call_args.kwargs["store"] is False
+    finally:
+        inbound.background(None)
+        inbound._worker.join(3)
+    fake.AsyncSniffer.return_value.stop.assert_called_once()
+    assert not inbound.control("activity")["running"]
 
 
 def test_activity_patterns(monkeypatch):
@@ -208,6 +255,7 @@ def test_activity_patterns(monkeypatch):
     from src import inbound
 
     monkeypatch.setattr(inbound, "_recent", deque())
+    monkeypatch.setattr(inbound, "_counts", {})
     monkeypatch.setattr(inbound, "_events", deque())
     for port in range(1, 11):
         inbound._record("192.0.2.1", port, float(port))

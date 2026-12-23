@@ -39,6 +39,8 @@ class CycleFacts:
     plugins: list[Any] = field(default_factory=list)
     nearby: Any = None
     port_scans: list[PortScanObservation] = field(default_factory=list)
+    inbound: list[tuple[str, str, str]] = field(default_factory=list)
+    security_tick: bool = False
     scanner_results: dict[str, int] = field(default_factory=dict)
     scanner_failures: dict[str, str] = field(default_factory=dict)
     routers: list[Any] = field(default_factory=list)  # src.routers.status.RouterState

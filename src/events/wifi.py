@@ -100,6 +100,8 @@ def _check_name(alerting: Alerting, ssid: str, chosen: set[str], seen: dict[str,
         device = alerting.device(mac)
         tags = device.tags if device else ["not_set"]
         trusted = _NOT_LEARNED.isdisjoint(tags) and (mac in (chosen or set(usual)) or not _RECOGNISED.isdisjoint(tags))
+        if chosen and options["strict_bssid"] and mac not in chosen:
+            trusted = False
         found = [level for level in levels if level is not None]
         level = min(found) if found else None
         if not trusted:
@@ -128,6 +130,9 @@ def _check_name(alerting: Alerting, ssid: str, chosen: set[str], seen: dict[str,
         if before is None:
             before = max(found)
             usual[mac] = before
+        # Keep the strongest advertisement even if the first scan includes a clone.
+        before = max(before, *found)
+        usual[mac] = before
         if level < before:
             if options["weaker_security"] and state["weak"].get(mac) != level:
                 state["weak"][mac] = level

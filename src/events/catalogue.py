@@ -10,6 +10,8 @@ from src.oui_lookup import normalize_mac
 
 GENERAL = "*"
 NEW_PORT = "new_port"
+INBOUND = "inbound_activity"
+SECURITY = "network_security"
 UNKNOWN_JOINS = "unknown_joins"
 ARP_SPOOFING = "arp_spoofing"
 EVIL_TWIN = "evil_twin"
@@ -207,6 +209,41 @@ SPECS: tuple[EventSpec, ...] = (
         note="A full scan can report ports that were open all along but never probed.",
     ),
     EventSpec(
+        INBOUND,
+        "Suspicious inbound activity",
+        "Continuously watch this computer’s default IPv4 interface for port scans and bursts of TCP attempts or pings.",
+        (
+            Option("ports", "number", "Distinct TCP ports from one source in 60 seconds", 10, low=2, high=1000),
+            Option("attempts", "number", "Attempts to one TCP port in 60 seconds", 20, low=2, high=1000),
+            Option("pings", "number", "Echo requests from one source in 60 seconds", 20, low=2, high=1000),
+        ),
+        priority=4,
+        cooldown_minutes=30,
+        note="Runs with the dashboard service, even with no browser open. See Network Tools for live activity. "
+        "Retries and authorized monitoring can trigger alerts. Requires Scapy and capture permissions.",
+    ),
+    EventSpec(
+        SECURITY,
+        "Network security signals",
+        "Watch ASUS and Synology logs, Wi-Fi management bursts, traffic spikes and related observations.",
+        (
+            Option("listen_ip", "words", "Local receiver IPv4 address (UDP 5514)", []),
+            Option("asus_ip", "words", "ASUS syslog sender IPv4 address", []),
+            Option("nas_ip", "words", "Synology syslog sender IPv4 address", []),
+            Option("disconnects", "number", "Deauthentication or disassociation frames per BSSID in 60 s", 12, low=2),
+            Option("auth_frames", "number", "Authentication frames per BSSID in 60 s", 40, low=2),
+            Option("failures", "number", "Failed logins from one address in 60 s", 3, low=1),
+            Option("blocks", "number", "Firewall blocks from one address in 60 s", 15, low=1),
+            Option("destinations", "number", "Distinct blocked destinations from one address in 60 s", 5, low=2),
+            Option("multiplier", "number", "Traffic spike relative to recent average", 4, low=2, high=100),
+        ),
+        priority=4,
+        cooldown_minutes=30,
+        keeps_memory=True,
+        note="Leave all addresses empty to disable syslog. Match firewall rules to sender addresses. "
+        "Use a trusted LAN. UDP cannot authenticate senders. Notifications may include IP or MAC addresses.",
+    ),
+    EventSpec(
         UNKNOWN_JOINS,
         "Unknown device joins the LAN",
         "A device you have not recognised appears on your network, not just nearby.",
@@ -256,6 +293,7 @@ SPECS: tuple[EventSpec, ...] = (
                 hint="Required. A network without MAC addresses trusts the access points seen when first checked.",
             ),
             Option("unknown_ap", "flag", "An unknown access point uses the name", True),
+            Option("strict_bssid", "flag", "Require listed BSSIDs even for devices tagged Known", False),
             Option("weaker_security", "flag", "The name appears with weaker encryption", True),
         ),
         priority=5,

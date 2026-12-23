@@ -5,6 +5,7 @@ from ipaddress import ip_address
 from typing import Any
 from urllib.parse import urlencode
 
+from src import security_feed
 from src.config import RouterConfig
 from src.oui_lookup import normalize_mac
 from src.routers import asuswrt
@@ -19,6 +20,7 @@ from src.routers.asus_links import (
 )
 from src.routers.base import RouterError, base_url, http_request
 from src.routers.dump import _parse_body
+from src.routers.stations import Usage
 from src.routers.status import DEVICE, DNS, INTERNET, LINE, MESH, RESOURCES, STATIONS, MeshNode, RouterState, addresses
 
 ASUS_PARTS = frozenset({DEVICE, DNS, INTERNET, LINE, MESH, RESOURCES, STATIONS})
@@ -34,6 +36,19 @@ def _counter(value: object) -> int | None:
     except ValueError:
         return None
     return number if 0 <= number <= 2**63 - 1 else None
+
+
+def client_usage(clients: object) -> list[Usage]:
+    result = []
+    if isinstance(clients, dict):
+        for key, client in clients.items():
+            if not isinstance(client, dict):
+                continue
+            mac = str(client.get("mac") or key).upper()
+            down, up = _counter(client.get("rx_bytes")), _counter(client.get("tx_bytes"))
+            if re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", mac) and down is not None and up is not None:
+                result.append(Usage((mac,), down, up))
+    return result
 
 
 def fetch_asus_state(router: RouterConfig, label: str, parts: set[str]) -> RouterState:  # noqa: PLR0912, PLR0915  # legacy: split when next touched
@@ -100,6 +115,17 @@ def fetch_asus_state(router: RouterConfig, label: str, parts: set[str]) -> Route
                 mesh_clients = read("get_allclientlist()").get("get_allclientlist")
                 primary = primary_mac(router.url, mesh, clients)
                 state.wired_clients = wired_clients(clients, mesh, mesh_clients, primary)
+                state.usage = client_usage(clients) or None
+                switches = {}
+                for field, title in (
+                    ("wrs_protect_enable", "AiProtection"),
+                    ("wrs_vp_enable", "IPS"),
+                    ("wrs_mals_enable", "Malicious sites"),
+                    ("wrs_cc_enable", "Infected devices"),
+                ):
+                    flag = read(f"nvram_get({field})").get(field)
+                    switches[title] = {"1": "on", "0": "off"}.get(str(flag), "unknown")
+                security_feed.router_status(label, switches, len(state.usage or []))
             if STATIONS in parts:
                 state.stations = wifi_stations(clients, mesh, mesh_clients)
             if LINE in parts:

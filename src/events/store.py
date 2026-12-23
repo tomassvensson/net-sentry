@@ -96,6 +96,10 @@ def save_event(
     """Validate and save one alert. ``channels`` None = the default channels."""
     current = resolve(session, key)
     values = current.spec.clean(options, current.options)
+    if key == "network_security":
+        from src.security_feed import settings
+
+        settings(values)
     if enabled and "networks" in values and not values["networks"]:
         raise ValueError("Choose or type at least one network")
     if key == _EVIL_TWIN:

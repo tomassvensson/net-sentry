@@ -793,10 +793,22 @@ def test_all_twelve_through_the_real_cycle(world, fake_box) -> None:
         catalogue.IMPORTANT_OFFLINE: {"offline_minutes": 1},
         catalogue.PUBLIC_IP: {"priority": 1},  # for the digest
     }
-    later = tuple(spec for spec in catalogue.SPECS[9:] if spec.key != catalogue.ROUTER_RESOURCES)
-    assert len(later) == 12
-    for spec in later:
-        world.on(spec.key, **options.get(spec.key, {}))
+    keys = {
+        catalogue.INTERNET_DOWN,
+        catalogue.DSL_SYNC,
+        catalogue.DSL_QUALITY,
+        catalogue.PORT_OPENING,
+        catalogue.DNS_CHANGED,
+        catalogue.PUBLIC_IP,
+        catalogue.ROUTER_CHANGED,
+        catalogue.MESH_OFFLINE,
+        catalogue.GUEST_JOINS,
+        catalogue.SECOND_DHCP,
+        catalogue.IMPORTANT_OFFLINE,
+        catalogue.DAILY_DIGEST,
+    }
+    for key in keys:
+        world.on(key, **options.get(key, {}))
     important(world, category="nas")
     start = datetime.now(UTC)
     with get_session(world.engine) as session:
@@ -838,4 +850,4 @@ def test_all_twelve_through_the_real_cycle(world, fake_box) -> None:
     run(25 * 60)  # past the digest hour of the next day
     with get_session(world.engine) as session:
         kinds = {item.kind for item in session.query(Notification).filter(Notification.kind.startswith("alert_"))}
-    assert kinds == {spec.kind for spec in later}
+    assert kinds == {catalogue.BY_KEY[key].kind for key in keys}

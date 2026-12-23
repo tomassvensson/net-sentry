@@ -121,6 +121,9 @@ class CaptureDiagnostics:
             if dot11.type in (0, 2) and not bad_fcs:
                 self.summary.data_management_frames += 1
                 self.summary.retry_frames += int(bool(int(dot11.FCfield) & 8))
+                from src import security_feed
+
+                security_feed.observe(dot11, getattr(packet, "wirelen", 0) or 0)
 
     @staticmethod
     def _reading(radio: object, present: int, bit: int, name: str) -> float | None:

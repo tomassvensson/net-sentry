@@ -2511,3 +2511,16 @@ def test_device_group_can_be_added_tested_and_deleted(page: Page, base_url: str)
     finally:
         with get_session(_engine) as session:
             session.query(Device).filter_by(mac_address=mac).delete()
+
+
+@pytest.mark.e2e
+def test_security_overview(page: Page, base_url: str):
+    page.goto(base_url)
+    page.get_by_role("link", name="Security", exact=True).click()
+    expect(page.locator("#security-overview")).to_be_visible()
+    page.locator("summary").filter(has_text="Import security").click()
+    page.get_by_label("Log text").fill("2026-03-04 15:10:30,high,10.0.0.4")
+    page.get_by_role("button", name="Import history").click()
+    expect(page.locator("output")).to_contain_text("new records")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
