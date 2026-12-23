@@ -13,6 +13,11 @@
         button { cursor:pointer; background:#60e0c0 } pre { white-space:pre-wrap; overflow-wrap:anywhere }
         .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(25rem,100%),1fr)); gap:1rem }
         canvas { width:100%; height:100px } h2 { margin-top:0 } p { color:#c2d5e7 }
+        article,details { border-top:1px solid #395269; padding:.75rem 0; overflow-wrap:anywhere }
+        article span { display:inline-block; margin-right:1rem }
+        summary { cursor:pointer; color:#c2d5e7 }
+        button:disabled { opacity:.65 }
+        .good { color:#60e0c0 } .warn { color:#ffd580 } .risk { color:#ff998b } .unknown { color:#becddd }
     </style>
 </head>
 <body>
@@ -53,12 +58,157 @@
         </section>
     </div>
     <section>
+        <h2>Inbound activity</h2>
+        <p>Watch this computer’s default IPv4 interface for pings and new TCP attempts. Ten different ports or 20 attempts to one port from a source in 60 seconds are flagged. Normal software can trigger these patterns. Last 100 events in memory only.</p>
+        <button type="button" id="watch">Watch for 10 minutes</button><button type="button" id="stopwatch">Stop watching</button>
+        <pre id="activity"></pre>
+    </section>
+    <section id="router-review">
         <h2>Router security review</h2>
-        {% for item in routers + radios %}<div>{{ item }}</div>{% else %}<p>No router evidence available.</p>{% endfor %}
-        <p>Based on recorded LAN ports and reported Wi-Fi settings. Confirm firmware updates, admin HTTPS, remote management and WPS on your router. Internet exposure is untested.</p>
+        <p>Possible administration links from saved ports. Confirm the device before signing in. HTTP is unencrypted. Missing ports may be untested.</p>
+        {% macro device_review(item) %}
+        <article>
+            <strong>{{ item.label }}</strong> · {{ item.ip or 'No IP recorded' }} · {{ item.mac }}
+            {% if item.links or not item.ports %}<div class="{{ item.state }}">{{ item.message }}</div>{% endif %}
+            {% if item.telnet %}<div class="risk">Possible Telnet access · TCP 23 · disable if unused and prefer encrypted administration.</div>{% endif %}
+            {% for port, advice in item.reviews %}<div>TCP {{ port }} · {{ advice }}</div>{% endfor %}
+            {% if item.ports and not item.links and not item.telnet and not item.reviews %}
+            <div>Verify which applications need these ports and who can reach them.</div>
+            {% endif %}
+            {% if item.ports %}<div class="unknown">Recorded TCP ports · {{ item.ports | join(', ') }}</div>{% endif %}
+            {% for title, url in item.links %}
+            <span>{% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ title }} ↗</a>{% else %}{{ title }}{% endif %}</span>
+            {% endfor %}
+            {% if item.check %}
+            <button type="button" data-check="redirect" data-id="{{ item.id }}">Check HTTP redirect</button>
+            <div role="status"></div>
+            {% endif %}
+            {% for port in item.certificates %}
+            <button type="button" data-check="certificate" data-id="{{ item.id }}" data-port="{{ port }}">Check certificate · {{ port }}</button>
+            <div role="status"></div>
+            {% endfor %}
+            {% for port in item.web %}
+            <button type="button" data-check="headers" data-id="{{ item.id }}" data-port="{{ port }}">Review headers · {{ port }}</button>
+            <div role="status"></div>
+            {% endfor %}
+        </article>
+        {% endmacro %}
+        <p>Checks run only when clicked on the collector computer. Certificate checks use the saved private IP and system trust store. A certificate issued for a hostname may fail an IP check.</p>
+        {% for item in routers %}
+        {{ device_review(item) }}
+        {% else %}<p>No router evidence available.</p>{% endfor %}
+        <h3>Firmware history</h3>
+        {% for row in firmware %}
+        <div><strong>{{ row.router }}</strong> · {{ row.version }} · last reported {{ row.at.strftime('%Y-%m-%d %H:%M') }} UTC
+            {% if row.previous %} · previous distinct version {{ row.previous }}{% endif %}
+        </div>
+        {% else %}<p>No firmware versions reported.</p>{% endfor %}
+        <p>Changes require two consecutive matching readings. Partial versions retain the last known build. Compare with the manufacturer’s current release and review <a href="/alerts">Alerts</a> for unexpected firmware and DNS changes.</p>
+        {% if radios %}<h3>Wi-Fi encryption</h3>{% endif %}
+        {% for item in radios %}<div>{{ item }}</div>{% endfor %}
+        <p>On ASUS routers, look under Administration → System → Local Access Config. The redirect check reads the first response from HTTP port 80 without signing in or following redirects.</p>
+        <details>
+            <summary>Manual router checks · Internet exposure is untested</summary>
+            <ul>
+                <li>Review remote administration and disable WAN access if unused.</li>
+                <li>Check port forwarding, UPnP mappings and DMZ settings for unexpected destinations.</li>
+                <li>Check WPS, guest network isolation and firewall settings.</li>
+            </ul>
+        </details>
+    </section>
+    <section id="device-review">
+        <h2>Other devices with open ports ({{ others | length }})</h2>
+        <p>Expand a device for suggested checks. Service names are inferred from saved TCP ports. Confirm the device still owns the address before testing.</p>
+        <p>Run the available redirect, certificate and response header checks for all listed devices. Web checks request / without credentials or redirects. Missing headers alone do not establish a vulnerability. Unverified HTTPS connections stop before the web request.</p>
+        <button type="button" id="all-checks">Run all available checks</button><button type="button" id="cancel-checks" disabled>Stop after current check</button>
+        <div id="progress" role="status"></div>
+        <ol id="reports" style="overflow-wrap:anywhere"></ol>
+        {% for item in others %}
+        <details data-identity="{{ item.label }} · {{ item.ip or item.mac }}">
+            <summary>{{ item.label }} · {{ item.ip or item.mac }} · {{ item.ports | length }} ports{% if item.check %} · HTTP redirect{% endif %}{% if item.certificates %} · Certificate{% endif %}</summary>
+            {{ device_review(item) }}
+        </details>
+        {% else %}<p>No other devices with recorded open TCP ports.</p>{% endfor %}
     </section>
     <script nonce="{{ request.state.csp_nonce }}">
         const el = id => document.getElementById(id);
+        async function requestCheck(params) {
+            const csrf = document.cookie.split('; ').find(c => c.startsWith('csrftoken='));
+            const res = await fetch('/api/v1/network-tool?' + new URLSearchParams(params), {
+                method:'POST', headers:{'X-CSRFToken':csrf?.slice(10) || ''}, signal:AbortSignal.timeout(15000)
+            });
+            if (res.status === 429) throw new Error('Rate limit reached. Retry in a minute.');
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Check failed');
+            return data;
+        }
+        let timer;
+        async function activity(tool) {
+            clearTimeout(timer);
+            try {
+                const data = await requestCheck({tool});
+                el('activity').textContent = [data.text,...data.events].join('\n');
+                if (data.running) timer = setTimeout(() => activity('activity'), 5000);
+            } catch (error) { el('activity').textContent = error.message; }
+        }
+        el('watch').onclick = () => activity('watch');
+        el('stopwatch').onclick = () => activity('stopwatch');
+        activity('activity');
+        async function perform(button) {
+                const output = button.nextElementSibling;
+                button.disabled = true;
+                output.textContent = 'Checking…';
+                try {
+                    const data = await requestCheck({tool:button.dataset.check, device:button.dataset.id, host:button.dataset.port || ''});
+                    output.className = data.state;
+                    output.textContent = data.text;
+                } catch (error) {
+                    output.className = 'unknown';
+                    output.textContent = error.message;
+                } finally {
+                    button.disabled = false;
+                }
+                return output;
+        }
+        document.querySelectorAll('[data-check]').forEach(button => {
+            button.onclick = () => perform(button);
+        });
+        let cancelled = false;
+        el('cancel-checks').onclick = () => { cancelled = true; };
+        el('all-checks').onclick = async () => {
+            cancelled = false;
+            const batch = el('all-checks');
+            const reports = el('reports');
+            reports.replaceChildren();
+            const devices = [...document.querySelectorAll('#device-review details')];
+            const checks = devices.flatMap(d => [...d.querySelectorAll('[data-check]')]);
+            batch.disabled = true;
+            el('cancel-checks').disabled = false;
+            let done = 0;
+            function report(device, text, state) {
+                const line = document.createElement('li');
+                line.className = state;
+                line.textContent = device.dataset.identity + ' — ' + text;
+                reports.append(line);
+            }
+            try {
+                for (const device of devices) {
+                    if (!device.querySelector('[data-check]')) report(device,'No eligible web checks. See manual suggestions.','unknown');
+                }
+                for (const button of checks) {
+                    if (cancelled) break;
+                    el('progress').textContent = 'Running check ' + (done+1) + ' of ' + checks.length;
+                    const output = await perform(button);
+                    report(button.closest('details'),button.textContent + ' — ' + output.textContent,output.className);
+                    done++;
+                    if (done < checks.length) await new Promise(resolve => setTimeout(resolve,900));
+                }
+            } finally {
+                el('progress').textContent = (cancelled ? 'Stopped' : 'Finished') + ' · ' + done + '/' + checks.length + ' checks';
+                batch.disabled = false;
+                el('cancel-checks').disabled = true;
+            }
+        };
         const tools = document.querySelectorAll('[data-tool]');
         const chart = el('chart');
         let controller;

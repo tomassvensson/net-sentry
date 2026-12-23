@@ -1946,7 +1946,9 @@ def run_network_tool(
     request: Request,
     session: DbSession,
     _user: AuthUser,
-    tool: Literal["dns", "ping", "wake", "route"],
+    tool: Literal[
+        "dns", "ping", "wake", "route", "redirect", "certificate", "headers", "watch", "activity", "stopwatch"
+    ],
     host: str = "",
     device: int | None = None,
 ) -> dict[str, Any]:
