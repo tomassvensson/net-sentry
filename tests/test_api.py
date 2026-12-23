@@ -1156,4 +1156,9 @@ def test_capability_filter() -> None:
     for mode, kept in (("include", [True, False, False]), ("exclude", [False, True, True]), ("ignore", [True] * 3)):
         filters = api._capability_filter(rows, {key: mode})
         assert [api._capability_matches(row["capabilities"], filters) for row in rows] == kept
+    for mode, expected in (("include_only", [True, False, False]), ("exclude_only", [False, True, True])):
+        filters = api._capability_filter(rows, {key: mode})
+        assert [
+            api._capability_matches(c, filters) for c in (rows[0]["capabilities"], ["HT (802.11n)", "WPS"], [])
+        ] == expected
     assert api._capability_filter(rows, {})["choices"][key] == ("HT (802.11n)", 1)

@@ -14,13 +14,13 @@
     <style>{{ static_text('css/history.css') }}</style>
     <style>
         .probe-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr)); gap:1rem; margin:.6rem 0; }
-        .probe-grid section { max-height:12rem; overflow:auto; padding:.6rem; background:var(--bg); border-radius:6px; }
+        .probe-grid section { padding:.6rem; background:var(--bg); border-radius:6px; }
         .probe-grid section.activity { grid-column:1/-1; max-height:none; overflow:visible; }
         .probe-meter { display:grid; grid-template-columns:5rem 1fr 3rem; align-items:center; font-variant-numeric:tabular-nums; }
         .probe-meter meter { width:100%; } .probe-meter span:last-child { text-align:right; }
         .choice-filter { flex:1 1 21rem; min-width:0; }
         .choice-filter .scroll { max-height:18rem; }
-        #capability-filter { flex-basis:30rem; }
+        #capability-filter { flex-basis:42rem; }
         .choice-filter th { position:sticky; top:0; background:var(--primary); }
         .choice-filter :is(td,th):not(:first-child) { width:5rem; text-align:center; }
         .choice-filter td label { display:block; cursor:pointer; padding:.15rem; }
@@ -91,20 +91,20 @@
                 <summary>Capabilities · {{ 'Filtered' if probes.capabilities.suffix else 'All' }}</summary>
                 <div class="scroll">
                     <table aria-label="Capability selection">
-                        <thead><tr><th>Capability (records)</th><th>Include</th><th>Exclude</th><th>Ignore</th></tr></thead>
+                        <thead><tr><th>Capability (records)</th><th>Include</th><th>Exclude</th><th>Include only</th><th>Exclude only</th><th>Ignore</th></tr></thead>
                         <tbody>
                         {% for key, (name, count) in probes.capabilities.choices.items() %}
                             <tr>
                                 <td>{{ name }} ({{ count }})</td>
-                                {% for mode in ['include','exclude','ignore'] %}
-                                <td><label><input type="radio" name="{{ key }}" value="{{ mode }}" aria-label="{{ mode|capitalize }} {{ name }}" {% if probes.capabilities.rules.get(key, 'ignore') == mode %}checked{% endif %}></label></td>
+                                {% for mode in ['include','exclude','include_only','exclude_only','ignore'] %}
+                                <td><label><input type="radio" name="{{ key }}" value="{{ mode }}" aria-label="{{ mode|replace('_', ' ')|capitalize }} {{ name }}" {% if probes.capabilities.rules.get(key, 'ignore') == mode %}checked{% endif %}></label></td>
                                 {% endfor %}
                             </tr>
-                        {% else %}<tr><td colspan="4">No capabilities recorded yet</td></tr>{% endfor %}
+                        {% else %}<tr><td colspan="6">No capabilities recorded yet</td></tr>{% endfor %}
                         </tbody>
                     </table>
                 </div>
-                <p class="hint">The ten most common capabilities. Include keeps rows that have any included one. Exclude hides rows that have it.</p>
+                <p>Include or exclude a capability wherever it appears. “Only” matches when it is the sole named capability. Data rates do not count. Any inclusion matches, and exclusions take priority.</p>
             </details>
             <button type="submit">Apply filters</button>
             <a href="/nearby?page={{ page }}#probes">Clear filters</a>

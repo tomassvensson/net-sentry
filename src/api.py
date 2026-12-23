@@ -2738,7 +2738,11 @@ def _capability_filter(rows: list[dict[str, Any]], rules: dict[str, str]) -> dic
 
 def _capability_matches(names: list[str], filters: dict[str, Any]) -> bool:
     keys = {_capability_key(name) for name in names}
-    return not keys & filters["exclude"] and (not filters["include"] or bool(keys & filters["include"]))
+    modes = {filters["rules"].get(key) for key in keys}
+    if "exclude" in modes or (len(keys) == 1 and "exclude_only" in modes):
+        return False
+    required = filters["include"] or "include_only" in filters["rules"].values()
+    return not required or "include" in modes or (len(keys) == 1 and "include_only" in modes)
 
 
 def _probe_page(
@@ -2849,7 +2853,8 @@ def nearby_devices_page(
                 {
                     key: value
                     for key, value in request.query_params.items()
-                    if re.fullmatch(r"cap_[a-f0-9]{20}", key) and value in {"include", "exclude", "ignore"}
+                    if re.fullmatch(r"cap_[a-f0-9]{20}", key)
+                    and value in {"include", "exclude", "include_only", "exclude_only", "ignore"}
                 },
             ),
             "radio": probe_history(session, before),
