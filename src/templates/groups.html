@@ -12,6 +12,10 @@
     <style>
         main { max-width: 64rem; }
         .members { max-height: 15rem; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; padding: 0.3rem 0.6rem; }
+        .members label[hidden] { display:none; }
+        .members small { opacity:.8; }
+        #sort-options li { margin:.3rem 0; }
+        #sort-options span { display:inline-block; min-width:10rem; }
         .members label { display: block; overflow-wrap: anywhere; }
         input[type="number"] { width: 5rem; }
     </style>
@@ -22,6 +26,15 @@
 <main>
     <p>A group watches several devices, such as everyone's phone, and is true or false by a rule. It can notify you, and with MQTT enabled it appears in Home Assistant as an on/off sensor.</p>
     <p class="hint">{% if mqtt_enabled %}MQTT is enabled: groups are sent to Home Assistant every 30 seconds.{% else %}MQTT is off, so nothing is sent to Home Assistant. Enable the mqtt section in config.yaml.{% endif %}</p>
+    <details class="notify">
+        <summary>Device sorting preferences</summary>
+        <p>Highest priority first. Settings apply to all groups in this browser. Existing members stay at the top. Ties use alphabetical order.</p>
+        <ol id="sort-options"></ol>
+        <label>Presence history
+            <select id="sort-period"><option value="7">Last 7 days</option><option value="1">Last 24 hours</option></select>
+        </label>
+        <button type="button" id="sort-reset">Restore defaults</button>
+    </details>
     {% for group in groups + [None] %}
     <details class="notify group" {% if not group and not groups %}open{% endif %}>
         <summary>{% if group %}{{ group.name }} · {{ group.status }}{% else %}New group{% endif %}</summary>
@@ -35,11 +48,17 @@
                 <label>A device is away after <input type="number" name="away_after_minutes" min="1" max="1440" required value="{{ group.away_after_minutes if group else 15 }}"> min unseen</label>
             </div>
             <div class="row"><label>Find a device <input type="search" data-find autocomplete="off"></label></div>
+            <p class="hint">Estimated arrivals and departures use the away time above and recorded visibility windows. Collector downtime pauses the timer. <span data-history role="status"></span></p>
             <fieldset class="members">
                 <legend>Devices</legend>
                 {% set chosen = group.members if group else [] %}
-                {% for mac, label in devices|sort(attribute='1', case_sensitive=false) %}{% if mac in chosen %}<label><input type="checkbox" name="members" value="{{ mac }}" checked> {{ label }}{% if label != mac %} <code>{{ mac }}</code>{% endif %}</label>{% endif %}{% endfor %}
-                {% for mac, label in devices|sort(attribute='1', case_sensitive=false) %}{% if mac not in chosen %}<label><input type="checkbox" name="members" value="{{ mac }}"> {{ label }}{% if label != mac %} <code>{{ mac }}</code>{% endif %}</label>{% endif %}{% endfor %}
+                {% for mac, label, vendor, tags in devices %}
+                <label data-name="{{ label }}" data-named="{{ 1 if label != mac else 0 }}" data-vendor="{{ 1 if vendor else 0 }}" data-tags="{{ tags|length }}" data-tagged="{{ 1 if tags else 0 }}">
+                    <input type="checkbox" name="members" value="{{ mac }}" {% if mac in chosen %}checked{% endif %}>
+                    {{ label }} {% if label != mac %}<code>{{ mac }}</code>{% endif %}
+                    <small>{{ vendor }}{% if tags %} &middot; {{ tags|join(', ') }}{% endif %} &middot; <span data-changes></span></small>
+                </label>
+                {% endfor %}
             </fieldset>
             <div class="row">
                 <span>Notify when it becomes</span>

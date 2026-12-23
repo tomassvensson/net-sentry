@@ -2446,6 +2446,44 @@ def test_header_buttons_collapse_into_a_menu(page: Page, base_url: str) -> None:
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+def test_group_sort_preferences(page: Page, base_url: str) -> None:
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    macs = ["02:6B:0B:00:11:01", "02:6B:0B:00:11:02"]
+    with get_session(_engine) as session:
+        tagged = Device(mac_address=macs[0], device_type="network", device_name="Sort sample Z", vendor="Demo")
+        tagged.tags = ["known", "family"]
+        session.add_all([tagged, Device(mac_address=macs[1], device_type="network", device_name="Sort sample A")])
+    try:
+        page.goto(base_url + "/groups")
+        form = page.locator('form[data-group=""]')
+        if not form.is_visible():
+            page.get_by_text("New group").click()
+        expect(form.locator("[data-history]")).to_contain_text("7 days")
+        form.locator("[data-find]").fill("Sort sample")
+        rows = form.locator(".members label:visible")
+        expect(rows).to_have_count(2)
+        expect(rows.first).to_contain_text("Sort sample Z")
+        rows.first.locator("input").check()
+        page.get_by_text("Device sorting preferences").click()
+        page.get_by_role("button", name="Move Tag count up").click()
+        page.locator("#sort-options select").first.select_option("asc")
+        page.locator("#sort-period").select_option("1")
+        expect(form.locator("[data-history]")).to_contain_text("24 hours")
+        expect(rows.first).to_contain_text("Sort sample A")
+        expect(rows.last.locator("input")).to_be_checked()
+        page.reload()
+        expect(page.locator("#sort-period")).to_have_value("1")
+        expect(page.locator("#sort-options select").first).to_have_attribute("aria-label", "Tag count")
+    finally:
+        with get_session(_engine) as session:
+            session.query(Device).filter(Device.mac_address.in_(macs)).delete()
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_device_group_can_be_added_tested_and_deleted(page: Page, base_url: str) -> None:
     from src.api import _engine
     from src.database import get_session

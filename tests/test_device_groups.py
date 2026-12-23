@@ -5,7 +5,7 @@ import pytest
 
 from src.config import AppConfig
 from src.database import get_session, init_database
-from src.device_groups import mqtt_messages, rule_holds
+from src.device_groups import member_changes, mqtt_messages, rule_holds
 from src.models import CollectorRun, Device, DeviceGroup, Notification, VisibilityWindow
 from src.notifications import evaluate_notifications
 
@@ -29,6 +29,21 @@ def test_rules_for_three_devices(rule: str, expected: list[int]) -> None:
 
 def _naive(value: datetime) -> datetime:
     return value.replace(tzinfo=None)
+
+
+def test_member_changes(db_session):
+    def ago(minutes):
+        return _naive(NOW - timedelta(minutes=minutes))
+
+    for start, end in [(3000, 60), (5, 0)]:
+        db_session.add(CollectorRun(started_at=ago(start), last_heartbeat_at=ago(end), interval_seconds=60))
+    for mac, first, last in [(ANNA, 1500, 1445), (ANNA, 120, 110), (ANNA, 100, 65), (BEN, 90, 85)]:
+        db_session.add(VisibilityWindow(mac_address=mac, first_seen=ago(first), last_seen=ago(last)))
+    db_session.flush()
+    # Anna leaves just inside the day, returns and remains present across the collector outage.
+    assert member_changes(db_session, NOW, 1, 15) == {ANNA: 2, BEN: 2}
+    assert member_changes(db_session, NOW, 7, 15) == {ANNA: 3, BEN: 2}
+    assert member_changes(db_session, NOW, 1, 60) == {ANNA: 2, BEN: 1}
 
 
 def test_nobody_home_and_back(tmp_path) -> None:

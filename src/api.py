@@ -2902,12 +2902,27 @@ def groups_page(request: Request, session: DbSession, _user: UiAuthUser = None) 
         name="groups.html",
         context={
             "groups": [_group_view(group) for group in session.query(DeviceGroup).order_by(DeviceGroup.name)],
-            "devices": [(d.mac_address, device_display_name(d, d.mac_address)) for d in devices],
+            "devices": [
+                (
+                    d.mac_address,
+                    device_display_name(d, d.mac_address),
+                    d.vendor or "",
+                    [get_trust_status(key).label for key in d.tags if key != "not_set"],
+                )
+                for d in devices
+            ],
             "rules": device_groups.RULES,
             "mqtt_enabled": _notification_config().mqtt.enabled,
             **_nearby_form_context(None),
         },
     )
+
+
+@v1.get("/groups/member-changes")
+def group_member_changes(
+    session: DbSession, _user: AuthUser, minutes: Annotated[int, Query(ge=1, le=1440)], days: Literal["1", "7"] = "7"
+) -> dict[str, int]:
+    return device_groups.member_changes(session, datetime.now(UTC), int(days), minutes)
 
 
 class GroupForm(BaseModel):

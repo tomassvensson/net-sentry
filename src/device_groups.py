@@ -13,9 +13,16 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from src.config import AppConfig
-from src.models import CollectorRun, Device, DeviceGroup
+from src.models import CollectorRun, Device, DeviceGroup, VisibilityWindow
 from src.notifications import NotificationBatch, _last_seen, clock_marker, device_display_name
-from src.presence_calendar import as_naive_utc, as_utc, observed_time, run_tolerance
+from src.presence_calendar import (
+    as_naive_utc,
+    as_utc,
+    collector_intervals,
+    observation_coverage,
+    observed_time,
+    run_tolerance,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +36,44 @@ RULES = {
 GROUP_ON, GROUP_OFF, GROUP_TEST = "group_on", "group_off", "group_test"
 # Home Assistant shows the sensor as unavailable when no state arrived for this long (sent every 30 s).
 EXPIRE_AFTER_SECONDS = 180
+
+
+def member_changes(session: Session, now: datetime, days: int, minutes: int) -> dict[str, int]:
+    """Estimate arrivals and departures using continuous sightings and collector running time."""
+    start = now - timedelta(days=days)
+    after = timedelta(minutes=minutes)
+    coverage = observation_coverage(collector_intervals(session), now)
+    # Include the observed time before the boundary needed to establish initial presence.
+    remaining = after
+    since = start
+    for left, right in reversed(coverage):
+        if left >= start:
+            continue
+        end = min(start, right)
+        since = max(left, end - remaining)
+        remaining -= end - since
+        if remaining <= timedelta():
+            break
+    windows = (
+        session.query(VisibilityWindow.mac_address, VisibilityWindow.first_seen, VisibilityWindow.last_seen)
+        .filter(VisibilityWindow.last_seen >= as_naive_utc(since), VisibilityWindow.first_seen <= as_naive_utc(now))
+        .order_by(VisibilityWindow.first_seen)
+    )
+    coverage = [(left, right) for left, right in coverage if right >= since]
+    last: dict[str, datetime] = {}
+    counts: dict[str, int] = {}
+    for mac, first, final in windows:
+        first, final = as_utc(first), as_utc(final)
+        previous = last.get(mac)
+        if first >= start and (previous is None or observed_time(coverage, previous, first) >= after):
+            counts[mac] = counts.get(mac, 0) + 1
+            if previous is not None and observed_time(coverage, previous, start) < after:
+                counts[mac] += 1
+        last[mac] = max(previous or final, final)
+    for mac, seen in last.items():
+        if observed_time(coverage, seen, start) < after <= observed_time(coverage, seen, now):
+            counts[mac] = counts.get(mac, 0) + 1
+    return counts
 
 
 def rule_holds(rule: str, present: int, members: int, count: int) -> bool:
