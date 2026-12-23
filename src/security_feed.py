@@ -76,6 +76,10 @@ def observe(frame: Any, size: int) -> None:
 
 def classify(line: str) -> str:
     text = line.lower()
+    if re.search(r"\b(?:openvpn|wireguard|vpn) (?:user|account|peer) (?:created|added)\b", text) and not re.search(
+        r"\b(?:fail\w*|not|error)\b", text
+    ):
+        return "VPN account or peer added"
     if re.search(r"\b(aiprotection|two-way ips|wrs_vp|wrs_cc|wrs_mals|bwdpi|ips)\b", text) and re.search(
         r"block|detect|attack|intrusion|infected|malicious|exploit|threat", text
     ):

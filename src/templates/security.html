@@ -34,6 +34,18 @@ summary { cursor:pointer }
 {% for rule in rules %}<div><small>{{ 'On' if rule.enabled else 'Off' }}</small> · <a href="/alerts#alert-{{ rule.spec.key }}">{{ rule.spec.title }}</a></div>{% endfor %}
 </section>
 </div>
+<section><h2>Router security settings</h2>
+<p>First readings establish a baseline. Later changes use <a href="/alerts#alert-network_security">Network security signals</a>. Wi-Fi alerts cover downgrades. Forwarding rules show a count and fingerprint, so an edit can be detected even when the count stays the same.</p>
+{% for audit in audits %}
+<h3>{{ audit.label }} · <small>{{ audit.at[:19]|replace('T',' ') }} UTC</small></h3>
+<div class="grid">
+{% for name,value in audit['values'].items() %}
+<article>{{ name }} · <strong>{{ value or 'Unavailable' }}</strong>{% if risk(name,value) %} ⚠ Review{% endif %}</article>
+{% endfor %}
+</div>
+<small>Unavailable readings preserve the last baseline. ASUS WireGuard slots 1–10 show enablement only when reported. FRITZ!Box account changes do not imply VPN access. VPN connections do not establish account creation. AiProtection subfeatures depend on the master switch.</small>
+{% else %}Waiting for a supported router reading. Check your configured router and alert settings.{% endfor %}
+</section>
 <section><h2>Recent alerts · {{ alerts|length }}</h2>
 {% for alert in alerts %}<article><small>{{ alert.created_at|local_time }}</small> <strong>{{ alert.title }}</strong><br>{{ alert.message }}</article>
 {% else %}No recent security alerts.{% endfor %}</section>

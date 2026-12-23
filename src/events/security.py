@@ -11,9 +11,10 @@ from sqlalchemy.orm import Session
 from src import security_feed as feed
 from src.events import catalogue
 from src.events.facts import CycleFacts
-from src.events.store import Alerting, general_setting, resolve
+from src.events.store import Alerting, general_setting, resolve, safe
 from src.models import Device, EventState, Notification, TrafficHour
 from src.presence_calendar import as_naive_utc
+from src.routers.audit import LEVELS, risk
 
 KEYS = (
     catalogue.SECURITY,
@@ -48,6 +49,13 @@ def dashboard(session: Session) -> dict[str, Any]:
         .all()
     )
     return {
+        "audits": [
+            json.loads(row.data)
+            for row in session.query(EventState)
+            .filter(EventState.key == catalogue.SECURITY, EventState.subject.startswith("audit|"))
+            .order_by(EventState.subject)
+        ],
+        "risk": risk,
         "rules": rules,
         "alerts": alerts,
         "active": general_setting(session)[0],
@@ -190,7 +198,38 @@ def _correlate(alerting: Alerting, rows: list[dict[str, str]]) -> list[Finding]:
     ]
 
 
+def _review(alerting: Alerting, label: str, values: dict[str, str]) -> None:
+    subject = "audit|" + label
+    saved = alerting.get(subject) or {}
+    baseline = saved.get("baseline", {})
+    for name, value in values.items():
+        if not value:
+            continue
+        old = baseline.get(name)
+        baseline[name] = value
+        if not old or old == value:
+            continue
+        title = f"{name} changed"
+        if name.startswith("Wi-Fi "):
+            if LEVELS[value] >= LEVELS[old]:
+                continue
+            title = f"{name} encryption weakened"
+        elif name == "Router accounts" and int(value.split()[0]) > int(old.split()[0]):
+            title = "Router account count increased"
+        elif name.startswith("WireGuard peer slot ") and value == "On":
+            title = f"{name} enabled"
+        alerting.alert(
+            f"{subject}|{name}|{value}",
+            title,
+            f"{safe(label)} · {name} changed from {old} to {value}. Review the router settings if unexpected.",
+        )
+    alerting.put(subject, {"label": label, "at": alerting.stamp(), "values": values, "baseline": baseline})
+
+
 def check_security(alerting: Alerting, facts: CycleFacts) -> None:
+    for router in facts.routers:
+        if router.audit and not router.error:
+            _review(alerting, router.router, router.audit)
     if not facts.security_tick:
         return
     records, frames, volumes = feed.snapshot()

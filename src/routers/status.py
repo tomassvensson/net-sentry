@@ -39,11 +39,12 @@ logger = logging.getLogger(__name__)
 INTERNET, DSL, EXPOSURE, DNS, DEVICE, MESH, GUESTS = "internet", "dsl", "exposure", "dns", "device", "mesh", "guests"
 # For the history: LINE is the connection and DSL plus traffic totals, STATIONS Wi-Fi and traffic per device.
 LINE, STATIONS = "line", "stations"
+AUDIT = "audit"
 RESOURCES = "resources"
 LOGIN_BACKOFF_SECONDS = 30 * 60
 # The connection, uptime and DSL line are read every cycle (a few tiny requests). The rest changes rarely, and
 # the host and mesh lists are large, so those are read every five minutes.
-POLL_SECONDS = {EXPOSURE: 300, DNS: 300, MESH: 300, GUESTS: 300, STATIONS: 300}
+POLL_SECONDS = {AUDIT: 300, EXPOSURE: 300, DNS: 300, MESH: 300, GUESTS: 300, STATIONS: 300}
 _TIMER_SLACK = 5
 _NOT_SET = ("0.0.0.0", "::")  # nosec B104 - only compared, never bound
 _MAX_MAPPINGS = 200
@@ -111,6 +112,7 @@ class RouterState:
     margin_up_db: float | None = None
     crc_errors: int | None = None
     retrains: int | None = None
+    audit: dict[str, str] | None = None
     mappings: list[PortMapping] | None = None
     remote_access: bool | None = None
     wan_dns: list[str] | None = None
@@ -219,6 +221,8 @@ def fetch_state(router: RouterConfig, label: str, wanted: Iterable[str]) -> Rout
     parts = set(wanted)
     if LINE in parts:
         parts |= {INTERNET, DSL}
+    if AUDIT in parts:
+        parts.add(EXPOSURE)
     box = _Box(router)
     state = RouterState(router=label)
     try:
@@ -242,6 +246,10 @@ def fetch_state(router: RouterConfig, label: str, wanted: Iterable[str]) -> Rout
             state.wan_dns = addresses(box.ask(wan, "X_GetDNSServers").get("NewDNSServers"))
             lan = box.ask("LANHostConfigManagement:1", "GetInfo")
             state.lan_dns = addresses(lan.get("NewDNSServers"))
+    if AUDIT in parts:
+        from src.routers.audit import fritz
+
+        state.audit = fritz(box, state)
     if DSL in parts:
         _read_dsl(box, state)
     if LINE in parts:

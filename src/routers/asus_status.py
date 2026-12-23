@@ -21,9 +21,21 @@ from src.routers.asus_links import (
 from src.routers.base import RouterError, base_url, http_request
 from src.routers.dump import _parse_body
 from src.routers.stations import Usage
-from src.routers.status import DEVICE, DNS, INTERNET, LINE, MESH, RESOURCES, STATIONS, MeshNode, RouterState, addresses
+from src.routers.status import (
+    AUDIT,
+    DEVICE,
+    DNS,
+    INTERNET,
+    LINE,
+    MESH,
+    RESOURCES,
+    STATIONS,
+    MeshNode,
+    RouterState,
+    addresses,
+)
 
-ASUS_PARTS = frozenset({DEVICE, DNS, INTERNET, LINE, MESH, RESOURCES, STATIONS})
+ASUS_PARTS = frozenset({AUDIT, DEVICE, DNS, INTERNET, LINE, MESH, RESOURCES, STATIONS})
 ASUS_POLL_SECONDS = 300
 
 
@@ -74,6 +86,10 @@ def fetch_asus_state(router: RouterConfig, label: str, parts: set[str]) -> Route
         return data if isinstance(data, dict) else {}
 
     try:
+        if AUDIT in parts:
+            from src.routers.audit import asus
+
+            state.audit = asus(read)
         if parts & {INTERNET, DNS, LINE}:
             wan = read("wanlink()")
             for name in ("status", "type", "ipaddr", "dns", "uptime"):

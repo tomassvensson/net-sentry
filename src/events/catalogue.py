@@ -225,7 +225,7 @@ SPECS: tuple[EventSpec, ...] = (
     EventSpec(
         SECURITY,
         "Network security signals",
-        "Watch ASUS and Synology logs, Wi-Fi management bursts, traffic spikes and related observations.",
+        "Watch ASUS and FRITZ!Box configuration changes, ASUS and Synology logs, Wi-Fi bursts and traffic spikes.",
         (
             Option("listen_ip", "words", "Local receiver IPv4 address (UDP 5514)", []),
             Option("asus_ip", "words", "ASUS syslog sender IPv4 address", []),

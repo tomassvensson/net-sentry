@@ -60,6 +60,7 @@ ROUTER_PARTS = {
     catalogue.PUBLIC_IP: status.INTERNET,
     catalogue.DSL_SYNC: status.DSL,
     catalogue.DSL_QUALITY: status.DSL,
+    catalogue.SECURITY: status.AUDIT,
     catalogue.PORT_OPENING: status.EXPOSURE,
     catalogue.DNS_CHANGED: status.DNS,
     catalogue.ROUTER_CHANGED: status.DEVICE,

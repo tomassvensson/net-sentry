@@ -851,3 +851,83 @@ def test_all_twelve_through_the_real_cycle(world, fake_box) -> None:
     with get_session(world.engine) as session:
         kinds = {item.kind for item in session.query(Notification).filter(Notification.kind.startswith("alert_"))}
     assert kinds == {catalogue.BY_KEY[key].kind for key in keys}
+
+
+def test_configuration_baseline_and_recovery(world):
+    world.on(catalogue.SECURITY)
+    assert wanted_router_parts(world.engine) == {status.AUDIT}
+    values = {
+        "WAN administration": "Off",
+        "Firewall": "On",
+        "Wi-Fi 1": "WPA3",
+        "WPS": "Off",
+        "Forwarding rules": "1 · a",
+        "Router accounts": "1 · x",
+    }
+    world.cycle(0, box(audit=values))
+    world.cycle(5, box(audit={"WAN administration": "", "Firewall": ""}))
+    assert not world.titles()
+    changed = {
+        "WAN administration": "On",
+        "Firewall": "Off",
+        "Wi-Fi 1": "WPA2",
+        "WPS": "On",
+        "Forwarding rules": "1 · b",
+        "Router accounts": "2 · y",
+    }
+    world.cycle(10, box(audit=changed))
+    world.cycle(15, box(audit=changed))
+    world.cycle(20, box(audit={"Wi-Fi 1": "WPA3"}))
+    assert len(world.titles()) == 6
+    assert "Wi-Fi 1 encryption weakened" in world.titles()
+    assert "Router account count increased" in world.titles()
+
+
+def test_asus_security_audit():
+    from src.routers import audit
+    from src.security_feed import classify
+
+    data = {
+        "misc_http_x": "1",
+        "wan0_upnp_enable": "0",
+        "fw_enable_x": "1",
+        "wl1_auth_mode_x": "sae",
+        "wgs1_c1_enable": "1",
+        "dmz_ip": "192.0.2.3",
+        "vts_rulelist": "<example>80>192.0.2.3>80>TCP",
+    }
+
+    def read(hook):
+        assert "password" not in hook and "clientlist" not in hook
+        return {key: value for key, value in data.items() if f"nvram_get({key})" in hook}
+
+    result = audit.asus(read)
+    assert result["WAN administration"] == "On" and result["UPnP"] == "Off"
+    assert result["Wi-Fi radio 1"] == "WPA3" and result["WireGuard peer slot 1"] == "On"
+    assert result["DMZ host"] == "192.0.2.3" and result["WPS"] == ""
+    assert "example" not in str(result)
+    data["vts_rulelist"] = "<example>80>192.0.2.4>80>TCP"
+    assert audit.asus(read)["Forwarding rules"] != result["Forwarding rules"]
+    assert classify("VPN account created") and not classify("VPN account created failed")
+    assert not classify("VPN connected")
+
+
+def test_fritz_security_audit(fake_box):
+    from types import SimpleNamespace
+
+    from src.routers import audit
+
+    state = fetch_state(fake_box.router, BOX, {status.AUDIT})
+    assert state.audit["WAN administration"] in ("On", "Off")
+    replies = {
+        "X_AVM-DE_GetWPSInfo": {"NewX_AVM-DE_WPSStatus": "off"},
+        "GetInfo": {"NewBeaconType": "11iandWPA3", "NewEnable": "1"},
+        "X_AVM-DE_GetUserList": {"NewX_AVM-DE_UserList": "<List><Username>someone</Username></List>"},
+    }
+    client = SimpleNamespace(
+        controls={"WLANConfiguration:1"}, router=fake_box.router, ask=lambda service, action: replies[action]
+    )
+    result = audit.fritz(client, state)
+    assert result["Wi-Fi 1"] == "WPA2/WPA3" and result["WPS 1"] == "Off"
+    assert result["Router accounts"].startswith("1 ") and "someone" not in str(result)
+    assert result["UPnP"] == "On" and result["Firewall"] == ""
