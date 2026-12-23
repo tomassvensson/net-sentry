@@ -173,6 +173,7 @@ def _certificate_check(dev: Device | None, selection: str) -> dict[str, str]:
     port = int(selection)
     address, _ = _web_target(dev, port)
     context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
         with (
             socket.create_connection((address, port), timeout=3) as sock,

@@ -75,6 +75,7 @@ def test_router_review(db_session, monkeypatch):
 
 
 def test_device_checks(db_session, monkeypatch):
+    import ssl
     from unittest.mock import MagicMock
 
     from fastapi import HTTPException
@@ -99,12 +100,14 @@ def test_device_checks(db_session, monkeypatch):
     assert "SMB" in data["others"][0]["reviews"][0][1]
     connect = MagicMock()
     monkeypatch.setattr("src.network_tools.socket.create_connection", connect)
-    monkeypatch.setattr("src.network_tools.ssl.create_default_context", MagicMock())
+    context = MagicMock()
+    monkeypatch.setattr("src.network_tools.ssl.create_default_context", context)
     for port in ("443", "22"):
         with pytest.raises(HTTPException):
             diagnose(db_session, "certificate", port, dev.id)
     connect.assert_not_called()
     assert diagnose(db_session, "certificate", "5001", dev.id)["state"] == "good"
+    assert context.return_value.minimum_version == ssl.TLSVersion.TLSv1_2
     connect.assert_called_once_with(("192.168.1.2", 5001), timeout=3)
     connect.side_effect = TimeoutError
     assert diagnose(db_session, "certificate", "5001", dev.id)["state"] == "unknown"
