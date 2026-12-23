@@ -16,6 +16,7 @@ _lock = threading.Lock()
 _records: deque[tuple[float, str, str, str, str]] = deque(maxlen=4096)
 _frames: deque[tuple[float, str, str]] = deque(maxlen=4096)
 _volumes: Counter[str] = Counter()
+_preview: deque[dict[str, str]] = deque(maxlen=200)
 _status: dict[str, str] = {}
 _asus: dict[str, str] = {}
 _listener: socket.socket | None = None
@@ -114,6 +115,25 @@ def addresses(text: str) -> list[str]:
     return result
 
 
+def preview() -> list[dict[str, str]]:
+    with _lock:
+        return list(_preview)
+
+
+def _endpoint(line: str, key: str, port: str) -> str:
+    match = re.search(rf"\b{key}=([a-f0-9:.]{{2,45}})(?=\s|$)", line, re.IGNORECASE)
+    if not match:
+        return ""
+    try:
+        addr = ipaddress.ip_address(match[1])
+    except ValueError:
+        return ""
+    number = re.search(rf"\b{port}=(\d{{1,5}})\b", line, re.IGNORECASE)
+    if not number or int(number[1]) > 65535:
+        return str(addr)
+    return f"[{addr}]:{number[1]}" if addr.version == 6 else f"{addr}:{number[1]}"
+
+
 def ingest(sender: str, line: str) -> None:
     with _lock:
         if not _settings or not sender or sender not in _settings[1:]:
@@ -121,9 +141,29 @@ def ingest(sender: str, line: str) -> None:
         origin = "ASUS" if sender == _settings[1] else "Synology"
         _status[origin + " syslog"] = f"Last received {datetime.now(UTC):%Y-%m-%d %H:%M:%S UTC}"
     kind = classify(line)
+    proto = re.search(r"\bPROTO=(TCP|UDP|ICMP|ICMPV6|ESP|GRE)\b", line, re.IGNORECASE)
+    entry = {
+        "at": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
+        "sender": origin,
+        "kind": kind or "Other",
+        "source": _endpoint(line, "SRC", "SPT"),
+        "destination": _endpoint(line, "DST", "DPT"),
+        "protocol": proto[1].upper() if proto else "",
+    }
+    ips = addresses(line) if kind else []
+    if (
+        kind == "Failed login"
+        and ips
+        and not entry["source"]
+        and re.search(r"\b(?:from\s+\[?|rhost=)\d+\.", line, re.IGNORECASE)
+    ):
+        entry["source"] = ips[0]
+    with _lock:
+        if not _settings or sender not in _settings[1:]:
+            return
+        _preview.appendleft(entry)
     if not kind:
         return
-    ips = addresses(line)
     actor = ips[0] if ips else "unknown"
     dest = ips[1] if len(ips) > 1 else sender
     with _lock:
@@ -156,6 +196,7 @@ def configure(addresses_: tuple[str, str, str] | None) -> None:
     _settings = None
     with _lock:
         _status.clear()
+        _preview.clear()
         _records.clear()
     if not addresses_:
         return

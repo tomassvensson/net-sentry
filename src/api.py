@@ -3274,6 +3274,14 @@ def security_page(request: Request, session: DbSession, _user: UiAuthUser) -> HT
     return templates.TemplateResponse(request=request, name="security.html", context=dashboard(session))
 
 
+@v1.get("/security/syslog")
+def security_syslog(response: StarletteResponse, _user: AuthUser = None) -> list[dict[str, str]]:
+    from src.security_feed import preview
+
+    response.headers["Cache-Control"] = "no-store"
+    return preview()
+
+
 @v1.post("/security/import")
 @limiter.limit("5/minute")
 def import_security(

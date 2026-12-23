@@ -1138,10 +1138,15 @@ def test_security_sources(world: World, monkeypatch):
         monkeypatch.setattr(feed, attr, deque())
     monkeypatch.setattr(feed, "_status", {})
     world.on(catalogue.SECURITY, **options)
+    monkeypatch.setattr(feed, "_preview", deque(maxlen=200))
     before = feed.status()
     feed.ingest("10.0.0.5", "IPS attack detected")
     assert feed.status() == before
-    assert not feed._records
+    assert not feed._records and not feed.preview()
+    feed.ingest(GW, "private-user PROTO=TCP SRC=192.0.2.1 DST=192.0.2.2 SPT=1234 DPT=5432")
+    [entry] = feed.preview()
+    assert entry["source"] == "192.0.2.1:1234" and entry["destination"] == "192.0.2.2:5432"
+    assert entry["protocol"] == "TCP" and entry["kind"] == "Other" and "private-user" not in str(entry)
     message = "10.0.0.3 Failed login from [10.0.0.4] secret"
     for sender in (GW, "10.0.0.3"):
         for _ in range(2):

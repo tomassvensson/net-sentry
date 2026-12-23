@@ -17,6 +17,10 @@ small { opacity:.8 }
 textarea,input,select { max-width:100%; display:block; margin:.6rem 0 }
 textarea { width:100% }
 summary { cursor:pointer }
+.logs {overflow:auto;max-height:24rem}
+.logs table {border-collapse:collapse; width:100%; text-align:left; white-space:nowrap}
+.logs td,.logs th {padding:.25rem .55rem; border-bottom:1px solid #8296ab44}
+.logs th {position:sticky;top:0;background:#162638;color:#fff}
 </style>
 </head>
 <body>
@@ -34,6 +38,15 @@ summary { cursor:pointer }
 {% for rule in rules %}<div><small>{{ 'On' if rule.enabled else 'Off' }}</small> · <a href="/alerts#alert-{{ rule.spec.key }}">{{ rule.spec.title }}</a></div>{% endfor %}
 </section>
 </div>
+<section id="syslog"><h2>Live syslog</h2>
+<p>Latest 200 messages from allowed senders, including those below alert thresholds. Only parsed fields appear. Other means no matching rule. The list clears on receiver restart.</p>
+<label>Sender <select id="sender" style="display:inline"><option>All</option><option>ASUS</option><option>Synology</option></select></label>
+<label><input type="checkbox" style="display:inline" id="matches"> Recognized only</label>
+<label><input type="checkbox" style="display:inline" id="pause"> Pause</label>
+<small id="log-count"></small>
+<div class="logs"><table aria-label="Received syslog messages">
+<thead><tr><th>Received (UTC)</th><th>Sender</th><th>Classification</th><th>Source</th><th>Destination</th><th>Protocol</th></tr></thead>
+<tbody id="log-rows"></tbody></table></div></section>
 <section><h2>Router security settings</h2>
 <p>First readings establish a baseline. Later changes use <a href="/alerts#alert-network_security">Network security signals</a>. Wi-Fi alerts cover downgrades. Forwarding rules show a count and fingerprint, so an edit can be detected even when the count stays the same.</p>
 {% for audit in audits %}
@@ -65,6 +78,32 @@ summary { cursor:pointer }
 </main>
 <script nonce="{{ request.state.csp_nonce }}">
 'use strict';
+const field=id=>document.getElementById(id);
+let logs=[];
+function renderLogs(){
+    const sender=field('sender').value;
+    const rows=logs.filter(row=>(sender==='All'||sender===row.sender)&&(!field('matches').checked||row.kind!=='Other'));
+    const body=field('log-rows');
+    body.replaceChildren();
+    for(const entry of rows){
+        const row=body.insertRow();
+        for(const key of ['at','sender','kind','source','destination','protocol']) row.insertCell().textContent=entry[key]||'—';
+    }
+    field('log-count').textContent=rows.length+' of '+logs.length+' shown · refresh every 5 s';
+}
+async function refreshLogs(){
+    if(!field('pause').checked&&!document.hidden){
+        try {
+            const response=await fetch('/api/v1/security/syslog',{signal:AbortSignal.timeout(10000)});
+            if(!response.ok) throw new Error('HTTP '+response.status);
+            const data=await response.json();
+            if(!field('pause').checked){logs=data;renderLogs();}
+        } catch(error){field('log-count').textContent=new Date().toLocaleTimeString()+' · syslog refresh failed · '+error;}
+    }
+    setTimeout(refreshLogs,5000);
+}
+field('sender').onchange=field('matches').onchange=renderLogs;
+refreshLogs();
 const form=document.querySelector('#history');
 const result=form.querySelector('output');
 form.querySelector('input').onchange=async event=>{
