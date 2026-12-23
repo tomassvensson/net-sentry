@@ -1138,8 +1138,10 @@ def test_security_sources(world: World, monkeypatch):
         monkeypatch.setattr(feed, attr, deque())
     monkeypatch.setattr(feed, "_status", {})
     world.on(catalogue.SECURITY, **options)
+    before = feed.status()
     feed.ingest("10.0.0.5", "IPS attack detected")
-    assert not feed.status()
+    assert feed.status() == before
+    assert not feed._records
     message = "10.0.0.3 Failed login from [10.0.0.4] secret"
     for sender in (GW, "10.0.0.3"):
         for _ in range(2):
