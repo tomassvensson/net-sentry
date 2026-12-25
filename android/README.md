@@ -1,10 +1,12 @@
-# Net Sentry for Android 0.12
+# Net Sentry for Android 0.14
 
 An independent Kotlin and Jetpack Compose app for Android 16 and newer (phones on older versions cannot install it or update to it). It does not need a Net Sentry server or account. Android network permissions allow local Bonjour discovery and access to the configured gateway. The app does not upload readings.
 
 ## On the phone
 
-Install the debug APK on your test phone. Install 0.12 over 0.2 through 0.11 with the same signing key to keep your saved sightings. Uninstalling clears them.
+Install the debug APK on your test phone. To keep saved sightings, install 0.14 over the previous version using the same signing key. Uninstalling clears local data.
+
+Each scanner remembers its search, filters and scroll position when you change tabs. Demo results stay separate. Use **Search and filters** to return to the controls from a long list, or **Reset filters** to see all results.
 
 - Choose **Wi-Fi** and **Scan Wi-Fi**. Allow precise location while using the app and turn on Location. Android may limit scan frequency. Net Sentry only adds results timestamped during the scan. Each address represents a Wi-Fi access point (BSSID). Client stations and raw monitor-mode frames are outside the scope of this scanner.
 - Choose **BLE** to listen for advertisements for 15 seconds. It uses the Nearby devices permission. BLE does not require pairing. Some beacons may be filtered. A rotating address can create several rows for one physical device.
