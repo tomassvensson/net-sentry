@@ -28,12 +28,32 @@ summary { cursor:pointer }
 .rankings td:first-child {white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .rankings td:nth-child(2) {width:32%}
 .rankings meter {display:block;width:100%;height:1rem}
+.jump {display:flex;flex-wrap:wrap;gap:.45rem;margin-bottom:1rem}
+.jump a,.rankings button,#log-tools button,#return-ranking {font:inherit;color:inherit;cursor:pointer;padding:.45rem .7rem;border:1px solid #8296ab88;border-radius:.45rem;background:var(--surface);text-decoration:none}
+.jump a:hover,.rankings button:hover,#log-tools button:hover {border-color:currentColor}
+.rankings button {text-align:left;text-decoration:underline;text-underline-offset:.2rem;overflow-wrap:anywhere;max-width:100%}
+.rankings td {padding:.15rem .3rem}
+#log-tools {display:flex;align-items:center;gap:.5rem 1rem;flex-wrap:wrap}
+#log-tools label {display:flex;align-items:center;gap:.35rem;min-height:44px}
+#log-tools input[type=search] {background:var(--bg);color:inherit;border:1px solid #8296ab99;border-radius:.4rem;padding:.6rem;font:inherit;width:100%}
+#log-tools .search-line {flex:1 1 22rem;min-width:0}
+#log-tools button:disabled {opacity:.55}
+#log-context {padding:.6rem 0}
+#log-context strong {display:inline-block;margin-right:.8rem}
+#log-list {scroll-margin-top:1rem}
+#security-overview :focus-visible {outline:3px solid currentColor;outline-offset:2px}
+@media (pointer:coarse){.jump a,.rankings button,#log-tools button,#return-ranking {min-height:44px}}
 </style>
+<style>{{ static_text('css/design.css') }}</style>
 </head>
-<body>
+<body class="page-security">
 {% include "navigation.html" %}
 <header><a href="/">← Devices</a><h1>Security</h1><a href="/security">Refresh</a></header>
 <main id="security-overview">
+<nav class="jump" aria-label="Security sections">
+<a href="#recent-alerts">Alerts ({{ alerts|length }})</a><a href="#syslog">Live syslog</a>
+<a href="#blocked">Firewall rankings</a><a href="#router-review">Router settings</a>
+</nav>
 <div class="grid">
 <section><h2>Live monitoring</h2>
 <p>{{ 'Enabled' if active and rules[0].enabled else 'Off' }} · <a href="/alerts#alert-network_security">Configure sensors and delivery</a></p>
@@ -41,17 +61,18 @@ summary { cursor:pointer }
 {% if 'Receiver' not in sources %}<p>No syslog listener running. Allow one monitoring cycle after changing settings.</p>{% endif %}
 <small>{{ samples }} clients with hourly counters in the last day. Wi-Fi observations depend on channel coverage. Missing data can hide incidents.</small>
 </section>
-<section><h2>Protection rules</h2>
+<section class="rules"><h2>Protection rules</h2>
 {% if not active %}<p>General alerts are disabled.</p>{% endif %}
-{% for rule in rules %}<div><small>{{ 'On' if rule.enabled else 'Off' }}</small> · <a href="/alerts#alert-{{ rule.spec.key }}">{{ rule.spec.title }}</a></div>{% endfor %}
+{% for rule in rules %}<div class="rule"><small>{{ 'On' if rule.enabled else 'Off' }}</small> · <a href="/alerts#alert-{{ rule.spec.key }}">{{ rule.spec.title }}</a></div>{% endfor %}
 </section>
 </div>
 <section id="syslog"><h2>Live syslog</h2>
 <p>Latest <span id="capacity">{{ rules[0].options.syslog_rows }}</span> messages from allowed senders, including those below alert thresholds. Only parsed fields appear. Other means no matching rule. Parsed history survives restarts. <a href="/alerts#alert-network_security">Set row limit</a>.</p>
-<label>Sender <select id="sender" style="display:inline"><option>All</option><option>ASUS</option><option>Synology</option></select></label>
+<div id="log-tools"><label>Sender <select id="sender" style="display:inline"><option>All</option><option>ASUS</option><option>Synology</option></select></label>
 <label><input type="checkbox" style="display:inline" id="matches"> Recognized only</label>
 <label><input type="checkbox" style="display:inline" id="pause"> Pause</label>
-<label>Filter syslog <input type="search" id="log-search" placeholder="Event, IP, MAC, port, interface…" style="display:inline;width:18rem"></label>
+<label class="search-line"><input type="search" aria-label="Filter syslog" id="log-search" placeholder="Search events, IPs, MACs, ports or interfaces"></label>
+<button type="button" id="clear-logs-filter">Reset filters</button></div>
 <small id="log-count"></small>
 <div id="blocked">
 <h3>Firewall blocks</h3>
@@ -68,11 +89,13 @@ summary { cursor:pointer }
 </div>
 <small>By default each message counts. A possible retry matches the sender, both IPs and both TCP ports within 60 seconds of the first matching block. Without TCP sequence numbers this is an estimate. UDP and incomplete endpoints stay separate. Alerts still count messages. Source rankings combine source ports. Unspecified or missing addresses and missing ports are skipped in their respective tables. Bars scale to the largest count in each table.</small>
 </div>
+<div id="log-list">
+<div id="log-context" hidden><strong id="log-focus"></strong><button type="button" id="return-ranking">Back to rankings</button></div>
 <p><button id="newer" type="button">Newer</button> <span id="log-page"></span> <button id="older" type="button">Older</button></p>
 <div class="logs"><table aria-label="Received syslog messages">
 <thead><tr><th>Received (UTC)</th><th>Sender</th><th>Classification</th><th>Source</th><th>Destination</th><th>Protocol</th><th>TCP estimate</th><th>Details</th></tr></thead>
-<tbody id="log-rows"></tbody></table></div></section>
-<section><h2>Router security settings</h2>
+<tbody id="log-rows"></tbody></table></div><p id="no-logs" hidden></p></div></section>
+<section id="router-review"><h2>Router security settings</h2>
 <p>First readings establish a baseline. Later changes use <a href="/alerts#alert-network_security">Network security signals</a>. Wi-Fi alerts cover downgrades. Forwarding rules show a count and fingerprint, so an edit can be detected even when the count stays the same.</p>
 {% for audit in audits %}
 <h3>{{ audit.label }} · <small>{{ audit.at[:19]|replace('T',' ') }} UTC</small></h3>
@@ -84,7 +107,7 @@ summary { cursor:pointer }
 <small>Unavailable readings preserve the last baseline. ASUS WireGuard slots 1–10 show enablement only when reported. FRITZ!Box account changes do not imply VPN access. VPN connections do not establish account creation. AiProtection subfeatures depend on the master switch.</small>
 {% else %}Waiting for a supported router reading. Check your configured router and alert settings.{% endfor %}
 </section>
-<section><h2>Recent alerts · {{ alerts|length }}</h2>
+<section id="recent-alerts"><h2>Recent alerts · {{ alerts|length }}</h2>
 {% for alert in alerts %}<article><small>{{ alert.created_at|local_time }}</small> <strong>{{ alert.title }}</strong><br>{{ alert.message }}</article>
 {% else %}No recent security alerts.{% endfor %}</section>
 <details><summary>Sensor findings before notification cooldown · {{ observations|length }}</summary>
@@ -121,8 +144,17 @@ function markRetries(rows){
         else {first.set(key,at);r.estimate='First observed';}
     }
 }
+let drill=null;
+function portKey(entry){
+    const match=/^(?:\[[^\]]+\]|[\d.]+):(\d+)$/.exec(entry.destination);
+    return match ? match[1]+' / '+(entry.protocol||'unknown') : '';
+}
+function sourceKey(entry){
+    return entry.source.replace(/^\[([^\]]+)\]:\d+$/,'$1').replace(/^([\d.]+):\d+$/,'$1');
+}
 function rankBlocks(id,counts){
     const body=field(id);
+    const focused=body.contains(document.activeElement)?document.activeElement.textContent:null;
     body.replaceChildren();
     const ranked=Array.from(counts).sort(([a,x],[b,y])=>y-x||compareLabels(a,b)).slice(0,10);
     if(!ranked.length){
@@ -133,7 +165,21 @@ function rankBlocks(id,counts){
     }
     for(const [label,count] of ranked){
         const row=body.insertRow();
-        row.insertCell().textContent=label;
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=label;
+        button.setAttribute('aria-label','View blocks for '+label);
+        button.onclick=()=>{
+            drill={id,label,paused:drill?.paused??field('pause').checked,page:drill?.page??logPage};
+            field('pause').checked=true;
+            logPage=0;
+            renderLogs();
+            field('return-ranking').focus({preventScroll:true});
+            field('log-rows').closest('.logs').scrollTop=0;
+            field('log-list').scrollIntoView();
+        };
+        row.insertCell().append(button);
+        if(focused===label) button.focus({preventScroll:true});
         const bar=document.createElement('meter');
         bar.max=ranked[0][1];
         bar.value=count;
@@ -152,27 +198,32 @@ function renderBlocks(rows){
     const blocks=grouped?attempts:messages;
     for(const header of document.querySelectorAll('.rankings th:last-child')) header.textContent=grouped?'Est. attempts':'Messages';
     for(const entry of blocks){
-        const match=/^(?:\[[^\]]+\]|[\d.]+):(\d+)$/.exec(entry.destination);
-        if(match){
-            const key=match[1]+' / '+(entry.protocol||'unknown');
-            ports.set(key,(ports.get(key)||0)+1);
-        }
-        const ip=entry.source.replace(/^\[([^\]]+)\]:\d+$/,'$1').replace(/^([\d.]+):\d+$/,'$1');
+        const key=portKey(entry);
+        if(key) ports.set(key,(ports.get(key)||0)+1);
+        const ip=sourceKey(entry);
         if(ip && ip!=='0.0.0.0' && ip!=='::') sources.set(ip,(sources.get(ip)||0)+1);
     }
     const repeats=Array.from(sources.values()).filter(n=>n>1).length;
-    const span=messages.length ? ' · '+messages[messages.length-1].at+' to '+messages[0].at+' UTC' : '';
-    field('block-summary').textContent=messages.length+' blocked messages · '+sources.size+' distinct IPs · '+repeats+' seen more than once · '+(messages.length-attempts.length)+' possible retries · '+attempts.length+' estimated attempts'+span;
+    const span=messages[0]?.at && messages[messages.length-1].at ? ' · '+messages[messages.length-1].at+' to '+messages[0].at+' UTC' : '';
+    field('block-summary').textContent=messages.length+(messages.length===1?' blocked message':' blocked messages')+' · '+sources.size+' distinct IPs · '+repeats+' seen more than once · '+(messages.length-attempts.length)+' possible retries · '+attempts.length+' estimated attempts'+span;
     rankBlocks('blocked-ports',ports);
     rankBlocks('blocked-sources',sources);
+    if(!drill) return rows;
+    const identify=drill.id==='blocked-ports'?portKey:sourceKey;
+    return messages.filter(entry=>identify(entry)===drill.label);
 }
 function renderLogs(){
     const sender=field('sender').value;
     const query=field('log-search').value.trim().toLowerCase();
-    const rows=logs.filter(row=>(sender==='All'||sender===row.sender)&&(!field('matches').checked||row.kind!=='Other')
+    let rows=logs.filter(row=>(sender==='All'||sender===row.sender)&&(!field('matches').checked||row.kind!=='Other')
         &&(!query||[row.kind,row.source,row.destination,row.detail,row.protocol].join(' ').toLowerCase().includes(query)));
     markRetries(rows);
-    if(loaded) renderBlocks(rows);
+    if(loaded) rows=renderBlocks(rows);
+    field('log-context').hidden=!drill;
+    field('log-focus').textContent=drill?drill.label+' · '+rows.length+' messages including retries':'';
+    field('no-logs').hidden=rows.length>0;
+    field('no-logs').textContent=logs.length?'No matching messages. Change or reset the filters.':'Waiting for syslog messages.';
+    field('clear-logs-filter').disabled=!query&&sender==='All'&&!field('matches').checked&&!field('hide-dhcp').checked&&!field('group-retries').checked&&!drill;
     const pages=Math.max(1,Math.ceil(rows.length/pageSize));
     logPage=Math.min(logPage,pages-1);
     field('newer').disabled=logPage===0;
@@ -184,7 +235,7 @@ function renderLogs(){
         const row=body.insertRow();
         for(const key of ['at','sender','kind','source','destination','protocol','estimate','detail']) row.insertCell().textContent=entry[key]||'—';
     }
-    field('log-count').textContent=rows.length+' of '+logs.length+' matching · refresh every 5 s';
+    field('log-count').textContent=rows.length+' of '+logs.length+' matching · '+(field('pause').checked?'Paused':'refresh every 5 s');
 }
 async function refreshLogs(){
     if(!field('pause').checked&&!document.hidden){
@@ -207,6 +258,26 @@ async function refreshLogs(){
     }
     setTimeout(refreshLogs,5000);
 }
+field('return-ranking').onclick=()=>{
+    const previous=drill;
+    drill=null;
+    logPage=previous.page;
+    field('pause').checked=previous.paused;
+    renderLogs();
+    const buttons=field(previous.id).querySelectorAll('button');
+    Array.from(buttons).find(button=>button.textContent===previous.label)?.focus();
+};
+field('clear-logs-filter').onclick=()=>{
+    if(drill) field('pause').checked=drill.paused;
+    drill=null;
+    field('log-search').value='';
+    field('sender').value='All';
+    for(const id of ['matches','hide-dhcp','group-retries']) field(id).checked=false;
+    logPage=0;
+    renderLogs();
+    field('log-search').focus();
+};
+field('pause').onchange=renderLogs;
 field('group-retries').onchange=field('hide-dhcp').onchange=renderLogs;
 field('log-search').oninput=field('sender').onchange=field('matches').onchange=()=>{logPage=0;renderLogs();};
 field('older').onclick=()=>{field('pause').checked=true;logPage++;renderLogs();};
