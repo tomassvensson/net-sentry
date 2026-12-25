@@ -481,6 +481,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         except OSError:
             logger.warning("Android update listener unavailable", exc_info=True)
 
+    from src.syslog_store import History
+
+    history = History(_engine)
+    if NOTIFICATIONS_ENABLED:
+        await asyncio.to_thread(history.restore)
+    writer = asyncio.create_task(history.run() if NOTIFICATIONS_ENABLED else asyncio.sleep(0))
     # Start background data-retention/vacuum job and the notification evaluator
     task = asyncio.create_task(_retention_task())
     notifier = asyncio.create_task(_notification_task() if NOTIFICATIONS_ENABLED else asyncio.sleep(0))
@@ -493,10 +499,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         security_feed.configure(None)
         inbound.shutdown()
         await android_share.share.close()
-        for background in (task, notifier):
+        for background in (task, notifier, writer):
             background.cancel()
             with suppress(asyncio.CancelledError):
                 await background
+        if NOTIFICATIONS_ENABLED:
+            await asyncio.to_thread(history.flush)
         if owned_engine is not None:
             owned_engine.dispose()
             if _engine is owned_engine:

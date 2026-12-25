@@ -127,6 +127,13 @@ def resize_preview(limit: int) -> None:
             _preview = deque(islice(_preview, limit), maxlen=limit)
 
 
+def restore(rows: list[dict[str, str]], limit: int) -> None:
+    resize_preview(limit)
+    with _lock:
+        _preview.clear()
+        _preview.extend(rows[:limit])
+
+
 def updates(after: str) -> tuple[list[dict[str, str]], int, bool]:
     """Resume at an exact cursor or replace the browser cache after rotation or restart."""
     with _lock:
@@ -226,7 +233,6 @@ def configure(addresses_: tuple[str, str, str] | None) -> None:
     _settings = None
     with _lock:
         _status.clear()
-        _preview.clear()
         _records.clear()
     if not addresses_:
         return

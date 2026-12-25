@@ -47,7 +47,7 @@ summary { cursor:pointer }
 </section>
 </div>
 <section id="syslog"><h2>Live syslog</h2>
-<p>Latest <span id="capacity">{{ rules[0].options.syslog_rows }}</span> messages from allowed senders, including those below alert thresholds. Only parsed fields appear. Other means no matching rule. The list clears on receiver restart. <a href="/alerts#alert-network_security">Set row limit</a>.</p>
+<p>Latest <span id="capacity">{{ rules[0].options.syslog_rows }}</span> messages from allowed senders, including those below alert thresholds. Only parsed fields appear. Other means no matching rule. Parsed history survives restarts. <a href="/alerts#alert-network_security">Set row limit</a>.</p>
 <label>Sender <select id="sender" style="display:inline"><option>All</option><option>ASUS</option><option>Synology</option></select></label>
 <label><input type="checkbox" style="display:inline" id="matches"> Recognized only</label>
 <label><input type="checkbox" style="display:inline" id="pause"> Pause</label>

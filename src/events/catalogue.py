@@ -233,7 +233,7 @@ SPECS: tuple[EventSpec, ...] = (
             Option("disconnects", "number", "Deauthentication or disassociation frames per BSSID in 60 s", 12, low=2),
             Option("auth_frames", "number", "Authentication frames per BSSID in 60 s", 40, low=2),
             Option("failures", "number", "Failed logins from one address in 60 s", 3, low=1),
-            Option("syslog_rows", "number", "Live syslog rows in memory", 200, low=1, high=100000),
+            Option("syslog_rows", "number", "Retained syslog rows", 200, low=1, high=100000),
             Option("blocks", "number", "Firewall blocks from one address in 60 s", 15, low=1),
             Option("destinations", "number", "Distinct blocked destinations from one address in 60 s", 5, low=2),
             Option("multiplier", "number", "Traffic spike relative to recent average", 4, low=2, high=100),

@@ -16,6 +16,13 @@ class Base(DeclarativeBase):
     """Base class for all database models."""
 
 
+class SyslogEntry(Base):
+    __tablename__ = "syslog_entries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    data: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False)
+
+
 class Device(Base):
     """A discovered wireless device (WiFi AP, station, or Bluetooth device).
 
