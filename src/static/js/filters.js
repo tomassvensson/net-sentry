@@ -4,6 +4,14 @@
     const formElement = /** @type {HTMLFormElement | null} */ (document.getElementById('device-filter'));
     if (!formElement) return;
     const form = formElement;
+    const extra = /** @type {HTMLButtonElement} */ (form.querySelector('.extra-toggle'));
+    extra.hidden = false;
+    extra.addEventListener('click', () => {
+        const opening = extra.getAttribute('aria-expanded') !== 'true';
+        extra.setAttribute('aria-expanded', String(opening));
+        extra.textContent = opening ? 'Fewer filters' : 'More filters';
+    });
+    if (extra.getAttribute('aria-expanded') === 'true') extra.textContent = 'Fewer filters';
     const FILTER_KEYS = ['q', 'status', 'type', 'category', 'seen', 'ports', 'ip', 'watched', 'hidden'];  // as src/device_filter.py
     const select = /** @type {HTMLSelectElement} */ (document.getElementById('saved-filter'));
     const defaultButton = /** @type {HTMLButtonElement} */ (document.getElementById('saved-filter-default'));
@@ -40,6 +48,21 @@
         const parts = [query || (form.dataset.hasDefault ? 'show=all' : ''), ordering()].filter(Boolean);
         location.assign('/' + (parts.length ? '?' + parts.join('&') : ''));
     }
+
+    document.querySelectorAll('button[data-quick]').forEach(element => {
+        const button = /** @type {HTMLButtonElement} */ (element);
+        button.addEventListener('click', () => {
+            const key = button.dataset.quick || '';
+            const params = new URLSearchParams(filterQuery());
+            if (key === 'status') {
+                if (params.getAll(key).includes(button.value)) params.delete(key, button.value);
+                else params.append(key, button.value);
+            } else if (params.get(key) === button.value) params.delete(key);
+            else params.set(key, button.value);
+            go(params.toString());
+        });
+        button.disabled = false;
+    });
 
     form.addEventListener('submit', event => {
         event.preventDefault();

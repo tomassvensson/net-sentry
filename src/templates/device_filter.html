@@ -17,6 +17,8 @@
             </div>
         </details>
         {% endfor %}
+        <button type="button" class="btn extra-toggle" hidden aria-expanded="{{ 'true' if f.ip or f.hidden or f.watched or f.seen and f.seen != '15m' or f.ports == 'none' else 'false' }}" aria-controls="extra-filters">More filters</button>
+        <div id="extra-filters">
         {% for key, label in [('seen', 'Any time'), ('ports', 'Any ports'), ('ip', 'Any address'), ('hidden', 'Not hidden')] %}
         <select name="{{ key }}" aria-label="{{ {'seen': 'Last seen', 'ports': 'Open ports', 'ip': 'IP address', 'hidden': 'Hidden devices'}[key] }}" data-filter-auto{% if f[key] %} class="filter-on"{% endif %}>
             <option value="">{{ label }}</option>
@@ -24,11 +26,18 @@
         </select>
         {% endfor %}
         <label class="filter-check{% if f.watched %} filter-on{% endif %}"><input type="checkbox" name="watched" value="1" data-filter-auto{% if f.watched %} checked{% endif %}> 🔔 Notifications on</label>
+        </div>
         <button type="submit" class="btn">Apply</button>
-        {% if f.active %}<a class="btn" href="/?show=all{% if sorts %}&amp;{{ ordering }}{% endif %}">Clear filter</a>{% endif %}
     </form>
+    <div class="quick-filters" role="group" aria-label="Quick filters">
+        <strong>Quick filters</strong>
+        {% for key,value,label,active in [('seen','15m','Seen in 15 min',f.seen=='15m'),('status','not_set','Untagged','not_set' in f.status),('ports','open','Has open ports',f.ports=='open'),('ports','unscanned','Not scanned',f.ports=='unscanned')] %}
+        <button type="button" disabled data-quick="{{ key }}" value="{{ value }}" aria-pressed="{{ 'true' if active else 'false' }}">{{ label }}</button>
+        {% endfor %}
+    </div>
     <div class="filter-summary">
         <p class="filter-result" role="status">
+            {% if f.active %}<a class="clear-view" href="/?show=all{% if sorts %}&amp;{{ ordering }}{% endif %}">Clear filter</a>{% endif %}
             {% if f.active or hidden_devices %}Showing <b>{{ shown_devices }}</b> of {{ total_devices }} devices{% if f.active %}: {{ f.describe()|join('; ') }}{% endif %}{% else %}Showing all {{ total_devices }} devices{% endif %}
             {% if hidden_devices and not f.hidden %}· <a href="/?{{ (f.query_string() ~ '&') if f.query_string() else '' }}hidden=include" title="Hidden devices come back by themselves when they appear again">{{ hidden_devices }} hidden</a>{% endif %}
         </p>

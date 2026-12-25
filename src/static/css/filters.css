@@ -1,4 +1,20 @@
 /* Filter bar above the device table. */
+.quick-filters {display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;font-size:.81rem;color:var(--text-dim)}
+.quick-filters button {font:inherit;border:1px solid var(--border);border-radius:1rem;color:var(--text);background:var(--surface);padding:.3rem .7rem;cursor:pointer}
+.quick-filters button:hover,.quick-filters button[aria-pressed=true] {border-color:var(--accent)}
+.quick-filters button[aria-pressed=true] {background:var(--text);color:var(--bg)}
+.quick-filters button[aria-pressed=true]::before {content:"✓ "}
+.device-help summary {cursor:pointer;text-decoration:underline;text-underline-offset:.18rem}
+.device-help[open] {flex-basis:100%;line-height:1.55}
+@media (pointer:coarse) {
+    .quick-filters button,.filter-form select,.filter-form .btn,.filter-search {min-height:44px}
+    .filter-panel label {min-height:44px}
+}
+@media(max-width:600px) {
+    .quick-filters strong {display:none}
+    .quick-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+    .filter-form .filter-search {flex-basis:100%;font-size:1rem}
+}
 .device-filter { margin: 0 0 0.75rem; display: grid; gap: 0.5rem; }
 .filter-form, .saved-filters { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 .filter-form select, .filter-search, .saved-filters select, .filter-panel input[type=text] {
@@ -30,6 +46,10 @@
 .filter-hint, .filter-none { margin: 0; color: var(--text-dim); font-size: 0.75rem; }
 .filter-message { font-size: 0.8rem; color: var(--text-dim); }
 .no-match td { text-align: center; color: var(--text-dim); padding: 1.5rem; white-space: normal; }
+.no-match td > div { max-width: calc(100vw - 6rem); margin-inline: auto; }
+@media (max-width: 900px) {
+    .no-match td > div { margin-inline: 0; }
+}
 /* Narrow screens: an open list spans the filter bar instead of running off the right edge. */
 @media (max-width: 640px) {
     .filter-form, .saved-filters { position: relative; }

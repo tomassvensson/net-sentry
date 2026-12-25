@@ -597,7 +597,8 @@ def test_every_main_heading_toggles_sort_direction(page: Page, base_url: str):
 
 
 @pytest.mark.e2e
-def test_sort_priority_and_reset_keep_filters(page: Page, base_url: str):
+def test_sort_priority_and_reset_keep_filters(page: Page, base_url: str, scan_target: str):
+    # The type filter only offers device types represented in the database.
     page.goto(base_url + "/?type=network")
     page.locator("th[data-column=category] a").click()
     page.locator("th[data-column=name] a").click()
@@ -606,6 +607,7 @@ def test_sort_priority_and_reset_keep_filters(page: Page, base_url: str):
     expect(page.locator("th[data-column=name] sup")).to_have_text("2")
     order = "sort=category&order=desc&sort=name&order=asc"
     expect(page.locator("#device-table-body")).to_have_attribute("data-refresh-url", re.compile(order))
+    expect(page.locator('[data-quick="status"]')).to_be_enabled()
     page.get_by_role("searchbox", name="Search").fill("desk")
     page.get_by_role("searchbox", name="Search").press("Enter")
     expect(page).to_have_url(re.compile("q=desk.*" + order))
@@ -1071,7 +1073,7 @@ def test_back_from_a_device_page_restores_the_rows_as_left(page: Page, base_url:
     page.mouse.wheel(0, 200)
     before = _names(page)
     row = page.locator("#device-table-body tr").filter(has_text="Back button tablet")
-    row.locator(f"a[href='/devices/{mac}']").click()
+    row.locator(f"td[data-column='mac'] a[href='/devices/{mac}']").click()
     page.wait_for_url(f"**/devices/{mac}")
     page.locator("label[for='status-business']").click()
     expect(page.locator("#status-message")).to_have_text("Saved: Business.")
@@ -1178,7 +1180,7 @@ def test_back_keeps_the_time_the_rows_were_refreshed(page: Page, base_url: str) 
     page.goto(base_url)
     shown = page.locator("#table-refreshed").inner_text()
     time.sleep(1.1)  # so a newly taken time would differ
-    page.locator(f"#device-table-body a[href='/devices/{mac}']").click()
+    page.locator(f"#device-table-body td[data-column='mac'] a[href='/devices/{mac}']").click()
     page.wait_for_url(f"**/devices/{mac}")
     page.go_back()
     expect(page.locator("#table-refreshed")).to_have_text(shown)
@@ -1210,7 +1212,7 @@ def test_back_ignores_saved_rows_with_other_columns(page: Page, base_url: str) -
     mac = "02:E2:E1:00:00:03"
     _seed_presence(mac, "Column change device")
     page.goto(base_url)
-    page.locator(f"#device-table-body a[href='/devices/{mac}']").click()
+    page.locator(f"#device-table-body td[data-column='mac'] a[href='/devices/{mac}']").click()
     page.wait_for_url(f"**/devices/{mac}")
     page.evaluate(
         """() => {
@@ -2631,6 +2633,63 @@ def test_network_tools_reviews(page: Page, base_url: str):
     finally:
         with get_session(_engine) as session:
             session.query(Device).filter(Device.mac_address.in_(addresses)).delete()
+
+
+@pytest.mark.e2e
+def test_mobile_device_identity_and_tag_search(page: Page, base_url: str, scan_target: str):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(base_url + "/?q=Scan+dialog+test")
+    page.get_by_role("button", name="More filters").click()
+    expect(page.locator("select[name='ports']")).to_be_visible()
+    page.get_by_role("button", name="Fewer filters").click()
+    expect(page.locator("select[name='ports']")).to_be_hidden()
+    headings = page.locator("th[data-column]")
+    expect(headings.nth(2)).to_have_attribute("data-column", "name")
+    expect(headings.nth(3)).to_have_attribute("data-column", "signal")
+    page.set_viewport_size({"width": 1280, "height": 800})
+    expect(headings.nth(2)).to_have_attribute("data-column", "mac")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.get_by_role("link", name="Scan dialog test", exact=True).click()
+    expect(page.locator("h1")).to_have_text("Scan dialog test")
+    expect(page.locator(".identity-line")).to_contain_text(scan_target)
+    search = page.get_by_role("searchbox", name="Find a tag")
+    search.fill("zzz")
+    expect(page.locator("#no-tags")).to_be_visible()
+    search.fill("family")
+    page.locator('label[for="status-family"]').click()
+    expect(page.locator("#active-tags")).to_contain_text("Family")
+    search.fill("")
+    page.locator("#show-tags").click()
+    expect(page.locator("#show-tags")).to_have_attribute("aria-expanded", "true")
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+@pytest.mark.e2e
+def test_quick_filters(page: Page, base_url: str):
+    page.set_viewport_size({"width": 390, "height": 844})
+    url = base_url + "/?q=desk&sort=name&order=asc"
+    page.goto(url)
+    tags = page.locator("[data-filter-pick]").first
+    tags.locator("summary").click()
+    tags.locator('input[value="not_set"]').check()
+    tags.get_by_role("button", name="Apply").click()
+    quick = page.locator('[data-quick="status"]')
+    expect(quick).to_have_attribute("aria-pressed", "true")
+    filtered = page.url
+    page.goto(url)
+    quick.click()
+    expect(quick).to_have_attribute("aria-pressed", "true")
+    assert page.url == filtered
+    quick.click()
+    expect(quick).to_have_attribute("aria-pressed", "false")
+    for value in ("15m", "open", "unscanned"):
+        button = page.locator(f'button[data-quick][value="{value}"]')
+        button.click()
+        expect(button).to_have_attribute("aria-pressed", "true")
+    expect(page.locator(".filter-search")).to_have_value("desk")
+    expect(page.locator('select[name="seen"]')).to_have_value("15m")
+    expect(page.locator('select[name="ports"]')).to_have_value("unscanned")
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
 @pytest.mark.e2e

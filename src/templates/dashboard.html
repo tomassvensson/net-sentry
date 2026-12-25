@@ -224,12 +224,13 @@
         [data-theme="light"] .signal-good { color: #2e7d32; }
         [data-theme="light"] .signal-fair { color: #a65200; }
     </style>
+<style>{{ static_text('css/design.css') }}</style>
 </head>
-<body>
+<body class="page-dashboard">
     {% include "demo_banner.html" %}
     {% include "type_icons.html" %}
     <div class="header">
-        <h1>Net Sentry Device Tracker</h1>
+        <h1>Net Sentry <span>Device Tracker</span></h1>
         <div class="stats">
             <div class="stat">
                 <span class="stat-value">{{ total_devices }}</span>
@@ -251,13 +252,14 @@
     <main>
     <div class="container">
         <div class="table-info">
-            <p>TCP scans use the configured port list. Only devices with an IP address can be scanned.</p>
             <p class="refresh-times">
                 <span id="refresh-paused" class="refresh-paused" role="status" title="The table updates once the pointer leaves it, or after a minute without activity" hidden>Updates paused while you use the table</span>
                 <span title="When this table was last loaded from the server, in your local time. This is not the time of the last scan.">Last refreshed: <time id="table-refreshed">…</time></span>
                 <span title="Estimate. The table refreshes every 30 seconds, but waits while you use it: until the pointer leaves it, or after a minute without activity.">Next refresh: <time id="table-next-refresh">…</time></span>
             </p>
-            <p class="status-hint">Keys: ↑ ↓ highlight a device, Space or x ticks it, Enter opens it, s edits its tags, Esc clears the highlight and ticks, / searches, r refreshes. g then an underlined letter opens that page (g d: devices); u goes up a level.</p>
+            <details class="device-help"><summary>Keyboard shortcuts and scan help</summary>
+            <p>TCP scans use the configured port list. Only devices with an IP address can be scanned.</p>
+            <p class="status-hint">Keys: ↑ ↓ highlight a device, Space or x ticks it, Enter opens it, s edits its tags, Esc clears the highlight and ticks, / searches, r refreshes. g then an underlined letter opens that page (g d: devices); u goes up a level.</p></details>
         </div>
         {% include "device_filter.html" %}
         <div class="sort-help">
@@ -269,7 +271,7 @@
                     <button type="button" class="btn" data-reset-columns>Default columns</button>
                 </div>
             </details>
-            Click headings in priority order. Click a selected heading again to reverse it.
+            <span>Choose a heading to sort. Choose it again to reverse.<span class="wide-hint"> Add headings in priority order.</span></span>
         </div>
         <div class="table-scroll" role="region" aria-label="Devices">
         <table>

@@ -162,14 +162,16 @@
             .watch-channels label { flex-wrap: wrap; overflow-wrap: anywhere; }
         }
     </style>
+<style>{{ static_text('css/design.css') }}</style>
 </head>
-<body>
+<body class="page-device-detail">
 {% include "navigation.html" %}
     {% include "demo_banner.html" %}
 <div class="header">
     <div>
         <nav class="back-nav" aria-label="Back"><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to dashboard</a></nav>
-        <h1>Device Detail</h1>
+        <h1>{{ device.device_name or device.ssid or device.hostname or device.mac_address }}</h1>
+        <p class="identity-line">{{ device.device_type }}{% if device.ip_address %} · {{ device.ip_address }}{% endif %}{% if device.device_name or device.ssid or device.hostname %} · {{ device.mac_address }}{% endif %}</p>
     </div>
     <button class="theme-toggle" data-theme-toggle type="button">🌓</button>
 </div>
@@ -178,7 +180,13 @@
     <!-- Operator assessment -->
     {% set tags = device.tags|default([device.trust_status]) %}
     <div class="card" id="status">
-        <h2>Tags</h2>
+        <div class="tag-tools">
+            <h2>Tags</h2>
+            <strong id="active-tags">{{ tags|map('trust_status')|map(attribute='label')|join(', ') }}</strong>
+            <input id="tag-search" type="search" aria-label="Find a tag" placeholder="Find a tag" autocomplete="off">
+            <button type="button" aria-controls="status-options" aria-expanded="false" id="show-tags">Show all tags</button>
+        </div>
+        <p id="no-tags" role="status" hidden>No matching tags. Try a shorter name.</p>
         <fieldset class="status-options" id="status-options" aria-describedby="status-hint">
             <legend class="meta-label" style="position:absolute;left:-9999px;">Device tags</legend>
             {% for option in TRUST_STATUSES %}
@@ -188,7 +196,7 @@
             </div>
             {% endfor %}
         </fieldset>
-        <p class="status-hint" id="status-hint">Choose any number of tags. Changes save immediately. Select Not set to clear all tags. <span id="status-message" role="status" aria-live="polite"></span></p>
+        <p class="status-hint" id="status-hint">Changes save immediately. Select Not set to clear all tags. <span id="status-message" role="status" aria-live="polite"></span></p>
     </div>
 
     {% if device.merged_into %}
@@ -619,6 +627,25 @@
         // Tags: save as soon as an option is picked; revert on failure.
         const statusOptions = document.getElementById('status-options');
         if (statusOptions) {
+            const search = document.getElementById('tag-search');
+            const showTags = document.getElementById('show-tags');
+            search.addEventListener('input', () => {
+                const query = search.value.toLowerCase().trim();
+                let matches = 0;
+                for (const option of statusOptions.querySelectorAll('.status-option')) {
+                    option.hidden = !option.textContent.toLowerCase().includes(query);
+                    if (!option.hidden) matches++;
+                }
+                statusOptions.scrollTop = 0;
+                document.getElementById('no-tags').hidden = matches > 0;
+                statusOptions.hidden = matches === 0;
+                showTags.hidden = !!query;
+            });
+            showTags.addEventListener('click', () => {
+                const expanded = statusOptions.classList.toggle('expanded');
+                showTags.setAttribute('aria-expanded', String(expanded));
+                showTags.textContent = expanded ? 'Compact view' : 'Show all tags';
+            });
             let savedTags = Array.from(statusOptions.querySelectorAll('input:checked'), input => input.value);
             statusOptions.addEventListener('change', async function(event) {
                 const input = event.target;
@@ -633,10 +660,11 @@
                 try {
                     const result = await NetSentryRequests.fetchJson('Save device tags', '/api/v1/devices/' + encodeURIComponent(mac) + '/status', {method: 'PATCH', body: fd});
                     savedTags = result.tags;
+                    document.getElementById('active-tags').textContent = result.labels.join(', ');
                     message.textContent = 'Saved: ' + result.labels.join(', ') + '.'; message.style.color = 'var(--success)';
                 } catch (e) {
                     console.error(e);
-                    message.textContent = e.message; message.style.color = 'var(--accent)';
+                    message.textContent = e.message; message.style.color = 'var(--danger)';
                 } finally {
                     statusOptions.querySelectorAll('input').forEach(box => { box.checked = savedTags.includes(box.value); });
                     statusOptions.disabled = false;
@@ -651,7 +679,7 @@
             const mac = {{ device.mac_address | tojson }};
             const watchUrl = '/api/v1/devices/' + encodeURIComponent(mac) + '/watch';
             const watchMessage = document.getElementById('watch-message');
-            const say = (text, ok) => { watchMessage.textContent = text; watchMessage.style.color = ok ? 'var(--success)' : 'var(--accent)'; };
+            const say = (text, ok) => { watchMessage.textContent = text; watchMessage.style.color = ok ? 'var(--success)' : 'var(--danger)'; };
             try { document.getElementById('watch-timezone').value = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { /* optional */ }
             const topicInput = document.getElementById('ntfy-topic');
             const channelBoxes = () => [...watchForm.querySelectorAll('input[name="channels"]')];
@@ -724,7 +752,7 @@
                     await NetSentryRequests.fetchJson('Save device notes', '/api/v1/devices/' + encodeURIComponent(mac) + '/notes', {method: 'PATCH', body: fd});
                     status.textContent = 'Saved.'; status.style.color = 'var(--success)';
                     setTimeout(() => { if (status.textContent === 'Saved.') status.textContent = ''; }, 3000);
-                } catch(e) { console.error(e); status.textContent = e.message; status.style.color = 'var(--accent)'; }
+                } catch(e) { console.error(e); status.textContent = e.message; status.style.color = 'var(--danger)'; }
             });
         }
 
@@ -742,7 +770,7 @@
                     await NetSentryRequests.fetchJson('Upload device photo', '/api/v1/devices/' + encodeURIComponent(mac) + '/photo', {method: 'POST', body: fd});
                     status.textContent = 'Uploaded — reload to see photo.'; status.style.color = 'var(--success)';
                     setTimeout(() => { if (status.textContent === 'Uploaded — reload to see photo.') status.textContent = ''; }, 4000);
-                } catch(e) { console.error(e); status.textContent = e.message; status.style.color = 'var(--accent)'; }
+                } catch(e) { console.error(e); status.textContent = e.message; status.style.color = 'var(--danger)'; }
             });
         }
     });

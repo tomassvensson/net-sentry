@@ -8,7 +8,14 @@
     const head = /** @type {HTMLTableRowElement} */ (body.closest('table')?.querySelector('thead tr'));
     const STORAGE = 'ns-columns';
     const headings = Array.from(head.querySelectorAll('th[data-column]'), th => /** @type {HTMLElement} */ (th));
-    const defaults = headings.map(th => th.dataset.column || '');
+    const original = headings.map(th => th.dataset.column || '');
+    const narrow = matchMedia('(max-width: 640px)');
+    function defaultOrder() {
+        const first = narrow.matches ? ['select', 'status', 'name', 'signal', 'last_seen'] : [];
+        return [...first.filter(key => original.includes(key)), ...original.filter(key => !first.includes(key))];
+    }
+    let defaults = defaultOrder();
+    let customized = false;
     const labels = new Map(headings.map(th => [th.dataset.column || '', th.dataset.label || '']));
 
     /** @returns {{order: string[], hidden: Set<string>}} */
@@ -18,6 +25,7 @@
         try { saved = JSON.parse(localStorage.getItem(STORAGE) || '{}') || {}; } catch { /* Unavailable or damaged. */ }
         const known = /** @param {unknown} keys */ keys => (Array.isArray(keys) ? keys.filter(key => defaults.includes(key)) : []);
         const order = [...new Set(known(saved.order))];
+        customized = order.length > 0;
         // A column added in a later version appears after its default neighbour.
         defaults.forEach((key, index) => {
             if (!order.includes(key)) order.splice(index ? order.indexOf(defaults[index - 1]) + 1 : 0, 0, key);
@@ -27,6 +35,7 @@
     let state = load();
 
     function save() {
+        customized = true;
         try {
             localStorage.setItem(STORAGE, JSON.stringify({order: state.order, hidden: [...state.hidden]}));
         } catch { /* Storage unavailable: the choice lasts until the page is left. */ }
@@ -89,7 +98,15 @@
 
     menu.querySelector('[data-reset-columns]')?.addEventListener('click', () => {
         state = {order: [...defaults], hidden: new Set()};
-        save();
+        customized = false;
+        try { localStorage.removeItem(STORAGE); } catch { /* Session only. */ }
+        apply();
+        draw();
+    });
+    narrow.addEventListener('change', () => {
+        defaults = defaultOrder();
+        if (customized) return;
+        state.order = [...defaults];
         apply();
         draw();
     });
