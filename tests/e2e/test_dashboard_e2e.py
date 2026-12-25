@@ -2530,7 +2530,7 @@ def test_security_overview(page: Page, base_url: str):
 def test_shared_navigation_and_live_logs(page: Page, base_url: str):
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto(base_url + "/security")
-    expect(page.locator("#log-count")).to_contain_text("shown")
+    expect(page.locator("#log-count")).to_contain_text("matching")
     page.get_by_role("button", name="Menu", exact=True).click()
     nav = page.get_by_role("navigation", name="Main navigation")
     expect(nav.get_by_role("link")).to_have_count(10)
@@ -2539,3 +2539,65 @@ def test_shared_navigation_and_live_logs(page: Page, base_url: str):
     page.set_viewport_size({"width": 1600, "height": 900})
     nav.get_by_role("link", name="Statistics").click()
     expect(page.get_by_role("heading", name="Statistics", exact=True)).to_be_visible()
+
+
+@pytest.mark.e2e
+def test_block_rankings(page: Page, base_url: str):
+    data = [
+        {
+            "sender": "ASUS",
+            "kind": "Firewall block",
+            "source": f"192.0.2.1:{i}",
+            "destination": f"192.0.2.2:{i}",
+            "protocol": "TCP",
+        }
+        for i in [443, 443, *range(1, 13)]
+    ]
+    data += [
+        {**data[0], "source": "[2001:db8::1]:80", "protocol": "UDP", "destination": "[2001:db8::2]:443"},
+        {**data[0], "source": "0.0.0.0:68", "destination": "255.255.255.255:67", "protocol": "UDP"},
+        {**data[0], "kind": "Other"},
+        {**data[0], "sender": "Synology", "source": "", "destination": "2001:db8::1"},
+    ]
+    page.route("**/api/v1/security/syslog", lambda route: route.fulfill(json=data))
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(base_url + "/security")
+    expect(page.locator("#block-summary")).to_contain_text("17 blocked messages · 2 distinct IPs")
+    page.locator("#hide-dhcp").check()
+    expect(page.locator("#block-summary")).to_contain_text(
+        "16 blocked messages · 2 distinct IPs · 1 seen more than once"
+    )
+    expect(page.locator("#blocked-ports tr")).to_have_count(10)
+    expect(page.locator("#blocked-ports tr").first.locator("td")).to_have_text(["443 / TCP", "", "2"])
+    expect(page.locator("#blocked-sources tr").first.locator("td")).to_have_text(["192.0.2.1", "", "14"])
+    expect(page.locator("#blocked-sources")).to_contain_text("2001:db8::1")
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.locator("#sender").select_option("Synology")
+    expect(page.locator("#blocked-ports")).to_have_text("No matching data")
+    expect(page.locator("#blocked-sources")).to_have_text("No matching data")
+
+
+@pytest.mark.e2e
+def test_retry_estimates(page: Page, base_url: str):
+    base = {
+        "sender": "ASUS",
+        "kind": "Firewall block",
+        "protocol": "TCP",
+        "source": "192.0.2.1:51279",
+        "destination": "192.0.2.2:44340",
+        "candidate": "yes",
+    }
+    rows = [{**base, "at": "2026-01-01 10:" + t} for t in ("01:01", "00:39", "00:22", "00:00")]
+    rows.insert(1, {**rows[1], "source": "192.0.2.1:51280"})
+    rows.extend([{**rows[-1], "kind": "Other"}] * 100)
+    page.route("**/api/v1/security/syslog", lambda r: r.fulfill(json=rows, headers={"X-Syslog-Capacity": "20000"}))
+    page.goto(base_url + "/security")
+    expect(page.locator("#block-summary")).to_contain_text("2 possible retries · 3 estimated attempts")
+    expect(page.locator("#blocked-ports td").last).to_have_text("5")
+    page.locator("#group-retries").check()
+    expect(page.locator("#blocked-ports td").last).to_have_text("3")
+    expect(page.locator("#log-rows tr")).to_have_count(100)
+    page.locator("#older").click()
+    expect(page.locator("#pause")).to_be_checked()
+    expect(page.locator("#log-rows tr")).to_have_count(5)
+    expect(page.locator("#capacity")).to_have_text("20000")

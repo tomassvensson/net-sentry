@@ -515,6 +515,7 @@ def _evaluate_notifications_once() -> None:
         enabled = setting.enabled and general_setting(session)[0]
         rule = resolve(session, SECURITY)
         monitor = rule.enabled and general_setting(session)[0]
+    security_feed.resize_preview(rule.options["syslog_rows"])
     security_feed.configure(security_feed.settings(rule.options) if monitor else None)
     if monitor:
         now = datetime.now(UTC)
@@ -3275,11 +3276,16 @@ def security_page(request: Request, session: DbSession, _user: UiAuthUser) -> HT
 
 
 @v1.get("/security/syslog")
-def security_syslog(response: StarletteResponse, _user: AuthUser = None) -> list[dict[str, str]]:
-    from src.security_feed import preview
+def security_syslog(
+    response: StarletteResponse, _user: AuthUser = None, after: Annotated[str, Query(max_length=32)] = ""
+) -> list[dict[str, str]]:
+    from src.security_feed import updates
 
     response.headers["Cache-Control"] = "no-store"
-    return preview()
+    rows, capacity, resumed = updates(after)
+    response.headers["X-Syslog-Capacity"] = str(capacity)
+    response.headers["X-Syslog-Resumed"] = "1" if resumed else "0"
+    return rows
 
 
 @v1.post("/security/import")

@@ -10,6 +10,7 @@ import time
 from collections import Counter, deque
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 PORT = 5514
 _lock = threading.Lock()
@@ -115,6 +116,28 @@ def addresses(text: str) -> list[str]:
     return result
 
 
+def resize_preview(limit: int) -> None:
+    global _preview  # noqa: PLW0603 - change capacity while preserving the newest records
+    if not 1 <= limit <= 100000:
+        raise ValueError("Invalid syslog capacity")
+    with _lock:
+        if limit != _preview.maxlen:
+            from itertools import islice
+
+            _preview = deque(islice(_preview, limit), maxlen=limit)
+
+
+def updates(after: str) -> tuple[list[dict[str, str]], int, bool]:
+    """Resume at an exact cursor or replace the browser cache after rotation or restart."""
+    with _lock:
+        rows: list[dict[str, str]] = []
+        for row in _preview:
+            if after and row["id"] == after:
+                return rows, _preview.maxlen or 200, True
+            rows.append(row)
+        return rows, _preview.maxlen or 200, False
+
+
 def preview() -> list[dict[str, str]]:
     with _lock:
         return list(_preview)
@@ -161,6 +184,13 @@ def ingest(sender: str, line: str) -> None:
     with _lock:
         if not _settings or sender not in _settings[1:]:
             return
+        entry["id"] = uuid4().hex
+        if (
+            kind == "Firewall block"
+            and entry["protocol"] == "TCP"
+            and not re.search(r"\b(?:ACK|RST|FIN|PSH)\b", line, re.IGNORECASE)
+        ):
+            entry["candidate"] = "yes"
         _preview.appendleft(entry)
     if not kind:
         return

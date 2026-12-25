@@ -1172,3 +1172,27 @@ def test_security_sources(world: World, monkeypatch):
         assert len(view["observations"]) == 4
         assert "secret" not in str(view["imports"])
         assert view["imports"][1]["actor"] == "10.0.0.4"
+
+
+def test_syslog_capacity_and_resume(monkeypatch):
+    from collections import deque
+
+    from src import security_feed as feed
+
+    monkeypatch.setattr(feed, "_preview", deque(maxlen=200))
+    monkeypatch.setattr(feed, "_settings", ("10.0.0.2", GW, ""))
+    monkeypatch.setattr(feed, "_records", deque())
+    monkeypatch.setattr(feed, "_status", {})
+    feed.resize_preview(20000)
+    line = "DROP SRC=192.0.2.1 DST=192.0.2.2 PROTO=TCP SPT=5511 DPT=44340 "
+    feed.ingest(GW, line + "SYN")
+    [first], limit, resumed = feed.updates("")
+    assert first["candidate"] == "yes" and limit == 20000 and not resumed
+    feed.ingest(GW, line + "ACK")
+    [second], _, resumed = feed.updates(first["id"])
+    assert resumed and "candidate" not in second
+    feed.resize_preview(1)
+    assert feed.updates(first["id"]) == ([second], 1, False)
+    assert feed.updates(second["id"]) == ([], 1, True)
+    with pytest.raises(ValueError, match="capacity"):
+        feed.resize_preview(0)

@@ -21,6 +21,13 @@ summary { cursor:pointer }
 .logs table {border-collapse:collapse; width:100%; text-align:left; white-space:nowrap}
 .logs td,.logs th {padding:.25rem .55rem; border-bottom:1px solid #8296ab44}
 .logs th {position:sticky;top:0;background:#162638;color:#fff}
+.rankings {margin:1rem 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr))}
+.rankings h3 {margin:.3rem 0}
+.rankings .logs {max-height:none}
+.rankings :is(td,th):last-child {text-align:right;font-variant-numeric:tabular-nums}
+.rankings td:first-child {white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.rankings td:nth-child(2) {width:32%}
+.rankings meter {display:block;width:100%;height:1rem}
 </style>
 </head>
 <body>
@@ -40,13 +47,29 @@ summary { cursor:pointer }
 </section>
 </div>
 <section id="syslog"><h2>Live syslog</h2>
-<p>Latest 200 messages from allowed senders, including those below alert thresholds. Only parsed fields appear. Other means no matching rule. The list clears on receiver restart.</p>
+<p>Latest <span id="capacity">{{ rules[0].options.syslog_rows }}</span> messages from allowed senders, including those below alert thresholds. Only parsed fields appear. Other means no matching rule. The list clears on receiver restart. <a href="/alerts#alert-network_security">Set row limit</a>.</p>
 <label>Sender <select id="sender" style="display:inline"><option>All</option><option>ASUS</option><option>Synology</option></select></label>
 <label><input type="checkbox" style="display:inline" id="matches"> Recognized only</label>
 <label><input type="checkbox" style="display:inline" id="pause"> Pause</label>
 <small id="log-count"></small>
+<div id="blocked">
+<h3>Firewall blocks</h3>
+<label><input id="hide-dhcp" type="checkbox" style="display:inline"> Hide DHCP broadcasts (UDP 68 → 67)</label>
+<label><input id="group-retries" type="checkbox" style="display:inline"> Estimate attempts by grouping possible TCP retries</label>
+<p id="block-summary"></p>
+<div class="grid rankings">
+{% for key,title,label in [('ports','Top 10 destination ports','Port / protocol'),('sources','Top 10 source IPs','Source IP')] %}
+<div><h3>{{ title }}</h3>
+<div class="logs"><table aria-label="{{ title }}">
+<thead><tr><th colspan="2">{{ label }}</th><th>Messages</th></tr></thead>
+<tbody id="blocked-{{ key }}"></tbody></table></div></div>
+{% endfor %}
+</div>
+<small>By default each message counts. A possible retry matches the sender, both IPs and both TCP ports within 60 seconds of the first matching block. Without TCP sequence numbers this is an estimate. UDP and incomplete endpoints stay separate. Alerts still count messages. Source rankings combine source ports. Unspecified or missing addresses and missing ports are skipped in their respective tables. Bars scale to the largest count in each table.</small>
+</div>
+<p><button id="newer" type="button">Newer</button> <span id="log-page"></span> <button id="older" type="button">Older</button></p>
 <div class="logs"><table aria-label="Received syslog messages">
-<thead><tr><th>Received (UTC)</th><th>Sender</th><th>Classification</th><th>Source</th><th>Destination</th><th>Protocol</th></tr></thead>
+<thead><tr><th>Received (UTC)</th><th>Sender</th><th>Classification</th><th>Source</th><th>Destination</th><th>Protocol</th><th>TCP estimate</th></tr></thead>
 <tbody id="log-rows"></tbody></table></div></section>
 <section><h2>Router security settings</h2>
 <p>First readings establish a baseline. Later changes use <a href="/alerts#alert-network_security">Network security signals</a>. Wi-Fi alerts cover downgrades. Forwarding rules show a count and fingerprint, so an edit can be detected even when the count stays the same.</p>
@@ -80,30 +103,109 @@ summary { cursor:pointer }
 <script nonce="{{ request.state.csp_nonce }}">
 'use strict';
 const field=id=>document.getElementById(id);
-let logs=[];
+let logs=[],logPage=0;
+const pageSize=100;
+function markRetries(rows){
+    const first=new Map();
+    const endpoint=/^(?:\[[^\]]+\]|[\d.]+):\d+$/;
+    for(let i=rows.length-1;i>=0;i--){
+        const r=rows[i];
+        r.estimate='';
+        if(r.kind!=='Firewall block'||r.protocol!=='TCP'||r.candidate!=='yes'||!endpoint.test(r.source)||!endpoint.test(r.destination)) continue;
+        const key=[r.sender,r.source,r.destination].join('|');
+        const at=Date.parse(r.at.replace(' ','T')+'Z');
+        const elapsed=at-first.get(key);
+        if(elapsed>=0&&elapsed<=60000) r.estimate='Possible retry';
+        else {first.set(key,at);r.estimate='First observed';}
+    }
+}
+function rankBlocks(id,counts){
+    const body=field(id);
+    body.replaceChildren();
+    const ranked=Array.from(counts).sort(([a,x],[b,y])=>y-x||a.localeCompare(b,'en',{numeric:true})).slice(0,10);
+    if(!ranked.length){
+        const cell=body.insertRow().insertCell();
+        cell.colSpan=3;
+        cell.textContent='No matching data';
+        return;
+    }
+    for(const [label,count] of ranked){
+        const row=body.insertRow();
+        row.insertCell().textContent=label;
+        const bar=document.createElement('meter');
+        bar.max=ranked[0][1];
+        bar.value=count;
+        bar.setAttribute('aria-hidden','true');
+        row.insertCell().append(bar);
+        row.insertCell().textContent=String(count);
+    }
+}
+function renderBlocks(rows){
+    const ports=new Map(), sources=new Map();
+    const hideDhcp=field('hide-dhcp').checked;
+    const messages=rows.filter(row=>row.kind==='Firewall block' && !(hideDhcp && row.protocol==='UDP'
+        && row.source.endsWith(':68') && row.destination==='255.255.255.255:67'));
+    const grouped=field('group-retries').checked;
+    const attempts=messages.filter(row=>row.estimate!=='Possible retry');
+    const blocks=grouped?attempts:messages;
+    for(const header of document.querySelectorAll('.rankings th:last-child')) header.textContent=grouped?'Est. attempts':'Messages';
+    for(const entry of blocks){
+        const match=/^(?:\[[^\]]+\]|[\d.]+):(\d+)$/.exec(entry.destination);
+        if(match){
+            const key=match[1]+' / '+(entry.protocol||'unknown');
+            ports.set(key,(ports.get(key)||0)+1);
+        }
+        const ip=entry.source.replace(/^\[([^\]]+)\]:\d+$/,'$1').replace(/^([\d.]+):\d+$/,'$1');
+        if(ip && ip!=='0.0.0.0' && ip!=='::') sources.set(ip,(sources.get(ip)||0)+1);
+    }
+    const repeats=Array.from(sources.values()).filter(n=>n>1).length;
+    const span=messages.length ? ' · '+messages[messages.length-1].at+' to '+messages[0].at+' UTC' : '';
+    field('block-summary').textContent=messages.length+' blocked messages · '+sources.size+' distinct IPs · '+repeats+' seen more than once · '+(messages.length-attempts.length)+' possible retries · '+attempts.length+' estimated attempts'+span;
+    rankBlocks('blocked-ports',ports);
+    rankBlocks('blocked-sources',sources);
+}
 function renderLogs(){
     const sender=field('sender').value;
     const rows=logs.filter(row=>(sender==='All'||sender===row.sender)&&(!field('matches').checked||row.kind!=='Other'));
+    markRetries(rows);
+    renderBlocks(rows);
+    const pages=Math.max(1,Math.ceil(rows.length/pageSize));
+    logPage=Math.min(logPage,pages-1);
+    field('newer').disabled=logPage===0;
+    field('older').disabled=logPage===pages-1;
+    field('log-page').textContent='Page '+(logPage+1)+' of '+pages;
     const body=field('log-rows');
     body.replaceChildren();
-    for(const entry of rows){
+    for(const entry of rows.slice(logPage*pageSize,(logPage+1)*pageSize)){
         const row=body.insertRow();
-        for(const key of ['at','sender','kind','source','destination','protocol']) row.insertCell().textContent=entry[key]||'—';
+        for(const key of ['at','sender','kind','source','destination','protocol','estimate']) row.insertCell().textContent=entry[key]||'—';
     }
-    field('log-count').textContent=rows.length+' of '+logs.length+' shown · refresh every 5 s';
+    field('log-count').textContent=rows.length+' of '+logs.length+' matching · refresh every 5 s';
 }
 async function refreshLogs(){
     if(!field('pause').checked&&!document.hidden){
         try {
-            const response=await fetch('/api/v1/security/syslog',{signal:AbortSignal.timeout(10000)});
+            const cursor=logs[0]?.id;
+            const response=await fetch('/api/v1/security/syslog'+(cursor?'?after='+encodeURIComponent(cursor):''),{signal:AbortSignal.timeout(10000)});
             if(!response.ok) throw new Error('HTTP '+response.status);
             const data=await response.json();
-            if(!field('pause').checked){logs=data;renderLogs();}
+            if(!field('pause').checked){
+                const cap=Number(response.headers.get('X-Syslog-Capacity'))||200;
+                const resumed=response.headers.get('X-Syslog-Resumed')==='1';
+                field('capacity').textContent=String(cap);
+                if(!resumed||data.length||logs.length>cap){
+                    logs=(resumed?data.concat(logs):data).slice(0,cap);
+                    renderLogs();
+                }
+            }
         } catch(error){field('log-count').textContent=new Date().toLocaleTimeString()+' · syslog refresh failed · '+error;}
     }
     setTimeout(refreshLogs,5000);
 }
-field('sender').onchange=field('matches').onchange=renderLogs;
+field('group-retries').onchange=field('hide-dhcp').onchange=renderLogs;
+field('sender').onchange=field('matches').onchange=()=>{logPage=0;renderLogs();};
+field('older').onclick=()=>{field('pause').checked=true;logPage++;renderLogs();};
+field('newer').onclick=()=>{logPage=Math.max(0,logPage-1);renderLogs();};
 refreshLogs();
 const form=document.querySelector('#history');
 const result=form.querySelector('output');
