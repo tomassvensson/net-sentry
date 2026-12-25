@@ -15,9 +15,17 @@
 
 ---
 
-Net Sentry helps you spot unauthorized devices, track equipment and investigate suspicious changes on networks you manage. Start with the device inventory, label the assets you recognize and enable alerts for unfamiliar arrivals or unexpected changes. Open **Network Tools** to investigate an alert.
+Net Sentry is a self-hosted **network security and asset tracking** tool. It helps you spot rogue devices, investigate unexpected services and notice changes to router settings or Wi-Fi encryption. It keeps a local history of when each device was visible.
 
-The collector records visibility windows in a local database. Use them to see when a laptop disappeared, whether a printer returned after maintenance or when a previously unseen device first appeared. A nearby Wi-Fi or Bluetooth signal alone does not establish that the device joined your LAN.
+| What happened? | Where to start | What to check |
+| --- | --- | --- |
+| An unfamiliar device appeared | **Devices → Untagged** | Compare its name, addresses, vendor and first sighting with your router’s clients. A nearby Wi-Fi or Bluetooth signal alone does not establish LAN access. |
+| A router blocked repeated connections | **Security → Firewall rankings** | Select the source or destination port to inspect matching events, then check the sender, direction and protocol. A block records an attempted connection. |
+| A management page shows a certificate warning | **Network Tools → Router review** | Compare the certificate names, dates and issuer with the address you intended to visit before signing in. |
+| A printer or NAS started offering a new service | **Network Tools → Open ports** | Filter by device or TCP port and compare the saved ports with the services you expect. |
+| Equipment disappeared | **Devices → device name** | Review visibility windows, check for gaps in collection and enable arrival or departure alerts. |
+
+[Security signals](#which-attacks-can-net-sentry-detect) · [Network Tools](#investigate-with-network-tools) · [Encryption and trust](#encryption-and-trust) · [Firewall investigations](#investigate-a-firewall-notification) · [Try the synthetic demo](examples/synthetic/README.md)
 
 ![Searching the device table for one phone and opening its Wi-Fi, latency and traffic history](docs/images/dashboard-tour.gif)
 
@@ -73,12 +81,29 @@ These are indicators to investigate. The available evidence depends on the enabl
 
 ### Investigate with Network Tools
 
-Open **Network Tools** at [the local dashboard](http://localhost:8000/network-tools).
+Open [Network Tools](http://localhost:8000/network-tools) on the collector. The checks run from that computer, so their results describe what it can reach. They do not establish whether the same service is reachable from the public internet.
 
-- **Router security review** shows recorded web ports, possible Telnet access, reported Wi-Fi encryption and firmware history. Firmware changes require two consecutive matching readings. Missing build details alone do not trigger an upgrade or downgrade alert.
-- **Other devices with open ports** suggests checks for file sharing, remote administration, printers and streaming services. Run individual checks or **Run all available checks** for listed devices on a trusted private network. The batch uses saved ports and skips services requiring manual review.
-- **Web checks** inspect redirects, certificate trust and IP matching, and selected HTTP response headers. They request the root path without signing in or following redirects. A failed TLS check stops the HTTPS request. A hostname certificate can fail an IP check even when its chain is trusted.
-- **Inbound activity** offers a ten-minute manual watch. For continuous monitoring, enable **Alerts → Network and security → Suspicious inbound activity**. The dashboard service watches its default IPv4 interface even with the browser closed and resumes after restart. By default, one source reaching 10 distinct TCP ports, 20 attempts to one port or 20 ICMP echo requests within 60 seconds triggers a notification. Adjust thresholds, channels and the 30-minute repeat cooldown in Alerts. The notification task checks for incidents about every 30 seconds. The live view keeps the latest 100 events in memory. Read each row from the source device and IP to the collector’s destination IP and port. Names come from the current inventory and service labels are inferred from port numbers. A TCP opening packet does not tell you whether the connection or a login succeeded. Alert history includes source IPs, which also go to your selected channels. Capture requires Scapy and packet capture permissions (Npcap on Windows). Traffic solely between other hosts is outside this watch.
+1. **Check connectivity.** Select a saved device or enter a host. Continuous ping shows latency and lost replies. DNS lookup and traceroute help distinguish a naming problem from a routing problem. A device can ignore ping while still serving requests.
+2. **Review the router.** Expand a router to see possible administration links, recorded ports and warnings such as possible Telnet access. Check Wi-Fi encryption and firmware history. Firmware changes require two consecutive matching readings. Missing build details alone do not trigger a change alert.
+3. **Review other devices.** Search by name, address or an exact TCP port. Confirm that each device still owns its saved address. Expand one device for individual checks, or use the batch button to run the displayed number of web checks against the filtered list. Clear the filter to include all listed devices. These checks use recorded ports. They do not discover new ports.
+4. **Read the response.** Redirect checks inspect the first HTTP response on port 80. Header checks request `/` without credentials and do not follow redirects. They report the status, content type, server metadata disclosure and the presence of CSP, Referrer-Policy, X-Content-Type-Options and, on HTTPS, HSTS. A missing header alone does not establish a vulnerability.
+
+### Encryption and trust
+
+| Evidence | What it tells you | What to do next |
+| --- | --- | --- |
+| **Review encryption** | The reported Wi-Fi mode mentions open access, WEP, no encryption or TKIP. | Check the corresponding access point and band in the router. An unknown mode means the collector lacks evidence. |
+| **Trusted for the IP** | The certificate check negotiated TLS 1.2 or newer and verified the certificate against the collector’s trust store and the saved IP address. | Check the reported expiry. This test covers one connection and does not enumerate every protocol the server accepts. |
+| **Issuer not trusted** | The collector could not build a trusted chain. Possible causes include a private CA or a missing intermediate certificate. | Verify the issuer independently and check the server’s chain. Dates and names from the presented certificate are unverified clues. |
+| **IP address mismatch** | A DNS name on a certificate does not authenticate a connection by numeric IP. The exact address must appear as an IP subject alternative name under [RFC 9525](https://www.rfc-editor.org/rfc/rfc9525.html#section-6.4). | Compare the listed names with a hostname you already trust for that device. Verify the hostname and certificate before entering credentials. |
+
+A failed HTTPS verification stops the web request. Net Sentry may still display details from the unverified certificate. One reported error does not mean all other checks passed.
+
+**Protect Net Sentry itself.** Keep the dashboard on loopback for local use. For remote administration, follow the [authenticated Caddy HTTPS setup](docs/production-readiness.md). Restrict access to the database and backups, which can contain device names, network addresses and presence history. The optional [Android update feed](android/README.md) serves the APK and checksum over plain HTTP on the LAN. Use it only on a trusted network and keep the original signing key private.
+
+### What the collector can see
+
+- **Inbound activity** offers a ten-minute manual watch. For continuous monitoring, enable **Alerts → Network and security → Suspicious inbound activity**. The dashboard service watches its default IPv4 interface even with the browser closed and resumes after restart. By default, one source reaching 10 distinct TCP ports, 20 attempts to one port or 20 ICMP echo requests within 60 seconds triggers a notification. Adjust thresholds, channels and the 30-minute repeat cooldown in Alerts. The notification task checks for incidents about every 30 seconds. The live view keeps the latest 100 events in memory. Filter by device, IP, port or service. **Pause display** freezes the rows while monitoring continues. Read each row from the source device and IP to the collector’s destination IP and port. Names come from the current inventory and service labels are inferred from port numbers. A TCP opening packet does not tell you whether the connection or a login succeeded. Alert history includes source IPs, which also go to your selected channels. Capture requires Scapy and packet capture permissions (Npcap on Windows). Traffic solely between other hosts is outside this watch.
 - **Possible cameras** uses inventory clues and recorded RTSP ports. It does not open video streams.
 
 Net Sentry does not block attacks, inspect login credentials or establish whether a machine is compromised. Correlate findings with firewall, authentication and endpoint logs. Keep the dashboard and its inventory private. See [Security](#security) for deployment guidance.
@@ -557,7 +582,7 @@ Open **Security** for sensor status, findings before cooldown, recent alerts and
 
 ### Investigate a firewall notification
 
-Open **Security → Live syslog** and select the sender. The preview refreshes every five seconds. Pause it to inspect a burst or select **Recognized only** to hide messages that did not match a rule. The preview holds 200 accepted messages by default. Change **Retained syslog rows** under **Alerts → Network security signals** (1–100,000). The database stores only parsed fields and message IDs. The receiver writes changes about once a second and flushes on graceful shutdown. A crash can lose the latest unsaved messages. Shrinking drops the oldest messages. Restarting restores the retained history without replaying alerts. Rankings use the full filtered buffer and the table shows 100 rows per page. Select **Estimate attempts** to group TCP blocks from the same sender with matching source and destination IPs and ports within 60 seconds of the first block. Reused ports can produce false matches. UDP, missing ports and explicit ACK, FIN, RST or PSH flags remain separate. This estimate does not change alert thresholds. It shows receipt time in UTC, sender, classification and any parsed endpoints, ports and protocol. A blank field means the parser could not determine it.
+Open **Security → Live syslog** and select the sender. The preview refreshes every five seconds. In **Firewall rankings**, select a source IP or port and protocol to pause the display and see the matching blocks, including possible retries. **Back to rankings** restores the previous page and pause state. Pause it to inspect a burst or select **Recognized only** to hide messages that did not match a rule. The preview holds 200 accepted messages by default. Change **Retained syslog rows** under **Alerts → Network security signals** (1–100,000). The database stores only parsed fields and message IDs. The receiver writes changes about once a second and flushes on graceful shutdown. A crash can lose the latest unsaved messages. Shrinking drops the oldest messages. Restarting restores the retained history without replaying alerts. Rankings use the full filtered buffer and the table shows 100 rows per page. Select **Estimate attempts** to group TCP blocks from the same sender with matching source and destination IPs and ports within 60 seconds of the first block. Reused ports can produce false matches. UDP, missing ports and explicit ACK, FIN, RST or PSH flags remain separate. This estimate does not change alert thresholds. It shows receipt time in UTC, sender, classification and any parsed endpoints, ports and protocol. A blank field means the parser could not determine it.
 
 Routine firewall threshold crossings are grouped into one summary per 24 hours, starting with the first crossing. Change **Routine firewall summary interval** in Network security signals or set it to zero for immediate alerts. Each matching observation remains visible in Security. Failed logins, unusual blocked destinations and correlated warnings retain their own delivery rules.
 
