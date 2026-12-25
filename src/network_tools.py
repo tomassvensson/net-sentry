@@ -235,7 +235,7 @@ def review(session: Session) -> dict[str, Any]:
         label = dev.label or dev.device_name or dev.hostname or dev.ssid or dev.mac_address
         address = dev.ip_address
         if address:
-            choices.append((dev.id, f"{label} · {address}"))
+            choices.append((dev.id, f"{label} · {address}", dev.mac_address))
         ports = {p.port for p in decode_open_ports(dev.open_ports)}
         text = " ".join(filter(None, (label, dev.model, dev.hostname, dev.vendor)))
         reason = None

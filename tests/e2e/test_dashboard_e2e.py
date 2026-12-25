@@ -2542,6 +2542,98 @@ def test_shared_navigation_and_live_logs(page: Page, base_url: str):
 
 
 @pytest.mark.e2e
+def test_network_tools_mobile(page: Page, base_url: str, scan_target: str):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.route("**/api/v1/network-tool?*", lambda r: r.abort())
+    page.route(
+        "**/network-tool?tool=activity",
+        lambda r: r.fulfill(
+            json={
+                "running": True,
+                "continuous": True,
+                "text": "Watching",
+                "rows": [{"name": "Office", "kind": "TCP 443"}, {"name": "Kitchen", "kind": "Ping"}],
+            }
+        ),
+    )
+    page.route("**/network-tool?tool=ping&device=*", lambda r: r.fulfill(json={"ms": 4}))
+    page.route(
+        "**/network-tool?tool=dns&host=invalid.test", lambda r: r.fulfill(status=400, json={"detail": "Lookup failed"})
+    )
+    page.goto(base_url + "/network-tools")
+    host = page.locator("#host")
+    expect(page.locator('[data-tool="ping"]')).to_be_disabled()
+    page.keyboard.press("/")
+    expect(host).to_be_focused()
+    host.fill("Scan dialog test · 192.0.2.77")
+    expect(page.locator('[data-tool="wake"]')).to_be_enabled()
+    host.press("Enter")
+    expect(page.locator("#result")).to_contain_text("4 ms")
+    page.locator("#stop").click()
+    expect(page.locator("#run-state")).to_contain_text("Stopped")
+    host.fill("invalid.test")
+    expect(page.locator('[data-tool="wake"]')).to_be_disabled()
+    page.locator('[data-tool="dns"]').click()
+    expect(page.locator("#result")).to_have_text("Lookup failed")
+    expect(host).to_have_value("invalid.test")
+    page.locator('.sections a[href="#inbound"]').click()
+    page.locator("#freeze").click()
+    page.locator("#event-filter").fill("443")
+    expect(page.locator("#event-count")).to_have_text("Display paused · 1 of 2")
+    expect(page.locator("#incoming-rows")).to_contain_text("Office")
+    page.locator("#freeze").click()
+    expect(page.locator("#event-count")).to_have_text("1 of 2")
+    assert page.locator(".events").evaluate("el => el.scrollWidth <= el.clientWidth")
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.locator('.sections a[href="#connection"]').click()
+
+
+@pytest.mark.e2e
+def test_network_tools_reviews(page: Page, base_url: str):
+    from src.api import _engine
+    from src.database import get_session
+    from src.models import Device
+
+    addresses = ["02:E2:E0:00:00:5B", "02:E2:E0:00:00:5C"]
+    with get_session(_engine) as session:
+        for i, mac in enumerate(addresses):
+            session.add(
+                Device(
+                    mac_address=mac,
+                    device_type="network",
+                    device_name=f"Demo printer {i}",
+                    ip_address=f"192.168.123.{30 + i}",
+                    open_ports="80/http",
+                )
+            )
+        session.flush()
+        target = session.query(Device).filter_by(mac_address=addresses[0]).one().id
+    try:
+        page.route("**/api/v1/network-tool?*", lambda r: r.abort())
+        page.route(
+            f"**/network-tool?tool=*&device={target}&host=*",
+            lambda r: r.fulfill(json={"state": "good", "text": "Demo result"}),
+        )
+        page.goto(base_url + "/network-tools#device-review")
+        query = page.locator("#review-filter")
+        query.fill("80")
+        expect(page.locator("#all-checks")).to_contain_text("4 matching")
+        query.fill("no such device")
+        expect(page.locator("#all-checks")).to_be_disabled()
+        query.fill("Demo printer 0")
+        expect(page.locator("#all-checks")).to_contain_text("2 matching")
+        page.locator("#all-checks").click()
+        expect(page.locator("#progress")).to_contain_text("Finished · 2/2")
+        expect(page.locator("#reports li")).to_have_count(2)
+        expect(page.locator("#reports")).not_to_contain_text("Demo printer 1")
+        expect(page.locator("#reports li").last).to_contain_text("Demo result")
+        expect(query).to_be_enabled()
+    finally:
+        with get_session(_engine) as session:
+            session.query(Device).filter(Device.mac_address.in_(addresses)).delete()
+
+
+@pytest.mark.e2e
 def test_block_rankings(page: Page, base_url: str):
     data = [
         {

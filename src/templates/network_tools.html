@@ -1,75 +1,73 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Local network diagnostics, channel use and camera and router review.">
     <title>Network tools · Net Sentry</title>
     <link rel="icon" href="/static/radar.svg">
-    <style>
-        body { font:16px/1.5 system-ui; color:#eaf2fb; background:#0b1421; margin:2rem auto; max-width:64rem; padding:0 1rem }
-        a,h2 { color:#60e0c0 } section { background:#162638; padding:1.2rem; border-radius:1rem; margin-bottom:1rem }
-        input,select,button { font:inherit; border:0; border-radius:.4rem; padding:.55rem; margin:.2rem; max-width:95% }
-        button { cursor:pointer; background:#60e0c0 } pre { white-space:pre-wrap; overflow-wrap:anywhere }
-        .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(25rem,100%),1fr)); gap:1rem }
-        canvas { width:100%; height:100px } h2 { margin-top:0 } p { color:#c2d5e7 }
-        article,details { border-top:1px solid #395269; padding:.75rem 0; overflow-wrap:anywhere }
-        article span { display:inline-block; margin-right:1rem }
-        summary { cursor:pointer; color:#c2d5e7 }
-        button:disabled { opacity:.65 }
-        .good { color:#60e0c0 } .warn { color:#ffd580 } .risk { color:#ff998b } .unknown { color:#becddd }
-    </style>
+    <link rel="stylesheet" href="/static/css/network-tools.css">
     <script src="/static/js/shortcuts.js" defer></script>
+<script nonce="{{ request.state.csp_nonce }}">{{ static_text('js/theme.js') }}</script>
+<style>{{ static_text('css/design.css') }}</style>
 </head>
-<body>
+<body class="page-network-tools">
 {% include "navigation.html" %}
-    <a href="/">← Net Sentry</a>
-    <h1>Network tools</h1><a href="/security">Security</a>
-    <section>
+    <header><h1>Network tools</h1><a href="/security">Security overview →</a></header>
+    <div class="workspace">
+    <nav class="sections" aria-label="Network tools">
+        <a href="#connection">Connection test</a>
+        <a href="#inbound">Inbound activity</a>
+        <a href="#router-review">Router review <span>{{ routers|length }}</span></a>
+        <a href="#device-review">Open ports <span>{{ others|length }}</span></a>
+        <a href="#channels">Wi-Fi channels</a>
+        <a href="#cameras">Possible cameras <span>{{ cameras|length }}</span></a>
+    </nav>
+    <main>
+    <section id="connection">
         <h2>Connection test</h2>
-        <select id="device" aria-label="Saved device">
-            <option value="">Enter a host below</option>
-            {% for id, name in choices %}<option value="{{ id }}">{{ name }}</option>{% endfor %}
-        </select>
-        <input id="host" aria-label="Hostname or IP" placeholder="Hostname or IPv4">
-        <div>
-            <button type="button" data-tool="ping">Continuous ping</button>
+        <label for="host">Saved device, hostname or IPv4 address</label>
+        <form id="diagnose">
+            <input id="host" type="search" list="devices" placeholder="Search devices or enter a host" required autocomplete="off" autocapitalize="off" spellcheck="false">
+            <datalist id="devices">
+                {% for id, name, mac in choices|sort(attribute=1) %}<option data-id="{{ id }}" data-mac="{{ mac }}" value="{{ name }}"></option>{% endfor %}
+            </datalist>
+            <button type="submit" class="primary" data-tool="ping">Continuous ping</button>
+            <button type="button" id="stop" hidden>Stop ping</button>
+        </form>
+        <div class="actions">
             <button type="button" data-tool="dns">DNS lookup</button>
             <button type="button" data-tool="route">Traceroute</button>
-            <button type="button" data-tool="wake">Wake selected device</button>
-            <button type="button" id="stop" disabled>Stop</button>
+            <button type="button" data-tool="wake" disabled>Wake selected device</button>
         </div>
-        <pre id="result" role="status">Choose a saved device or enter a host.</pre>
+        <small id="hint">Select a saved device for Wake-on-LAN.</small>
+        <p id="run-state" role="status"></p>
+        <pre id="result"></pre>
         <canvas id="chart" width="960" height="100" hidden aria-label="Last 60 replies, red marks lost replies"></canvas>
     </section>
-    <div class="grid">
-        <section>
-            <h2>Wi-Fi channels</h2>
-            <p>Access points observed in the last 15 minutes. Counts do not measure airtime.</p>
-            {% for channel,n in channels %}
-                <div>{{ channel }} · {{ n }}</div>
-                <progress value="{{ n }}" max="{{ channels[0][1] }}"></progress>
-            {% else %}
-                <p>No recent channel samples.</p>
-            {% endfor %}
-        </section>
-        <section>
-            <h2>Possible cameras</h2>
-            <p>Inventory clues only. A streaming port can belong to another device. Offline cameras may be missed.</p>
-            {% for item in cameras %}<div>{{ item }}</div>{% else %}<p>No matching clues.</p>{% endfor %}
-        </section>
-    </div>
-    <section>
-        <h2 id="inbound">Inbound activity</h2>
-        <p><a href="/alerts#alert-inbound_activity">Configure continuous monitoring and notifications</a> in Alerts. Changes take effect within the next notification cycle, normally 30 seconds. You can close this page.</p>
-        <p>The default IPv4 interface shows incoming pings and TCP attempts. Retries and authorized monitoring can trigger alerts. Only the last 100 events appear here. Alerts are saved separately.</p>
-        <button type="button" id="watch">Watch for 10 minutes</button><button type="button" id="stopwatch">Stop watching</button>
-        <p id="activity"></p>
-        <p>These are opening packets. The capture does not verify connection success or login. Source names use current inventory and service names are estimated from ports.</p>
-        <div style="overflow:auto;max-height:26rem"><table style="width:100%;text-align:left" aria-label="Inbound activity">
-            <thead style="position:sticky;top:0;background:#162638"><tr><th>Time (UTC)</th><th>Source device</th><th>Source IP</th><th>Destination IP</th><th>Activity</th><th>Likely service</th></tr></thead>
+    <section id="inbound">
+        <h2>Inbound activity</h2>
+        <div class="actions">
+            <strong id="activity" role="status">Loading activity…</strong>
+            <button type="button" id="watch" hidden>Watch for 10 minutes</button>
+            <button type="button" id="stopwatch" hidden>Stop watching</button>
+            <a href="/alerts#alert-inbound_activity">Monitoring settings</a>
+        </div>
+        <p>Incoming attempts only. Connection success and logins are unknown.</p>
+        <div class="actions">
+            <input id="event-filter" type="search" aria-label="Filter inbound activity" placeholder="Filter by device, IP, port or service">
+            <button type="button" id="freeze">Pause display</button>
+            <small id="event-count"></small>
+        </div>
+        <div class="events" tabindex="0" role="region" aria-label="Inbound events"><table aria-label="Inbound activity">
+            <thead><tr><th>Time (UTC)</th><th>Source device</th><th>Source IP</th><th>Destination IP</th><th>Activity</th><th>Likely service</th></tr></thead>
             <tbody id="incoming-rows"></tbody>
         </table></div>
+        <p id="empty-events"></p>
+        <details><summary>How monitoring works</summary>
+        <p>Pausing the display leaves monitoring running. Continuous monitoring works with this page closed. Changes in Alerts normally take effect within 30 seconds.</p>
+        <p>The default IPv4 interface shows incoming pings and TCP attempts. Retries and authorized monitoring can trigger alerts. Only the last 100 events appear here. Alerts are saved separately.</p>
+        <p>Source names use current inventory and service names are estimated from ports.</p></details>
     </section>
     <section id="router-review">
         <h2>Router security review</h2>
@@ -103,7 +101,13 @@
         {% endmacro %}
         <p>Checks run only when clicked on the collector computer. Certificate checks use the saved private IP and system trust store. A certificate issued for a hostname may fail an IP check.</p>
         {% for item in routers %}
-        {{ device_review(item) }}
+        <details class="router">
+            <summary><strong>{{ item.label }}</strong> · {{ item.ip or item.mac }}
+                <span class="{{ item.state }}">{{ item.message }}</span>
+                {% if item.telnet %}<span class="risk">Possible Telnet access</span>{% endif %}
+            </summary>
+            {{ device_review(item) }}
+        </details>
         {% else %}<p>No router evidence available.</p>{% endfor %}
         <h3>Firmware history</h3>
         {% for row in firmware %}
@@ -127,17 +131,39 @@
     <section id="device-review">
         <h2>Other devices with open ports ({{ others | length }})</h2>
         <p>Expand a device for suggested checks. Service names are inferred from saved TCP ports. Confirm the device still owns the address before testing.</p>
-        <p>Run the available redirect, certificate and response header checks for all listed devices. Web checks request / without credentials or redirects. Missing headers alone do not establish a vulnerability. Unverified HTTPS connections stop before the web request.</p>
-        <button type="button" id="all-checks">Run all available checks</button><button type="button" id="cancel-checks" disabled>Stop after current check</button>
+        <details><summary>What the web checks do</summary>
+        <p>Run the available redirect, certificate and response header checks for the visible devices. Web checks request / without credentials or redirects. Missing headers alone do not establish a vulnerability. Unverified HTTPS connections stop before the web request.</p></details>
+        <div class="actions">
+        <input type="search" id="review-filter" aria-label="Filter devices with open ports" placeholder="Filter by name, address or TCP port">
+        <small id="review-count" role="status"></small></div>
+        <button type="button" id="all-checks">Run all available checks</button><button type="button" id="cancel-checks" hidden>Stop after current check</button>
         <div id="progress" role="status"></div>
         <ol id="reports" style="overflow-wrap:anywhere"></ol>
         {% for item in others %}
-        <details data-identity="{{ item.label }} · {{ item.ip or item.mac }}">
-            <summary>{{ item.label }} · {{ item.ip or item.mac }} · {{ item.ports | length }} ports{% if item.check %} · HTTP redirect{% endif %}{% if item.certificates %} · Certificate{% endif %}</summary>
+        <details data-search="{{ item.label }} {{ item.ip or '' }} {{ item.mac }}" data-ports="{{ item.ports|join(' ') }}" data-identity="{{ item.label }} · {{ item.ip or item.mac }}">
+            <summary>{{ item.label }} · {{ item.ip or item.mac }} · TCP {{ item.ports|join(", ") }}{% if item.check %} · HTTP redirect{% endif %}{% if item.certificates %} · Certificate{% endif %}</summary>
             {{ device_review(item) }}
         </details>
         {% else %}<p>No other devices with recorded open TCP ports.</p>{% endfor %}
     </section>
+    <div class="grid">
+        <section id="channels">
+            <h2>Wi-Fi channels</h2>
+            <p>Access points observed in the last 15 minutes. Counts do not measure airtime.</p>
+            {% for channel,n in channels %}
+                <div>{{ channel }} · {{ n }}</div>
+                <progress aria-label="{{ channel }}" value="{{ n }}" max="{{ channels[0][1] }}"></progress>
+            {% else %}
+                <p>No recent channel samples.</p>
+            {% endfor %}
+        </section>
+        <section id="cameras">
+            <h2>Possible cameras</h2>
+            <p>Inventory clues only. A streaming port can belong to another device. Offline cameras may be missed.</p>
+            {% for item in cameras %}<div>{{ item }}</div>{% else %}<p>No matching clues.</p>{% endfor %}
+        </section>
+    </div>
+    </main></div>
     <script nonce="{{ request.state.csp_nonce }}">
         const el = id => document.getElementById(id);
         async function requestCheck(params) {
@@ -150,22 +176,60 @@
             if (!res.ok) throw new Error(data.detail || 'Check failed');
             return data;
         }
-        let timer;
+        const links = [...document.querySelectorAll('.sections a')];
+        function highlight() {
+            const active = location.hash || '#connection';
+            for (const link of links) {
+                if (link.hash === active) link.setAttribute('aria-current','location');
+                else link.removeAttribute('aria-current');
+            }
+        }
+        highlight();
+        window.addEventListener('hashchange',highlight);
+        let timer, paused=false, events=[], latest=[];
+        const headers=[...document.querySelectorAll('.events th')].map(th=>th.textContent);
+        function showEvents() {
+            const query=el('event-filter').value.trim().toLowerCase();
+            const body=el('incoming-rows');
+            const fields=['time','name','source','destination','kind','service'];
+            body.replaceChildren();
+            for(const item of events){
+                const values=fields.map(key=>item[key]||'—');
+                if(!values.join(' ').toLowerCase().includes(query)) continue;
+                const row=body.insertRow();
+                values.forEach((value,i)=>{
+                    const cell=row.insertCell();
+                    cell.dataset.label=headers[i];
+                    cell.textContent=value;
+                });
+            }
+            el('event-count').textContent=(paused?'Display paused · ':'')+body.rows.length+' of '+events.length;
+            el('empty-events').textContent=body.rows.length?'':events.length?'No matches. Clear the filter to see all events.':'No recent events.';
+        }
+        el('event-filter').oninput=showEvents;
+        el('freeze').onclick=()=>{
+            paused=!paused;
+            el('freeze').textContent=paused?'Resume display':'Pause display';
+            if(!paused) events=latest;
+            showEvents();
+        };
         async function activity(tool) {
             clearTimeout(timer);
             try {
                 const data = await requestCheck({tool});
                 el('activity').textContent = data.text;
-                const body=el('incoming-rows');
-                body.replaceChildren();
-                for(const item of data.rows){
-                    const row=body.insertRow();
-                    for(const key of ['time','name','source','destination','kind','service']) row.insertCell().textContent=item[key]||'—';
+                latest=data.rows;
+                if(!paused) {
+                    events=latest;
+                    showEvents();
                 }
                 el('watch').hidden = data.continuous || data.running;
                 el('stopwatch').hidden = data.continuous || !data.running;
                 timer = setTimeout(() => activity('activity'), data.running ? 5000 : 30000);
-            } catch (error) { el('activity').textContent = error.message; }
+            } catch (error) {
+                el('activity').textContent = 'Activity update failed · '+error.message+' · retrying in 30 s';
+                timer=setTimeout(()=>activity('activity'),30000);
+            }
         }
         el('watch').onclick = () => activity('watch');
         el('stopwatch').onclick = () => activity('stopwatch');
@@ -189,16 +253,37 @@
         document.querySelectorAll('[data-check]').forEach(button => {
             button.onclick = () => perform(button);
         });
+        const reviews=[...document.querySelectorAll('#device-review details[data-identity]')];
+        function filterReviews(){
+            const query=el('review-filter').value.trim().toLowerCase();
+            let count=0, checks=0;
+            for(const device of reviews){
+                const port=/^\d+$/.test(query);
+                device.hidden=port ? !device.dataset.ports.split(' ').includes(query)
+                    : !device.dataset.search.toLowerCase().includes(query);
+                if(!device.hidden){
+                    count++;
+                    checks+=device.querySelectorAll('[data-check]').length;
+                }
+            }
+            el('review-count').textContent=count+' of '+reviews.length+' devices';
+            el('all-checks').disabled=!checks;
+            el('all-checks').textContent=checks ? 'Run '+checks+' '+(query?'matching':'available')+' web '+(checks===1?'check':'checks') : 'No available web checks';
+        }
+        el('review-filter').oninput=filterReviews;
+        filterReviews();
         let cancelled = false;
-        el('cancel-checks').onclick = () => { cancelled = true; };
+        el('cancel-checks').onclick = () => { cancelled = true; el('cancel-checks').disabled=true; el('progress').textContent='Stopping after current check…'; };
         el('all-checks').onclick = async () => {
             cancelled = false;
             const batch = el('all-checks');
             const reports = el('reports');
             reports.replaceChildren();
-            const devices = [...document.querySelectorAll('#device-review details')];
+            const devices = reviews.filter(device=>!device.hidden);
             const checks = devices.flatMap(d => [...d.querySelectorAll('[data-check]')]);
             batch.disabled = true;
+            el('review-filter').disabled = true;
+            el('cancel-checks').hidden = false;
             el('cancel-checks').disabled = false;
             let done = 0;
             function report(device, text, state) {
@@ -222,26 +307,54 @@
             } finally {
                 el('progress').textContent = (cancelled ? 'Stopped' : 'Finished') + ' · ' + done + '/' + checks.length + ' checks';
                 batch.disabled = false;
-                el('cancel-checks').disabled = true;
+                el('cancel-checks').hidden = true;
+                el('review-filter').disabled = false;
             }
         };
         const tools = document.querySelectorAll('[data-tool]');
         const chart = el('chart');
         let controller;
-        el('device').onchange = () => { el('host').disabled = !!el('device').value; };
+        const host=el('host');
+        const options=[...el('devices').options];
+        const counts=new Map();
+        for(const option of options) counts.set(option.value,(counts.get(option.value)||0)+1);
+        const choices=new Map();
+        for(const option of options){
+            if(counts.get(option.value)>1) option.value+=' · '+option.dataset.mac;
+            choices.set(option.value,option.dataset.id);
+        }
+        const selected=()=>choices.get(host.value.trim());
+        function syncTools(){
+            const busy=!!controller;
+            host.readOnly=busy;
+            tools.forEach(button=>{
+                button.disabled=busy || !host.value.trim() || (button.dataset.tool==='wake' && !selected());
+            });
+            el('stop').hidden=!busy;
+            document.querySelector('[data-tool="ping"]').hidden=busy;
+            el('hint').hidden=!!selected();
+        }
+        host.oninput=syncTools;
+        window.addEventListener('pageshow',syncTools);
+        syncTools();
         el('stop').onclick = () => controller?.abort();
         window.addEventListener('pagehide', () => controller?.abort());
         async function run(tool) {
+            if(controller || !host.value.trim()) return;
             controller = new AbortController();
             const signal = controller.signal;
+            const target=host.value.trim();
+            const title=document.querySelector('[data-tool="'+tool+'"]').textContent+' · '+target;
             const params = new URLSearchParams({tool});
-            if (el('device').value) params.set('device', el('device').value);
-            else params.set('host', el('host').value);
+            if (selected()) params.set('device', selected());
+            else params.set('host', target);
             const csrf = document.cookie.split('; ').find(c => c.startsWith('csrftoken='));
-            tools.forEach(b => b.disabled = true);
-            el('stop').disabled = false;
+            syncTools();
+            el('stop').textContent=tool==='ping'?'Stop ping':'Stop waiting';
             chart.hidden = true;
-            el('result').textContent = 'Working…';
+            el('run-state').textContent=title+' · Running…';
+            el('result').textContent='';
+            let outcome='Finished';
             let count = 0, lost = 0;
             const samples = [];
             try {
@@ -250,6 +363,7 @@
                         method:'POST', headers:{'X-CSRFToken':csrf?.slice(10) || ''}, signal
                     });
                     const data = await response.json();
+                    if (signal.aborted) break;
                     if (!response.ok) throw new Error(data.detail || 'Request failed');
                     if (tool !== 'ping') {
                         el('result').textContent = data.text;
@@ -262,24 +376,31 @@
                     chart.hidden = false;
                     const ctx = chart.getContext('2d');
                     ctx.clearRect(0,0,960,100);
-                    const top = Math.max(1,...samples);
+                    const peak=Math.max(0,...samples);
+                    const top = Math.max(1,peak);
                     samples.forEach((v,i) => {
                         ctx.fillStyle = v === null ? '#ff826c' : '#60e0c0';
                         ctx.fillRect(i*16,100,12,v === null ? -8 : -Math.max(3,100*v/top));
                     });
                     el('result').textContent = (data.ms === null ? 'Timeout' : data.ms+' ms')+
-                        ' · '+lost+'/'+count+' lost ('+(100*lost/count).toFixed(1)+'%) · peak '+top+' ms';
+                        ' · '+lost+'/'+count+' lost ('+(100*lost/count).toFixed(1)+'%)'+(samples.some(v=>v!==null)?' · last 60 peak '+peak+' ms':'');
                     await new Promise(resolve => setTimeout(resolve,1000));
                 }
             } catch (e) {
-                if (!signal.aborted) el('result').textContent = e.message;
+                if (!signal.aborted) {
+                    outcome='Failed';
+                    el('result').textContent=e.message;
+                }
             } finally {
-                if (signal.aborted) el('result').textContent += ' · stopped';
-                tools.forEach(b => b.disabled = false);
-                el('stop').disabled = true;
+                el('run-state').textContent=title+' · '+(signal.aborted?'Stopped':outcome);
+                controller=null;
+                syncTools();
             }
         }
-        tools.forEach(b => b.onclick = () => run(b.dataset.tool));
+        el('diagnose').onsubmit=event=>{event.preventDefault();run('ping');};
+        tools.forEach(b => {
+            if(b.type!=='submit') b.onclick = () => run(b.dataset.tool);
+        });
     </script>
 </body>
 </html>
