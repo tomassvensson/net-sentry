@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
     <link rel="icon" type="image/svg+xml" href="/static/radar.svg">
     <meta charset="utf-8">
@@ -19,8 +19,10 @@
         img { width: min(100%, 20rem); margin: 1rem auto; display: block; image-rendering: pixelated; }
     </style>
     <script src="/static/js/shortcuts.js" defer></script>
+<script nonce="{{ request.state.csp_nonce }}">{{ static_text('js/theme.js') }}</script>
+<style>{{ static_text('css/design.css') }}</style>
 </head>
-<body>
+<body class="page-android">
 {% include "navigation.html" %}
     <main>
         <a href="/">← Net Sentry dashboard</a>

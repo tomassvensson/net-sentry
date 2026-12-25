@@ -27,8 +27,9 @@
         button { background:var(--primary); color:var(--text); border:1px solid var(--border); padding:0.4rem 0.8rem; cursor:pointer; }
         label { display:block; margin-top:0.6rem; } #import-status { margin-left:0.5rem; }
     </style>
+<style>{{ static_text('css/design.css') }}</style>
 </head>
-<body>
+<body class="page-radio">
 {% include "navigation.html" %}
     {% include "demo_banner.html" %}
 <header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Radio diagnostics</h1><a href="/radio?minutes={{ minutes }}">Refresh</a><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>

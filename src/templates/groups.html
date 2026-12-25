@@ -19,8 +19,9 @@
         .members label { display: block; overflow-wrap: anywhere; }
         input[type="number"] { width: 5rem; }
     </style>
+<style>{{ static_text('css/design.css') }}</style>
 </head>
-<body>
+<body class="page-groups">
 {% include "navigation.html" %}
 {% include "demo_banner.html" %}
 <header><a class="back-btn" href="/"><span class="back-btn-arrow" aria-hidden="true">←</span>Back to devices</a><h1>Device groups</h1><span style="margin-left:auto"></span><button class="theme-toggle" data-theme-toggle type="button">🌓</button></header>

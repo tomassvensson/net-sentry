@@ -30,8 +30,9 @@
         .choice-filter tr:has(input[value="exclude"]:checked) { background:#d94f5518; }
     </style>
     {% include "nearby_styles.html" %}
+<style>{{ static_text('css/design.css') }}</style>
 </head>
-<body>
+<body class="page-nearby">
 {% include "navigation.html" %}
     {% include "demo_banner.html" %}
 {% set filters = '&recognition=' ~ probes.identity ~ '&lan=' ~ probes.network ~ '&before=' ~ radio.before ~ probes.ssids.suffix ~ probes.capabilities.suffix %}
