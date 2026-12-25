@@ -145,6 +145,13 @@ def updates(after: str) -> tuple[list[dict[str, str]], int, bool]:
         return rows, _preview.maxlen or 200, False
 
 
+def first_page() -> list[dict[str, str]]:
+    from itertools import islice
+
+    with _lock:
+        return list(islice(_preview, 100))
+
+
 def preview() -> list[dict[str, str]]:
     with _lock:
         return list(_preview)

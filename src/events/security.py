@@ -56,6 +56,7 @@ def dashboard(session: Session) -> dict[str, Any]:
             .order_by(EventState.subject)
         ],
         "risk": risk,
+        "first_page": feed.first_page(),
         "rules": rules,
         "alerts": alerts,
         "active": general_setting(session)[0],

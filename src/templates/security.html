@@ -103,7 +103,8 @@ summary { cursor:pointer }
 <script nonce="{{ request.state.csp_nonce }}">
 'use strict';
 const field=id=>document.getElementById(id);
-let logs=[],logPage=0;
+let logs={{ first_page|tojson }},logPage=0,loaded=false;
+const compareLabels=new Intl.Collator('en',{numeric:true}).compare;
 const pageSize=100;
 function markRetries(rows){
     const first=new Map();
@@ -122,7 +123,7 @@ function markRetries(rows){
 function rankBlocks(id,counts){
     const body=field(id);
     body.replaceChildren();
-    const ranked=Array.from(counts).sort(([a,x],[b,y])=>y-x||a.localeCompare(b,'en',{numeric:true})).slice(0,10);
+    const ranked=Array.from(counts).sort(([a,x],[b,y])=>y-x||compareLabels(a,b)).slice(0,10);
     if(!ranked.length){
         const cell=body.insertRow().insertCell();
         cell.colSpan=3;
@@ -168,7 +169,7 @@ function renderLogs(){
     const sender=field('sender').value;
     const rows=logs.filter(row=>(sender==='All'||sender===row.sender)&&(!field('matches').checked||row.kind!=='Other'));
     markRetries(rows);
-    renderBlocks(rows);
+    if(loaded) renderBlocks(rows);
     const pages=Math.max(1,Math.ceil(rows.length/pageSize));
     logPage=Math.min(logPage,pages-1);
     field('newer').disabled=logPage===0;
@@ -185,7 +186,7 @@ function renderLogs(){
 async function refreshLogs(){
     if(!field('pause').checked&&!document.hidden){
         try {
-            const cursor=logs[0]?.id;
+            const cursor=loaded?logs[0]?.id:null;
             const response=await fetch('/api/v1/security/syslog'+(cursor?'?after='+encodeURIComponent(cursor):''),{signal:AbortSignal.timeout(10000)});
             if(!response.ok) throw new Error('HTTP '+response.status);
             const data=await response.json();
@@ -193,6 +194,7 @@ async function refreshLogs(){
                 const cap=Number(response.headers.get('X-Syslog-Capacity'))||200;
                 const resumed=response.headers.get('X-Syslog-Resumed')==='1';
                 field('capacity').textContent=String(cap);
+                loaded=true;
                 if(!resumed||data.length||logs.length>cap){
                     logs=(resumed?data.concat(logs):data).slice(0,cap);
                     renderLogs();
@@ -206,6 +208,10 @@ field('group-retries').onchange=field('hide-dhcp').onchange=renderLogs;
 field('sender').onchange=field('matches').onchange=()=>{logPage=0;renderLogs();};
 field('older').onclick=()=>{field('pause').checked=true;logPage++;renderLogs();};
 field('newer').onclick=()=>{logPage=Math.max(0,logPage-1);renderLogs();};
+if(logs.length){
+    renderLogs();
+    field('block-summary').textContent='Loading full history for rankings…';
+}
 refreshLogs();
 const form=document.querySelector('#history');
 const result=form.querySelector('output');

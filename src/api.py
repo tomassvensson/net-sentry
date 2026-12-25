@@ -3285,15 +3285,24 @@ def security_page(request: Request, session: DbSession, _user: UiAuthUser) -> HT
 
 @v1.get("/security/syslog")
 def security_syslog(
-    response: StarletteResponse, _user: AuthUser = None, after: Annotated[str, Query(max_length=32)] = ""
-) -> list[dict[str, str]]:
+    request: Request, _user: AuthUser = None, after: Annotated[str, Query(max_length=32)] = ""
+) -> StarletteResponse:
+    import gzip
+
     from src.security_feed import updates
 
-    response.headers["Cache-Control"] = "no-store"
     rows, capacity, resumed = updates(after)
-    response.headers["X-Syslog-Capacity"] = str(capacity)
-    response.headers["X-Syslog-Resumed"] = "1" if resumed else "0"
-    return rows
+    headers = {
+        "Cache-Control": "no-store",
+        "Vary": "Accept-Encoding",
+        "X-Syslog-Capacity": str(capacity),
+        "X-Syslog-Resumed": "1" if resumed else "0",
+    }
+    body = json.dumps(rows, separators=(",", ":")).encode()
+    if len(body) > 4096 and "gzip" in request.headers.get("accept-encoding", "").lower().replace(" ", "").split(","):
+        body = gzip.compress(body, compresslevel=1)
+        headers["Content-Encoding"] = "gzip"
+    return StarletteResponse(body, media_type="application/json", headers=headers)
 
 
 @v1.post("/security/import")
