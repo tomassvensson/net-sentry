@@ -171,6 +171,42 @@ def _endpoint(line: str, key: str, port: str) -> str:
     return f"[{addr}]:{number[1]}" if addr.version == 6 else f"{addr}:{number[1]}"
 
 
+_WIFI_EVENTS = (
+    (r"\b(?:deauth(?:_ind)?|deauthenticated)\b", "Deauthentication"),
+    (r"\b(?:disassoc(?:_ind)?|disassociated)\b", "Disassociation"),
+    (r"\b(?:reassoc|reassociated)\b", "Reassociation"),
+    (r"\b(?:assoc|associated)\b", "Association"),
+    (r"\b(?:auth|authenticated)\b", "Authentication"),
+    (r"handshake completed|completed.*handshake", "Handshake completed"),
+)
+
+
+def _informational(line: str) -> dict[str, str]:
+    """Allowlisted diagnostics for display only. Do not send routine events as alerts."""
+    if "wl_cfg80211_send_action_frame" in line and "Failed to send Action Frame" in line:
+        retry = re.search(r"\bretry (\d{1,3})\b", line)
+        return {"kind": "Wi-Fi action frame failed", "detail": f"Retry {retry[1]}" if retry else ""}
+    if re.search(r"\b(?:wlceventd|hostapd)\b", line, re.IGNORECASE):
+        events = (name for pattern, name in _WIFI_EVENTS if re.search(pattern, line, re.IGNORECASE))
+        event = next(events, "Station event")
+        parts = []
+        if interface := re.search(r"\b(?:eth|wl|wlan)\d{1,2}(?:\.\d{1,2})?\b", line):
+            parts.append(interface[0])
+        if mac := _MAC.search(line):
+            parts.append(mac[0].upper())
+        if (signal := re.search(r"\brssi[:= ]+(-\d{1,3})\b", line, re.IGNORECASE)) and -127 <= int(signal[1]) < 0:
+            parts.append(signal[1] + " dBm")
+        parts.extend(
+            field + " " + code[1]
+            for field in ("reason", "status")
+            if (code := re.search(rf"\b{field}[:= ]+(\d{{1,5}})\b", line, re.IGNORECASE))
+        )
+        return {"kind": "Wi-Fi " + event.lower(), "detail": " · ".join(parts)}
+    if dhcp := re.search(r"\bDHCP(ACK|NAK|OFFER|REQUEST|DISCOVER|RELEASE)\b", line, re.IGNORECASE):
+        return {"kind": "DHCP " + dhcp[1].lower()}
+    return {"kind": "Other"}
+
+
 def ingest(sender: str, line: str) -> None:
     with _lock:
         if not _settings or not sender or sender not in _settings[1:]:
@@ -187,6 +223,8 @@ def ingest(sender: str, line: str) -> None:
         "destination": _endpoint(line, "DST", "DPT"),
         "protocol": proto[1].upper() if proto else "",
     }
+    if not kind:
+        entry.update(_informational(line))
     ips = addresses(line) if kind else []
     if (
         kind == "Failed login"

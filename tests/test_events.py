@@ -1147,6 +1147,14 @@ def test_security_sources(world: World, monkeypatch):
     [entry] = feed.preview()
     assert entry["source"] == "192.0.2.1:1234" and entry["destination"] == "192.0.2.2:5432"
     assert entry["protocol"] == "TCP" and entry["kind"] == "Other" and "private-user" not in str(entry)
+    feed.ingest(GW, f"wlceventd: eth4: Deauth_ind {A}, reason: 4, rssi:-72 private-name")
+    assert feed.preview()[0]["detail"] == f"eth4 · {A} · -72 dBm · reason 4"
+    assert feed.preview()[0]["kind"] == "Wi-Fi deauthentication"
+    feed.ingest(GW, "kernel: wl_cfg80211_send_action_frame : Failed to send Action Frame(retry 6)")
+    assert feed.preview()[0]["kind"] == "Wi-Fi action frame failed"
+    feed.ingest(GW, "DHCPACK private-name")
+    assert feed.preview()[0]["kind"] == "DHCP ack"
+    assert not feed._records and "private-name" not in str(feed.preview())
     message = "10.0.0.3 Failed login from [10.0.0.4] secret"
     for sender in (GW, "10.0.0.3"):
         for _ in range(2):

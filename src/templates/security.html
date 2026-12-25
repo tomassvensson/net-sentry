@@ -51,6 +51,7 @@ summary { cursor:pointer }
 <label>Sender <select id="sender" style="display:inline"><option>All</option><option>ASUS</option><option>Synology</option></select></label>
 <label><input type="checkbox" style="display:inline" id="matches"> Recognized only</label>
 <label><input type="checkbox" style="display:inline" id="pause"> Pause</label>
+<label>Filter syslog <input type="search" id="log-search" placeholder="Event, IP, MAC, port, interface…" style="display:inline;width:18rem"></label>
 <small id="log-count"></small>
 <div id="blocked">
 <h3>Firewall blocks</h3>
@@ -69,7 +70,7 @@ summary { cursor:pointer }
 </div>
 <p><button id="newer" type="button">Newer</button> <span id="log-page"></span> <button id="older" type="button">Older</button></p>
 <div class="logs"><table aria-label="Received syslog messages">
-<thead><tr><th>Received (UTC)</th><th>Sender</th><th>Classification</th><th>Source</th><th>Destination</th><th>Protocol</th><th>TCP estimate</th></tr></thead>
+<thead><tr><th>Received (UTC)</th><th>Sender</th><th>Classification</th><th>Source</th><th>Destination</th><th>Protocol</th><th>TCP estimate</th><th>Details</th></tr></thead>
 <tbody id="log-rows"></tbody></table></div></section>
 <section><h2>Router security settings</h2>
 <p>First readings establish a baseline. Later changes use <a href="/alerts#alert-network_security">Network security signals</a>. Wi-Fi alerts cover downgrades. Forwarding rules show a count and fingerprint, so an edit can be detected even when the count stays the same.</p>
@@ -167,7 +168,9 @@ function renderBlocks(rows){
 }
 function renderLogs(){
     const sender=field('sender').value;
-    const rows=logs.filter(row=>(sender==='All'||sender===row.sender)&&(!field('matches').checked||row.kind!=='Other'));
+    const query=field('log-search').value.trim().toLowerCase();
+    const rows=logs.filter(row=>(sender==='All'||sender===row.sender)&&(!field('matches').checked||row.kind!=='Other')
+        &&(!query||[row.kind,row.source,row.destination,row.detail,row.protocol].join(' ').toLowerCase().includes(query)));
     markRetries(rows);
     if(loaded) renderBlocks(rows);
     const pages=Math.max(1,Math.ceil(rows.length/pageSize));
@@ -179,7 +182,7 @@ function renderLogs(){
     body.replaceChildren();
     for(const entry of rows.slice(logPage*pageSize,(logPage+1)*pageSize)){
         const row=body.insertRow();
-        for(const key of ['at','sender','kind','source','destination','protocol','estimate']) row.insertCell().textContent=entry[key]||'—';
+        for(const key of ['at','sender','kind','source','destination','protocol','estimate','detail']) row.insertCell().textContent=entry[key]||'—';
     }
     field('log-count').textContent=rows.length+' of '+logs.length+' matching · refresh every 5 s';
 }
@@ -205,7 +208,7 @@ async function refreshLogs(){
     setTimeout(refreshLogs,5000);
 }
 field('group-retries').onchange=field('hide-dhcp').onchange=renderLogs;
-field('sender').onchange=field('matches').onchange=()=>{logPage=0;renderLogs();};
+field('log-search').oninput=field('sender').onchange=field('matches').onchange=()=>{logPage=0;renderLogs();};
 field('older').onclick=()=>{field('pause').checked=true;logPage++;renderLogs();};
 field('newer').onclick=()=>{logPage=Math.max(0,logPage-1);renderLogs();};
 if(logs.length){

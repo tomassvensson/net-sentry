@@ -561,6 +561,8 @@ Open **Security → Live syslog** and select the sender. The preview refreshes e
 
 Routine firewall threshold crossings are grouped into one summary per 24 hours, starting with the first crossing. Change **Routine firewall summary interval** in Network security signals or set it to zero for immediate alerts. Each matching observation remains visible in Security. Failed logins, unusual blocked destinations and correlated warnings retain their own delivery rules.
 
+Filter the syslog by event, port, IP, interface or MAC. ASUS station events can include the radio interface, station MAC, signal strength, status and reason codes. Wi-Fi action-frame delivery failures and DHCP events are informational. A failed management transmission alone does not establish a router crash or an attack. These details are available only for new messages. Protect the database and its backups as they contain device identifiers.
+
 A firewall alert counts matching messages within a minute. Retries can generate several messages for one connection. Compare the source and destination columns to see whether one host contacted several ports. A block alone does not establish a successful intrusion. For older events, consult the original sender’s logs.
 
 ### Monitor router configuration changes
