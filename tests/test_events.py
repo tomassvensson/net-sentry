@@ -1196,3 +1196,28 @@ def test_syslog_capacity_and_resume(monkeypatch):
     assert feed.updates(second["id"]) == ([], 1, True)
     with pytest.raises(ValueError, match="capacity"):
         feed.resize_preview(0)
+
+
+def test_firewall_digest_across_sources(world, monkeypatch):
+    from src import security_feed as feed
+
+    world.on(catalogue.SECURITY, blocks=2)
+    records = []
+    monkeypatch.setattr(feed, "snapshot", lambda: (records.copy(), [], {}))
+    for minute in [0, 60]:
+        records[:] = [(1.0, "ASUS", "Firewall block", f"192.0.2.{minute + 1}", GW)] * 2
+        world.cycle(minute, security_tick=True)
+    assert not world.alerts()
+    records[:] = [(2.0, "ASUS", "Failed login", GW, GW)] * 3
+    world.cycle(75, security_tick=True)
+    assert world.alerts() == ["Failed login · ASUS"]
+    records.clear()
+    world.cycle(1440, security_tick=True)
+    world.cycle(1450, security_tick=True)
+    assert world.alerts()[-1] == "Firewall block summary"
+    assert len(world.alerts()) == 2
+    assert "192.0.2.61" in world.last().message
+    world.on(catalogue.SECURITY, block_digest_hours=0)
+    records[:] = [(1.0, "ASUS", "Firewall block", GW, GW)] * 2
+    world.cycle(1460, security_tick=True)
+    assert world.alerts()[-1] == "Firewall block · ASUS"

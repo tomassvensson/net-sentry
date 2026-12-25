@@ -227,6 +227,42 @@ def _review(alerting: Alerting, label: str, values: dict[str, str]) -> None:
     alerting.put(subject, {"label": label, "at": alerting.stamp(), "values": values, "baseline": baseline})
 
 
+def _batch_blocks(alerting: Alerting, hits: list[Finding]) -> list[Finding]:
+    """Batch threshold crossings across addresses, without counting overlapping windows as packets."""
+    hours = alerting.options["block_digest_hours"]
+    key = "firewall-digest"
+    pending = alerting.get(key)
+    if pending and (not hours or alerting.since(pending["start"]) >= timedelta(hours=hours)):
+        examples = ", ".join(pending["examples"])
+        alerting.alert(
+            f"{key}|{pending['start']}",
+            "Firewall block summary",
+            f"Since {pending['start'][:19]} UTC, {pending['windows']} source checks reached the block threshold. "
+            f"Examples: {examples}. Windows may overlap. See Security for details.",
+        )
+        alerting.drop(key)
+        alerting.session.flush()
+        pending = None
+    if not hours:
+        return hits
+    immediate = []
+    changed = False
+    for source, kind, actor, detail in hits:
+        if kind != "Firewall block":
+            immediate.append((source, kind, actor, detail))
+            continue
+        if not pending:
+            pending = {"start": alerting.stamp(), "examples": [], "windows": 0}
+        pending["windows"] += 1
+        example = f"{source} {actor}"
+        if len(pending["examples"]) < 5 and example not in pending["examples"]:
+            pending["examples"].append(example)
+        changed = True
+    if changed and pending:
+        alerting.put(key, pending)
+    return immediate
+
+
 def check_security(alerting: Alerting, facts: CycleFacts) -> None:
     for router in facts.routers:
         if router.audit and not router.error:
@@ -256,8 +292,9 @@ def check_security(alerting: Alerting, facts: CycleFacts) -> None:
         rows = (fresh + rows)[:200]
         alerting.put("observations", {"rows": rows})
     combined = _correlate(alerting, rows) if rows else []
+    immediate = _batch_blocks(alerting, hits)
     sent = 0
-    for source, kind, actor, detail in [*combined, *hits]:
+    for source, kind, actor, detail in [*combined, *immediate]:
         if alerting.alert(f"{source}|{kind}|{actor}", f"{kind} · {source}", f"{actor} · {detail}"):
             sent += 1
             if sent >= 5:
