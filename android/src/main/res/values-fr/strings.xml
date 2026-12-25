@@ -302,4 +302,7 @@
     <string name="speed_failed">Le test a échoué. Vérifiez la connexion Internet.</string>
     <string name="tile_label">Analyser le réseau</string>
     <string name="missing_link">Vous n’avez pas trouvé ce que vous cherchiez ?</string>
+    <string name="match_total">%1$d appareils sur %2$d</string>
+    <string name="reset_filters">Réinitialiser les filtres</string>
+    <string name="find_devices">Recherche et filtres · %1$d sur %2$d</string>
 </resources>

@@ -1,5 +1,7 @@
 package io.netsentry.mobile
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -18,7 +20,13 @@ private val light = lightColorScheme(
     background = Color(0xFFF4F7FB), onBackground = Color(0xFF0B1421), surface = Color.White,
     onSurface = Color(0xFF0B1421), onSurfaceVariant = Color(0xFF46586C), error = Color(0xFFA83216))
 
+private val sentryShapes = Shapes(
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(10.dp),
+    large = RoundedCornerShape(16.dp),
+)
+
 /** Follows the system's light or dark setting. */
 @Composable
 fun NetSentryTheme(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light, content = content)
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light, shapes = sentryShapes, content = content)
