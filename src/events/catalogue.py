@@ -31,6 +31,7 @@ ROUTER_CHANGED = "router_changed"
 ROUTER_RESOURCES = "router_resources"
 MESH_OFFLINE = "mesh_offline"
 GUEST_JOINS = "guest_joins"
+LONG_RETURN = "long_return"
 IMPORTANT_OFFLINE = "important_offline"
 DAILY_DIGEST = "daily_digest"
 KIND_PREFIX = "alert_"
@@ -527,6 +528,25 @@ SPECS: tuple[EventSpec, ...] = (
         priority=5,
         keeps_memory=True,
         note="Listens only, so it sees a server once a device chooses it.",
+    ),
+    EventSpec(
+        LONG_RETURN,
+        "Known device returns after a long absence",
+        "Notify me when a previously seen device is detected again. Only time the collector was running counts.",
+        (
+            Option("away_days", "number", "Minimum days away", 14, low=1, high=3650),
+            Option("follow", "flag", "Also notify me of each arrival and departure after the return", False),
+            Option("follow_days", "number", "Follow the device for (days)", 30, low=1, high=3650),
+            Option("change_minutes", "number", "Minutes away before a change counts", 5, low=1, high=10080),
+            Option("macs", "macs", "Only these MAC addresses", [], hint="Leave empty for all previously seen devices."),
+            _statuses("statuses", "Require one of these tags (optional)", []),
+        ),
+        cooldown_minutes=0,
+        note=(
+            "Existing device watches keep their settings. "
+            "Turning off this rule or follow-up ends its temporary watches."
+        ),
+        group="health",
     ),
     EventSpec(
         IMPORTANT_OFFLINE,

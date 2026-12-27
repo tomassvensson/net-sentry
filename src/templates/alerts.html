@@ -75,6 +75,16 @@
         <div>
             <h3>{{ spec.title }}</h3>
             <p>{{ spec.summary }}</p>
+            {% if spec.key == 'long_return' and temporary_watches %}
+            <div data-temporary-watches>
+                <strong>Temporary watches · {{ temporary_watches|length }}</strong>
+                <ul>
+                    {% for device, until in temporary_watches %}
+                    <li><a href="/devices/{{ device.mac_address|urlencode }}#watch-form">{{ device.device_name or device.ssid or device.hostname or device.mac_address }}</a> until {{ until|local_time('minute') }}</li>
+                    {% endfor %}
+                </ul>
+            </div>
+            {% endif %}
             {% if spec.key in warnings %}<p class="warning">{{ warnings[spec.key] }}</p>{% endif %}
             {% if spec.key == 'inbound_activity' %}<p><a href="/network-tools#inbound">View live inbound activity</a></p>{% endif %}
         </div>

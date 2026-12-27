@@ -8,9 +8,9 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from src.events.catalogue import BY_KEY, DAILY_DIGEST, GENERAL, EventSpec
+from src.events.catalogue import BY_KEY, DAILY_DIGEST, GENERAL, LONG_RETURN, EventSpec
 from src.events.catalogue import EVIL_TWIN as _EVIL_TWIN
-from src.models import Device, EventSetting, EventState, Notification
+from src.models import Device, EventSetting, EventState, Notification, PresenceWatch
 from src.notification_channels import HELD_FOR_DIGEST, TOAST, decode_channels
 from src.notifications import NotificationBatch
 from src.presence_calendar import as_naive_utc, as_utc
@@ -88,6 +88,10 @@ def save_general(session: Session, enabled: bool, channels: str, timezone: str |
         for spec in BY_KEY.values():
             if not spec.keeps_memory:
                 forget(session, spec.key)
+        if resolve(session, LONG_RETURN).enabled:
+            from src.events.returns import start_from_now
+
+            start_from_now(session)
 
 
 def save_event(
@@ -110,6 +114,13 @@ def save_event(
         session.add(row)
     if enabled and not current.enabled and not current.spec.keeps_memory:
         forget(session, key)
+    if key == LONG_RETURN:
+        from src.events.returns import start_from_now
+
+        if enabled and not current.enabled:
+            start_from_now(session)
+        if not enabled or not values["follow"]:
+            session.query(PresenceWatch).filter(PresenceWatch.automatic_until.is_not(None)).delete()
     row.enabled, row.options, row.channels = enabled, json.dumps(values), channels
     row.timezone = timezone or row.timezone
     session.flush()

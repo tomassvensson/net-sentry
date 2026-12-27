@@ -293,6 +293,8 @@ def _evaluate_watch(
 def evaluate_notifications(session: Session, now: datetime | None = None) -> list[Notification]:
     """Check the collector and all watches once; return the notifications created."""
     batch = NotificationBatch(session, as_utc(now or datetime.now(UTC)))
+    for expired in session.query(PresenceWatch).filter(PresenceWatch.automatic_until <= as_naive_utc(batch.now)):
+        session.delete(expired)
     runs = session.query(CollectorRun).all()
     running = _collector_status(session, batch, runs)
     if running:
@@ -300,7 +302,12 @@ def evaluate_notifications(session: Session, now: datetime | None = None) -> lis
             [(run.started_at, run.last_heartbeat_at, run.interval_seconds) for run in runs], batch.now
         )
         merged = select(Device.mac_address).where(Device.merged_into.is_not(None))
-        for watch in session.query(PresenceWatch).filter(PresenceWatch.mac_address.not_in(merged)).all():
+        from src.events.store import general_setting
+
+        watches = session.query(PresenceWatch).filter(PresenceWatch.mac_address.not_in(merged))
+        if not general_setting(session)[0]:
+            watches = watches.filter(PresenceWatch.automatic_until.is_(None))
+        for watch in watches.all():
             _evaluate_watch(session, batch, watch, coverage)
         from src.device_groups import evaluate_group  # that module imports this one
 

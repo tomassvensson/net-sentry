@@ -143,7 +143,7 @@ def test_inbound_alert_cooldown_and_pause(world):
 
 
 def test_every_alert_has_a_detector_and_fits_the_columns() -> None:
-    assert set(DETECTORS) == set(catalogue.BY_KEY) and len(catalogue.SPECS) == 24
+    assert set(DETECTORS) == set(catalogue.BY_KEY) and len(catalogue.SPECS) == 25
     assert {spec.group for spec in catalogue.SPECS} == {group for group, _ in catalogue.GROUPS}
     for spec in catalogue.SPECS:
         assert len(spec.kind) <= 30
@@ -1236,3 +1236,92 @@ def test_firewall_digest_across_sources(world, monkeypatch):
     records[:] = [(1.0, "ASUS", "Firewall block", GW, GW)] * 2
     world.cycle(1460, security_tick=True)
     assert world.alerts()[-1] == "Firewall block · ASUS"
+
+
+def test_long_return_only_after_enabling_and_observed_absence(world):
+    world.device(A, device_name="Desk radio")
+    world.device(B)
+    world.seen(A, -50000)
+    world.seen(A, -20160)
+    world.on(catalogue.LONG_RETURN)
+    world.collector(-50000, 0)
+    world.cycle(0)
+    assert not world.alerts()
+    world.seen(A, 0)
+    world.seen(B, 0)
+    world.cycle(0)
+    world.cycle(1)
+    assert world.alerts() == ["Desk radio is back after a long absence"]
+    with get_session(world.engine) as session:
+        assert not session.query(PresenceWatch).count()
+        assert session.query(Notification).one().mac_address == A
+
+
+def test_return_does_not_count_downtime_or_replay_while_paused(world):
+    world.device(A)
+    world.on(catalogue.LONG_RETURN, away_days=1)
+    world.seen(A, -50000)
+    world.seen(A, 0)
+    world.collector(-100, 0)
+    world.cycle(0)
+    with get_session(world.engine) as session:
+        save_general(session, False, "toast", None)
+    world.seen(A, 1500)
+    world.collector(-100, 1500)
+    with get_session(world.engine) as session:
+        save_general(session, True, "toast", None)
+    world.cycle(1500)
+    assert not world.alerts()
+
+
+def test_return_creates_real_expiring_watch_for_matching_devices(world):
+    from src.notifications import evaluate_notifications
+
+    for mac in (A, B, C):
+        world.device(
+            mac, device_name="Desk radio" if mac == A else None, trust_status="server" if mac != C else "not_set"
+        )
+        world.seen(mac, -1440)
+    world.on(catalogue.LONG_RETURN, away_days=1, follow=True, statuses=["server"], macs=[A, C])
+    world.collector(-1440, 0)
+    for mac in (A, B, C):
+        world.seen(mac, 0)
+    world.cycle(0)
+    assert world.alerts() == ["Desk radio is back after a long absence"]
+    with get_session(world.engine) as session:
+        watch = session.query(PresenceWatch).one()
+        assert watch.mac_address == A and watch.automatic_until == naive(at(30 * 1440))
+        assert watch.cooldown_minutes == 0 and watch.notify_leave and watch.notify_arrive
+        assert not evaluate_notifications(session, at(0))
+    world.collector(-1440, 6)
+    with get_session(world.engine) as session:
+        assert [n.kind for n in evaluate_notifications(session, at(6))] == ["left"]
+    world.seen(A, 7)
+    world.collector(-1440, 7)
+    with get_session(world.engine) as session:
+        assert [n.kind for n in evaluate_notifications(session, at(7))] == ["arrived"]
+    world.collector(-1440, 30 * 1440)
+    with get_session(world.engine) as session:
+        assert not evaluate_notifications(session, at(30 * 1440))
+        assert not session.query(PresenceWatch).count()
+
+
+def test_manual_watch_survives_follow_up_and_rule_removal(world):
+    world.on(catalogue.LONG_RETURN, away_days=1, follow=True, follow_days=3, change_minutes=8)
+    for mac in (A, B):
+        world.device(mac)
+        world.seen(mac, -1440)
+        world.seen(mac, 0)
+    world.collector(-1440, 0)
+    with get_session(world.engine) as session:
+        session.add(PresenceWatch(mac_address=B, notify_arrive=True, channels="toast", cooldown_minutes=17))
+    world.cycle(0)
+    with get_session(world.engine) as session:
+        watch = session.query(PresenceWatch).filter_by(mac_address=A).one()
+        assert watch.leave_after_minutes == watch.arrive_after_minutes == 8
+        assert watch.automatic_until == naive(at(3 * 1440))
+    world.off(catalogue.LONG_RETURN)
+    with get_session(world.engine) as session:
+        existing = session.query(PresenceWatch).one()
+        assert existing.mac_address == B and existing.cooldown_minutes == 17
+        assert existing.automatic_until is None

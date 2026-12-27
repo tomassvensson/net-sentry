@@ -7,7 +7,7 @@ from datetime import datetime
 from sqlalchemy import Engine
 
 from src.database import get_session
-from src.events import catalogue, digest, health, internet, lan, nearby, ports, router, security, wifi
+from src.events import catalogue, digest, health, internet, lan, nearby, ports, returns, router, security, wifi
 from src.events.facts import CycleFacts, PortScanObservation
 from src.events.store import Alerting, general_setting, resolve
 from src.models import EventSetting
@@ -51,6 +51,7 @@ DETECTORS: dict[str, Callable[[Alerting, CycleFacts], None]] = {
     catalogue.ROUTER_RESOURCES: router.check_router_resources,
     catalogue.MESH_OFFLINE: router.check_mesh,
     catalogue.GUEST_JOINS: router.check_guests,
+    catalogue.LONG_RETURN: returns.check_returns,
     catalogue.IMPORTANT_OFFLINE: health.check_important_offline,
     catalogue.DAILY_DIGEST: digest.check_digest,
 }

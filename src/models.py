@@ -248,6 +248,8 @@ class PresenceWatch(Base):
     ntfy_topic: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # IANA time zone of the browser that saved the settings; used for times in phone/webhook text.
     timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # A manually saved watch has no expiry.
+    automatic_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Evaluation state.
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     leave_notified: Mapped[bool] = mapped_column(default=False, nullable=False)

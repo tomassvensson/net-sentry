@@ -106,6 +106,18 @@
     });
 
     /** @type {NodeListOf<HTMLElement>} */ (document.querySelectorAll('[data-alert]')).forEach(card => {
+        if (card.dataset.alert === 'long_return') {
+            const follow = /** @type {HTMLInputElement} */ (card.querySelector('[data-option="follow"] input'));
+            const syncFollow = () => {
+                for (const name of ['follow_days', 'change_minutes']) {
+                    const row = card.querySelector('[data-option="' + name + '"]');
+                    if (row instanceof HTMLElement) row.hidden = !follow.checked;
+                }
+            };
+            syncFollow();
+            follow.addEventListener('change', syncFollow);
+            if (location.hash === '#' + card.id) card.querySelector('details')?.setAttribute('open', '');
+        }
         const path = '/events/' + card.dataset.alert;
         const toggle = /** @type {HTMLInputElement} */ (card.querySelector('[data-enabled]'));
         const own = /** @type {HTMLInputElement} */ (card.querySelector('[data-own]'));
@@ -147,6 +159,7 @@
             if (saved) {
                 waitingToSwitchOn = false;
                 if (wanted) savedComplete = true;
+                else card.querySelector('[data-temporary-watches]')?.remove();
                 say(card, wanted ? 'Switched on.' : 'Switched off.', true);
             } else {
                 toggle.checked = !wanted;
@@ -178,6 +191,9 @@
             if (!saved) return;
             savedComplete = complete();
             toggle.checked = saved.enabled;
+            if (!saved.enabled || !card.querySelector('[data-option="follow"] input:checked')) {
+                card.querySelector('[data-temporary-watches]')?.remove();
+            }
             showActive();
             if (switchOn && saved.enabled) {
                 waitingToSwitchOn = false;

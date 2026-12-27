@@ -2851,3 +2851,23 @@ def test_operations_refresh_and_recovery(page: Page, base_url: str):
     refresh.click()
     expect(page.locator("#ops-error")).to_be_hidden()
     expect(page.get_by_label("Auto-refresh every 15s")).not_to_be_checked()
+
+
+@pytest.mark.e2e
+def test_long_absence_alert_settings(page: Page, base_url: str):
+    page.goto(base_url + "/alerts#alert-long_return")
+    card = page.locator("#alert-long_return")
+    days = card.locator('[data-option="follow_days"] input')
+    expect(card.locator('[data-option="away_days"] input')).to_have_value("14")
+    expect(days).to_be_hidden()
+    card.locator('[data-option="follow"] input').check()
+    expect(days).to_be_visible()
+    expect(days).to_have_value("30")
+    days.fill("9")
+    card.get_by_role("switch").click()
+    expect(card.locator(".message")).to_have_text("Switched on.")
+    page.reload()
+    expect(days).to_have_value("9")
+    expect(card.get_by_role("switch")).to_be_checked()
+    card.get_by_role("switch").click()
+    expect(card.locator(".message")).to_have_text("Switched off.")

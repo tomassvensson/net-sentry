@@ -166,7 +166,7 @@ from src.number_format import compact_loss, compact_number
 from src.operations import monitor
 from src.oui_lookup import is_randomized_mac, mac_label
 from src.port_scanner import decode_open_ports
-from src.presence_calendar import as_naive_utc, device_presence
+from src.presence_calendar import as_naive_utc, as_utc, device_presence
 from src.probe_history import history as probe_history
 from src.radio_diagnostics import capture_series
 from src.service_probe import split_services
@@ -1182,6 +1182,7 @@ def _serialize_watch(watch: PresenceWatch | None) -> dict[str, Any] | None:
         return None
     return {
         "mac_address": watch.mac_address,
+        "automatic_until": as_utc(watch.automatic_until).isoformat() if watch.automatic_until else None,
         "notify_leave": watch.notify_leave,
         "leave_after_minutes": watch.leave_after_minutes,
         "notify_arrive": watch.notify_arrive,
@@ -1263,6 +1264,7 @@ def put_device_watch(
     if watch is None:
         watch = PresenceWatch(mac_address=mac_address, suppressed_count=0)
         session.add(watch)
+    watch.automatic_until = None
     watch.notify_leave = notify_leave
     watch.leave_after_minutes = leave_after_minutes
     watch.notify_arrive = notify_arrive
@@ -3184,6 +3186,13 @@ def alerts_page(request: Request, session: DbSession, _user: UiAuthUser = None) 
         name="alerts.html",
         context={
             "general_enabled": enabled,
+            "temporary_watches": (
+                session.query(Device, PresenceWatch.automatic_until)
+                .join(PresenceWatch, PresenceWatch.mac_address == Device.mac_address)
+                .filter(Device.merged_into.is_(None), PresenceWatch.automatic_until > as_naive_utc(datetime.now(UTC)))
+                .order_by(PresenceWatch.automatic_until)
+                .all()
+            ),
             "default_channels": decode_channels(channels),
             "settings": settings,
             "groups": [(title, [s for s in settings if s.spec.group == group]) for group, title in GROUPS],

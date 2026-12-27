@@ -212,6 +212,11 @@
     <div class="card" id="notifications">
         <h2>Notifications {% if watch %}<span class="badge" style="background:#2e7d32;color:#fff;">🔔 on</span>{% endif %}</h2>
         <form id="watch-form" class="watch-form">
+            {% if watch and watch.automatic_until %}
+            <p id="temporary-watch">Watching arrivals and departures until {{ watch.automatic_until|local_time('minute') }} after a long absence. Saving here makes this watch permanent.</p>
+            {% else %}
+            <a href="/alerts#alert-long_return">Set up alerts for devices returning after a long absence</a>
+            {% endif %}
             <div class="watch-row">
                 <label><input type="checkbox" name="notify_leave" {% if not watch or watch.notify_leave %}checked{% endif %}> Notify when it <strong>leaves</strong></label>
                 <label>after not being seen for <input type="number" name="leave_after_minutes" min="1" max="10080" value="{{ watch.leave_after_minutes if watch else 15 }}"> min</label>
