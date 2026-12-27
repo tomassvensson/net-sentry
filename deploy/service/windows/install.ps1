@@ -137,7 +137,7 @@ set NET_SENTRY_PHOTO_DIRECTORY=$data\photos
 set PYTHONUNBUFFERED=1
 set PYTHONIOENCODING=utf-8
 cd /d "$data"
-"$release\.venv\Scripts\net-sentry.exe" --continuous >> "$data\service.log" 2>&1
+"$release\.venv\Scripts\python.exe" -m src.service_log --continuous > "$data\launcher.log" 2>&1
 "@ | Set-Content -Path $launcher -Encoding ASCII
 
 # 4. Scheduled task: start at boot (or logon), restart on failure, no time limit.

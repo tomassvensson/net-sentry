@@ -64,6 +64,18 @@ Stop-ScheduledTask NetSentry; Start-ScheduledTask NetSentry                     
 powershell -ExecutionPolicy Bypass -File deploy\service\windows\uninstall.ps1 [-Purge]
 ```
 
+### Windows log retention
+
+The scheduled task starts `python -m src.service_log --continuous` from the data directory. This entry point
+owns the output file, rotates at 10 MiB by default and keeps `service.log.1` through `service.log.5`
+(newest first). Set `NET_SENTRY_LOG_MIB` (1–1024) and `NET_SENTRY_LOG_BACKUPS` (1–100) in the task
+environment to change those limits. Startup diagnostics go to `launcher.log`, replaced at each launch.
+If rotation fails, close any viewer holding the file open and check **Operations** for log errors.
+
+For an existing installation, stop the task, archive its old log privately and update the launcher.
+Redirect launcher output to `launcher.log` so Windows can rename `service.log` during rotation.
+Keep existing configuration, data paths and credential handling intact.
+
 ## Developing while the service runs
 
 - **Web UI:** use different ports. The service uses 8100, development uses 8000 and the synthetic
