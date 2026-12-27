@@ -18,7 +18,9 @@ from sqlalchemy.orm import Session
 
 from src.config import AppConfig
 from src.database import get_session
+from src.link_quality import save_quality
 from src.models import ConnectivityPeriod
+from src.network_latency import ping_latency
 from src.operations import monitor
 
 logger = logging.getLogger(__name__)
@@ -83,18 +85,20 @@ class _PendingChecks:
     """Retain up to ten minutes of checks across temporary database failures."""
 
     def __init__(self) -> None:
-        self.rows: deque[tuple[datetime, Readings]] = deque(maxlen=600 // INTERVAL)
+        self.rows: deque[tuple[datetime, Readings, Readings | None]] = deque(maxlen=600 // INTERVAL)
 
-    def save(self, engine: Engine, at: datetime, readings: Readings) -> None:
+    def save(self, engine: Engine, at: datetime, readings: Readings, ping: Readings | None = None) -> None:
         if len(self.rows) == self.rows.maxlen:
             monitor.add("dropped")
             logger.warning("Connectivity backlog full, dropping the oldest check.")
-        self.rows.append((at, readings))
+        self.rows.append((at, readings, ping))
         monitor.queue("connectivity", len(self.rows), self.rows[0][0])
         try:
             with monitor.track("connectivity"), get_session(engine) as session:
-                for when, sample in self.rows:
+                for when, sample, echoes in self.rows:
                     record(session, when, sample)
+                    if echoes is not None:
+                        save_quality(session, when, sample, echoes)
         except OperationalError:
             logger.warning("Database unavailable, retaining %d connectivity checks for retry.", len(self.rows))
             return
@@ -104,13 +108,15 @@ class _PendingChecks:
 
 def _run(engine: Engine, addresses: dict[str, tuple[str, int]], stop: threading.Event) -> None:
     pending = _PendingChecks()
-    with ThreadPoolExecutor(max_workers=len(addresses), thread_name_prefix="connectivity") as pool:
+    with ThreadPoolExecutor(max_workers=2 * len(addresses), thread_name_prefix="connectivity") as pool:
         while not stop.is_set():
             start = time.monotonic()
             at = datetime.now(UTC).replace(tzinfo=None)
             try:
+                jobs = {name: pool.submit(ping_latency, host) for name, (host, _) in addresses.items()}
                 readings = dict(zip(addresses, pool.map(check, addresses.values()), strict=True))
-                pending.save(engine, at, readings)
+                echoes = {key: result.rtt_ms for key, job in jobs.items() if (result := job.result()).attempted}
+                pending.save(engine, at, readings, echoes)
             except Exception:
                 logger.exception("Could not save independent connectivity checks")
             stop.wait(max(0, INTERVAL - (time.monotonic() - start)))

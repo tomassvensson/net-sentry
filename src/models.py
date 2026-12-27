@@ -328,6 +328,15 @@ class EventState(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class LinkQuality(Base):
+    """One connectivity check or a compact UTC hour of counts and latency distributions."""
+
+    __tablename__ = "link_quality"
+    at: Mapped[datetime] = mapped_column(DateTime, primary_key=True)
+    hourly: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+
+
 class ConnectivityPeriod(Base):
     """Consecutive checks with the same reachable destinations."""
 

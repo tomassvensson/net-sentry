@@ -268,6 +268,7 @@ def test_window_migration_preserves_both_observations_and_counts(disk_db):
         # disk_db uses today's metadata. Reproduce the pre-046 schema for this upgrade.
         conn.exec_driver_sql("ALTER TABLE scan_samples DROP COLUMN operations")
         conn.exec_driver_sql("ALTER TABLE presence_watches DROP COLUMN automatic_until")
+        conn.exec_driver_sql("DROP TABLE link_quality")
         command.stamp(config, "044_syslog")
     with get_session(engine) as session:
         for first, last in [(late, early), (early, late), (early, early)]:
