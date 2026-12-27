@@ -99,6 +99,17 @@ Open [Network Tools](http://localhost:8000/network-tools) on the collector. The 
 
 A failed HTTPS verification stops the web request. Net Sentry may still display details from the unverified certificate. One reported error does not mean all other checks passed.
 
+**Post-quantum readiness.** Choose **Check certificate & PQC** in Network Tools, or run the filtered batch. Read the leaf public key, its issuer’s signature and the TLS key exchange separately. For example, a classical EC certificate can appear alongside a hybrid exchange. Trust and expiry remain separate checks.
+
+| Label | Meaning |
+| --- | --- |
+| Green · Post-quantum | Recognized [ML-DSA](https://www.rfc-editor.org/rfc/rfc9881.html), [SLH-DSA](https://www.rfc-editor.org/rfc/rfc9909.html) or standalone [ML-KEM](https://csrc.nist.gov/pubs/fips/203/final) component |
+| Blue · Hybrid | A recognized [TLS group](https://www.iana.org/assignments/tls-parameters/tls-parameters.xhtml#tls-parameters-8) that combines classical key exchange with ML-KEM |
+| Amber · Classical | A component such as RSA, ECDSA or X25519 to include in a migration inventory |
+| Gray · Unknown | Missing evidence, an unsupported runtime or an identifier outside the recognized set |
+
+This is one connection from the collector. The client’s TLS library affects the result. A classical exchange does not rule out hybrid support for other clients. The cipher suite alone cannot identify the TLS 1.3 exchange. The check does not grade the full certificate chain or guarantee future security. If trust fails, the certificate details come from a separate unverified read and may differ from the original connection.
+
 **Protect Net Sentry itself.** Keep the dashboard on loopback for local use. For remote administration, follow the [authenticated Caddy HTTPS setup](docs/production-readiness.md). Restrict access to the database and backups, which can contain device names, network addresses and presence history. The optional [Android update feed](android/README.md) serves the APK and checksum over plain HTTP on the LAN. Use it only on a trusted network and keep the original signing key private.
 
 ### What the collector can see
@@ -131,6 +142,7 @@ Net Sentry does not block attacks, inspect login credentials or establish whethe
 | **Device table filters** | Search and filter the table (tags, type, category, last seen, ports, address, notifications); save filters by name and pick one to open the table with |
 | **Bluetooth look-alikes** | Records with the same name and vendor, chains of rotating addresses with their signal, and merging them into one device; advertised services and message types kept |
 | **Device groups** | Rules such as "none of our phones is here" over several devices, with notifications and Home Assistant sensors ([setup](docs/home-assistant.md)) |
+| **Operations** | Collector freshness, pending writes, retries, alert delivery, slow scan phases and a rolling two-day comparison |
 | **Statistics** | Devices around over time, weekly heatmaps, signal vs ping, loss and connection speed, devices per signal strength, worst connections, Wi-Fi roaming, busiest devices and scanner health |
 | **Bulk actions** | Select devices in the table to hide them until they appear again, delete them with their history, or scan ports or Bluetooth info together |
 | **Ping history** | Ping time and packet loss over time on each device's page |
@@ -421,6 +433,51 @@ Net Sentry exposes Prometheus metrics at `/metrics`, including:
 - `net_sentry_scan_duration_seconds` — scan latency histogram
 
 See `src/metrics.py` for the full list.
+
+### Monitoring the collector
+
+Open **Operations** (`/operations`) to check whether the collector and background tasks are keeping up.
+The page refreshes every 15 seconds while visible. `/api/v1/operations` returns the same report as JSON
+under the dashboard's access controls. The health endpoint alone cannot confirm that writes are progressing.
+
+- The live view covers this process since startup. It shows the last successful operation, failure count,
+  queued items and oldest waiting item where applicable. When the API and collector run separately, use
+  recorded cycles for collector history. External delivery counts individual channel outcomes. A quiet
+  receiver or a channel with nothing to send can stay idle.
+- The collector records timings and cumulative counters with each completed scan. They follow the existing
+  90-day scan history retention. The report compares the last 24 hours with the preceding 24 hours.
+  It includes the number of successful background operations during the longest measured scan. A measured
+  span of 24 hours can include downtime. Check the cycle count and gaps too.
+- Counter changes are attributed to the next recorded cycle. A restart can lose increments after the final
+  recorded sample. Lock errors count SQLite busy/locked exceptions. A gap means **more than 25 seconds**
+  between consecutive recorded connectivity checks. A failed reachability check still counts as a sample.
+  Old scans contribute durations but have no phase timings or counters.
+
+Before upgrading, stop the collector and back up the database, including any SQLite WAL data, and the
+current release. Migration 045 corrects reversed visibility window endpoints. Migration 046 adds nullable
+measurements to scan history. Keep database and service log backups private.
+
+### Collector logs and recovery
+
+A one-off scan prints the device table. Continuous scans show it in an interactive terminal and omit it when
+output goes to a service log. JSON logging uses UTC and omits the table in both modes. Keep old logs private
+because earlier versions printed device names and addresses on every scan.
+
+The [Windows service](deploy/service/README.md) rotates `service.log` at 10 MiB and retains five archives
+by default. Older launchers that redirect directly to that file need updating to use `python -m src.service_log`.
+
+The collector commits sightings before waiting for device identification, port results or discovery webhooks.
+If the database temporarily refuses a write, the connectivity monitor keeps up to 60 samples in memory and
+retries them in timestamp order. Restarting the process discards any samples still waiting to be saved.
+
+The automatic two-week absence warning fires once per absence per collector run. Set `alert.repeat_unseen: true`
+in the alert section to repeat it after each cooldown. Individual disappearance rules and dashboard alerts
+have their own settings.
+
+The inventory gauges exclude merged aliases. Visible devices have a sighting within `scan.gap_seconds`.
+New-device counters count inserted records, including new randomized addresses, so they cannot count distinct
+physical devices. Scanner errors count each failed scanner once per completed cycle, including failures reported
+without throwing an exception. Router failures share the label `Router` to keep configured names out of metrics.
 
 ### Grafana
 
@@ -742,6 +799,21 @@ Web request errors include the local date/time, the operation, HTTP method and A
 
 Open a device to review [presence evidence, Bluetooth privacy and battery tracking](docs/device-identification.md#battery-history).
 
+**Known device returns after a long absence** is off by default. In Alerts, open its
+options to set the minimum days away and optionally restrict it by tag or MAC address.
+Both filters apply when supplied. An existing sighting and a new visibility window are
+required. Collector downtime does not count and enabling does not replay earlier returns.
+
+For optional follow-up, choose how many days to watch each returning device (default 30)
+and the absence threshold (default 5 minutes). A temporary watch uses the rule's channels
+and has no cooldown. It ends automatically. On the device page you can stop it or save
+it as a permanent watch. Existing arrival watches handle the return themselves. Manual
+watches are never overwritten. Disabling follow-up or the rule ends its temporary watches.
+
+Bluetooth details label the Google Fast Pair service and distinguish a three-byte model ID
+advertisement from a company identifier. Net Sentry does not store the raw payload or
+infer battery charge, ownership or product model from the company ID.
+
 **Preview frequency** on an alert uses the last 24 hours, 7 days or 30 days.
 Scanner failures, possible evil twins, internet outages, DSL sync and quality,
 router changes and resource alerts run against retained observations with your
@@ -757,12 +829,13 @@ The **Alerts** page (button above the device table) has a switch for each event,
 |---|---|---|
 | New open port | a scan finds a port that was not open before; risky ports get high priority | `port_scan.enabled` for automatic rescans, otherwise manual scans |
 | Unknown device joins the LAN | an unrecognised MAC is new in ARP, IPv6 neighbour, mDNS or SSDP results, or returns | LAN scanners |
-| Possible ARP spoofing | the gateway MAC changes, or two MACs claim one IP at once or alternately | `scan.arp_enabled` |
+| Possible ARP spoofing | changed gateway, duplicate or alternating IPv4 claims, or gratuitous ARP bursts | `scan.arp_enabled` |
 | Possible evil twin | your SSID comes from an unknown BSSID, or with weaker encryption | Wi-Fi scanning |
 | Suspicious device visible | a device with a matching tag becomes visible | tags set in the table |
 | Unknown nearby device lingers | a recently discovered nearby device stays or keeps returning | Windows nearby discovery |
 | Nearby device leaves | discovery misses a device for the chosen time | Windows nearby discovery |
 | Scanner keeps failing | an enabled scanner fails several times in a row or goes silent | – |
+| Internet quality degraded | sustained ping loss, average latency or jitter per destination | Independent checks |
 | Ping loss or latency jumps | the router or a watched device gets much worse than its usual | `scan.network_ping_enabled` |
 | Internet down and back | the router has no internet connection or does not answer; "back" gives the duration | FRITZ!Box |
 | DSL resync or lower rate | the line syncs again, or slower than usual | FRITZ!Box with DSL |
@@ -774,10 +847,42 @@ The **Alerts** page (button above the device table) has a switch for each event,
 | Router restarted or updated | uptime drops or the firmware changes | FRITZ!Box |
 | Mesh repeater offline | a mesh slave has no connected link | FRITZ!Box mesh |
 | Device joins the guest network | a guest host becomes active | FRITZ!Box |
+| Known device returns after a long absence | a previously seen device returns after 14 days of observed absence by default | visibility and collector history |
 | Server, NAS or printer offline | a device with that tag or category is missed | LAN scanners |
 | Daily digest | low-priority alerts arrive as one message a day | – |
 
 Alerts are evaluated by the collector after each scan and delivered by the web server, so both must run. While **New open port** is on and automatic port scanning is enabled, devices are scanned again every 24 hours (configurable); such a rescan keeps ports it does not probe and changes nothing if no port answers. The FRITZ!Box is asked once per scan, and only what the enabled alerts need (see docs/routers.md for access). After a refused login it is left alone for 30 minutes. A failed alert push is retried for 10 minutes. These alerts are hints: ARP spoofing can look like a replaced router, and an evil twin that copies BSSID and encryption exactly is not detectable this way.
+
+### Internet quality and adapters
+
+Open **Internet → Internet quality** for TCP failure rates, ICMP echo loss, round-trip times and jitter over the last hour, day, week, month or a custom range of up to 90 days. The local adapter list includes active addresses, MACs and link speeds where available. Wi-Fi history resolves MAC aliases from recorded mesh identities per router. Unknown access points do not count as roaming.
+
+With independent connectivity checks enabled, every 10 seconds the collector also sends one IPv4 ping to each configured check destination (first router if its URL uses an IPv4 address, Cloudflare, Google and Quad9). Missing commands and unsupported addresses are excluded. Echo filtering can look like packet loss. A TCP failure can reflect an unavailable service. A working router with all external checks failing suggests an upstream issue but cannot identify its cause.
+
+The collector keeps detailed measurements for seven days and hourly counts and latency distributions through 90 days. Historical TCP periods before this upgrade are apportioned across time buckets. Unobserved gaps are excluded. P95 uses nearest rank. Jitter averages the absolute difference between consecutive successful pings, excluding missed checks and gaps. **Alerts → Internet quality degraded** is opt-in. It checks each destination during discovery, using a five-minute window by default. Thresholds, cooldown, router inclusion and recovery notifications are configurable.
+
+### ARP ownership history
+
+Enable **Possible ARP spoofing** in Alerts. **Security → ARP history** shows the last 500
+ownership records, including the first observation, changes, stale entries and announcements.
+Resetting this rule's memory clears that history. Each discovery cycle can take one six-second
+sample of up to 4,096 ARP frames across Windows adapters with IPv4 gateways (the default interface on other systems). This needs packet capture access
+(Npcap on Windows). No packet bodies are saved. The table check still runs when sampling fails.
+Packets outside this window or outside the collector's view can be missed.
+
+A gratuitous ARP announcement or broadcast reply can be legitimate. Five announcements
+from one MAC for one IP in a sample trigger a warning by default. Windows cache entries are
+unconfirmed, and explicitly stale Linux entries cannot replace a gateway. A direct reply proves
+a claim was observed, not who sent it. Critical, suspicious and informational findings cap the
+configured phone priority at 5, 3 and 1. Recent router reboot or outage evidence can lower the
+severity of a matching AiMesh takeover. Mesh identities come from the configured router's
+port inventory during the previous day. They are never automatically trusted.
+
+To restrict allowed gateway owners, copy the interface and gateway from history and enter
+one verified mapping per line, for example `eth0@192.0.2.1=02:00:00:00:00:01`.
+On Windows copy the adapter GUID and IPv4 subnet from the history. This survives DHCP changes within that subnet. Legacy IP-based entries still match their original IP only. Review trust after adapter or network changes.
+Networks using the same interface identifier and gateway IP share a scope. A MAC address
+can be imitated. Verify mappings independently before adding them.
 
 ### Internet history
 
