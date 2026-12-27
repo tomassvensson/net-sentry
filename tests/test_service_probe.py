@@ -177,6 +177,24 @@ def tls_context(tmp_path: Path) -> ssl.SSLContext:
     return context
 
 
+def test_certificate_check_observes_negotiated_group(serve, tls_context, tmp_path, monkeypatch) -> None:
+    from src import network_tools
+
+    tls_context.set_ecdh_curve("prime256v1")
+    port = serve(lambda conn: None, tls_context)
+    trusted = ssl.create_default_context(cafile=str(tmp_path / "cert.pem"))
+    monkeypatch.setattr(network_tools, "_web_target", lambda *_: ("127.0.0.1", {port}))
+    monkeypatch.setattr(network_tools, "_HTTPS", {port})
+    monkeypatch.setattr(ssl, "create_default_context", lambda: trusted)
+    result = network_tools._certificate_check(None, str(port))
+    assert result["state"] == "good"
+    pq = result["post_quantum"]
+    assert pq["key"] == {"kind": "classical", "algorithm": "EC"}
+    assert pq["signature"]["kind"] == "classical"
+    if hasattr(trusted, "_msg_callback"):
+        assert pq["exchange"] == {"kind": "classical", "algorithm": "P-256"}
+
+
 def test_untrusted_certificate_gets_no_application_request(serve, tls_context) -> None:
     received = []
     port = serve(lambda conn: received.append(conn.recv(1024)), tls_context)

@@ -90,7 +90,7 @@
             <div role="status"></div>
             {% endif %}
             {% for port in item.certificates %}
-            <button type="button" data-check="certificate" data-id="{{ item.id }}" data-port="{{ port }}">Check certificate · {{ port }}</button>
+            <button type="button" data-check="certificate" data-id="{{ item.id }}" data-port="{{ port }}">Check certificate &amp; PQC · {{ port }}</button>
             <div role="status"></div>
             {% endfor %}
             {% for port in item.web %}
@@ -100,6 +100,14 @@
         </article>
         {% endmacro %}
         <p>Checks run only when clicked on the collector computer. Certificate checks use the saved private IP and system trust store. A certificate issued for a hostname may fail an IP check.</p>
+        <details id="pq-help">
+            <summary>How to read post-quantum cryptography (PQC) results</summary>
+            <p><strong class="tone-ok">Post-quantum</strong> identifies a recognized ML-DSA or SLH-DSA certificate algorithm, or ML-KEM key exchange.
+            <strong class="tone-info">Hybrid</strong> combines ML-KEM with a classical exchange.
+            <strong class="tone-review">Classical</strong> marks an algorithm to plan to replace for quantum resistance.
+            <strong class="tone-muted">Unknown</strong> means the algorithm was unavailable or unrecognized.</p>
+            <p>A trusted certificate can still use classical algorithms. Results cover the leaf certificate and this collector’s connection only. They do not assess the full chain, other clients or every mode the server supports.</p>
+        </details>
         {% for item in routers %}
         <details class="router">
             <summary><strong>{{ item.label }}</strong> · {{ item.ip or item.mac }}
@@ -234,21 +242,59 @@
         el('watch').onclick = () => activity('watch');
         el('stopwatch').onclick = () => activity('stopwatch');
         activity('activity');
+        function showPostQuantum(output, data) {
+            const panel=document.createElement('div');
+            panel.className='pq-report';
+            const title=document.createElement('strong');
+            title.textContent='Post-quantum readiness';
+            panel.append(title);
+            const labels=new Map([
+                ['classical',['Classical','tone-review']], ['hybrid',['Hybrid','tone-info']],
+                ['pqc',['Post-quantum','tone-ok']], ['unknown',['Unknown','tone-muted']]
+            ]);
+            for(const [key,name] of [['key','Certificate key'],['signature','Issuer signature'],['exchange','Key exchange']]){
+                const item=data.post_quantum[key];
+                const [label,tone]=labels.get(item?.kind) || labels.get('unknown');
+                const row=document.createElement('div');
+                const status=document.createElement('strong');
+                status.className=tone;
+                status.textContent=label;
+                const algorithm=document.createElement('code');
+                algorithm.textContent=item?.algorithm || 'Unavailable';
+                row.append(name,status,algorithm);
+                panel.append(row);
+            }
+            const note=document.createElement('small');
+            note.textContent=data.state==='good'
+                ? (data.cipher?'Cipher suite · '+data.cipher+' · ':'')+'Leaf certificate and this connection only.'
+                : data.state==='warn'?'Unverified. Certificate details come from a separate read. Any exchange shown was observed before verification failed.'
+                :'No verified connection. No conclusion about server support.';
+            const help=document.createElement('a');
+            help.href='#pq-help';
+            help.textContent='What do these labels mean?';
+            help.onclick=()=>{el('pq-help').open=true;};
+            note.append(' ',help);
+            panel.append(note);
+            output.append(panel);
+        }
         async function perform(button) {
                 const output = button.nextElementSibling;
                 button.disabled = true;
+                output.className = 'unknown';
                 output.textContent = 'Checking…';
                 try {
                     const data = await requestCheck({tool:button.dataset.check, device:button.dataset.id, host:button.dataset.port || ''});
                     output.className = data.state;
                     output.textContent = data.text;
+                    if(data.post_quantum) showPostQuantum(output,data);
+                    return data;
                 } catch (error) {
-                    output.className = 'unknown';
+                    output.className = 'risk';
                     output.textContent = error.message;
+                    return {state:'risk',text:error.message};
                 } finally {
                     button.disabled = false;
                 }
-                return output;
         }
         document.querySelectorAll('[data-check]').forEach(button => {
             button.onclick = () => perform(button);
@@ -286,10 +332,11 @@
             el('cancel-checks').hidden = false;
             el('cancel-checks').disabled = false;
             let done = 0;
-            function report(device, text, state) {
+            function report(device, text, state, result=null) {
                 const line = document.createElement('li');
                 line.className = state;
                 line.textContent = device.dataset.identity + ' — ' + text;
+                if(result?.post_quantum) showPostQuantum(line,result);
                 reports.append(line);
             }
             try {
@@ -300,7 +347,7 @@
                     if (cancelled) break;
                     el('progress').textContent = 'Running check ' + (done+1) + ' of ' + checks.length;
                     const output = await perform(button);
-                    report(button.closest('details'),button.textContent + ' — ' + output.textContent,output.className);
+                    report(button.closest('details'),button.textContent+' — '+output.text,output.state,output);
                     done++;
                     if (done < checks.length) await new Promise(resolve => setTimeout(resolve,900));
                 }

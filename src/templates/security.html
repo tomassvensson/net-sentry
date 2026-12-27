@@ -63,7 +63,7 @@ summary { cursor:pointer }
 </section>
 <section class="rules"><h2>Protection rules</h2>
 {% if not active %}<p>General alerts are disabled.</p>{% endif %}
-{% for rule in rules %}<div class="rule"><small>{{ 'On' if rule.enabled else 'Off' }}</small> · <a href="/alerts#alert-{{ rule.spec.key }}">{{ rule.spec.title }}</a></div>{% endfor %}
+{% for rule in rules %}<div class="rule"><small class="{{ 'tone-ok' if rule.enabled else 'tone-muted' }}">{{ 'On' if rule.enabled else 'Off' }}</small> · <a href="/alerts#alert-{{ rule.spec.key }}">{{ rule.spec.title }}</a></div>{% endfor %}
 </section>
 </div>
 <section id="syslog"><h2>Live syslog</h2>

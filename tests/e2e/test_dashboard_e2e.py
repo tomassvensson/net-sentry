@@ -2605,7 +2605,7 @@ def test_network_tools_reviews(page: Page, base_url: str):
                     device_type="network",
                     device_name=f"Demo printer {i}",
                     ip_address=f"192.168.123.{30 + i}",
-                    open_ports="80/http",
+                    open_ports="80/http,443/https",
                 )
             )
         session.flush()
@@ -2616,20 +2616,46 @@ def test_network_tools_reviews(page: Page, base_url: str):
             f"**/network-tool?tool=*&device={target}&host=*",
             lambda r: r.fulfill(json={"state": "good", "text": "Demo result"}),
         )
+        page.route(
+            f"**/network-tool?tool=certificate&device={target}&host=443",
+            lambda r: r.fulfill(
+                json={
+                    "state": "good",
+                    "text": "TLSv1.3 · trusted",
+                    "cipher": "TLS_AES_256_GCM_SHA384",
+                    "post_quantum": {
+                        "key": {"kind": "classical", "algorithm": "EC"},
+                        "signature": {"kind": "pqc", "algorithm": "ML-DSA-65"},
+                        "exchange": {"kind": "hybrid", "algorithm": "X25519MLKEM768"},
+                    },
+                }
+            ),
+        )
         page.goto(base_url + "/network-tools#device-review")
         query = page.locator("#review-filter")
         query.fill("80")
-        expect(page.locator("#all-checks")).to_contain_text("4 matching")
+        expect(page.locator("#all-checks")).to_contain_text("8 matching")
         query.fill("no such device")
         expect(page.locator("#all-checks")).to_be_disabled()
         query.fill("Demo printer 0")
-        expect(page.locator("#all-checks")).to_contain_text("2 matching")
+        expect(page.locator("#all-checks")).to_contain_text("4 matching")
         page.locator("#all-checks").click()
-        expect(page.locator("#progress")).to_contain_text("Finished · 2/2")
-        expect(page.locator("#reports li")).to_have_count(2)
+        expect(page.locator("#progress")).to_contain_text("Finished · 4/4", timeout=12000)
+        expect(page.locator("#reports li")).to_have_count(4)
         expect(page.locator("#reports")).not_to_contain_text("Demo printer 1")
         expect(page.locator("#reports li").last).to_contain_text("Demo result")
         expect(query).to_be_enabled()
+        expect(page.locator("#reports .pq-report .tone-info")).to_have_text("Hybrid")
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.locator("#device-review details[data-identity]:visible summary").click()
+        page.locator('#device-review [data-check="certificate"]:visible').click()
+        panel = page.locator("article .pq-report:visible")
+        expect(panel.locator(".tone-review")).to_have_text("Classical")
+        expect(panel.locator(".tone-ok")).to_have_text("Post-quantum")
+        expect(panel).to_contain_text("X25519MLKEM768")
+        assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        panel.scroll_into_view_if_needed()
     finally:
         with get_session(_engine) as session:
             session.query(Device).filter(Device.mac_address.in_(addresses)).delete()

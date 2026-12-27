@@ -1,5 +1,6 @@
 /* Net Sentry shared surfaces, controls and dense telemetry. */
 html[data-theme] {
+    --info:#90caff;
     color-scheme: dark;
     --bg:#0e1925; --surface:#152536; --primary:#21364a; --text:#edf5fa;
     --text-dim:#adbed0; --border:#32475b; --control:#516b83;
@@ -10,11 +11,33 @@ html[data-theme] {
     --font:system-ui,"Segoe UI",sans-serif;
 }
 html[data-theme=light] {
+    --info:#1757a0;
     color-scheme:light;
     --bg:#f4f7fa; --surface:#fff; --primary:#e9eff5; --text:#152a40;
     --text-dim:#506378; --border:#d4dfe8; --control:#a8bac9;
     --action:#006c61; --on-action:#fff; --selected:#dff3ef;
     --success:#136440; --warning:#875000; --danger:#af292a; --focus:#175bc3;
+}
+body .tone-ok { color:var(--success) }
+body .tone-info,.firewall-block td:nth-child(3) { color:var(--info) }
+body .tone-review,.login-failure td:nth-child(3) { color:var(--warning) }
+body .tone-danger,.security-warning td:nth-child(3) { color:var(--danger); font-weight:650 }
+body .tone-muted { color:var(--text-dim) }
+.page-security .rule small { opacity:1; font-weight:600 }
+.page-network-tools .pq-report {
+    margin:.5rem 0 1rem; padding:.75rem; background:var(--surface);
+    color:var(--text); border-left:3px solid var(--control); font-size:.9rem;
+    container-type:inline-size
+}
+.pq-report > div {
+    display:grid; grid-template-columns:10rem 9rem minmax(0,1fr);
+    align-items:baseline; gap:.3rem; padding:.32rem 0; border-bottom:1px solid var(--border)
+}
+.pq-report code { font-size:.87rem; overflow-wrap:anywhere }
+.pq-report small { display:block; margin-top:.5rem }
+@container (max-width:31rem) {
+    .pq-report > div { grid-template-columns:1fr auto }
+    .pq-report code { grid-column:1/-1 }
 }
 html[data-theme] body {
     --dim:var(--text-dim); --card:var(--surface); --accent:var(--action);

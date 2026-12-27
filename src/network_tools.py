@@ -8,6 +8,7 @@ import socket
 import ssl
 import subprocess
 from collections import Counter
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
@@ -16,7 +17,7 @@ from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from src import firmware
+from src import firmware, tls_posture
 from src.models import AccessPointSample, Device
 from src.network_latency import ping_latency
 from src.platform_utils import console_encoding
@@ -103,7 +104,7 @@ def _web_target(dev: Device | None, port: int) -> tuple[str, set[int]]:
     return address, ports
 
 
-def _leaf_details(address: str, port: int) -> str:
+def _leaf_details(address: str, port: int, readings: dict[str, tls_posture.Reading] | None = None) -> str:
     """Display untrusted metadata only. Never use these names as network destinations."""
     from cryptography import x509
     from cryptography.x509.oid import NameOID
@@ -111,6 +112,8 @@ def _leaf_details(address: str, port: int) -> str:
     try:
         pem = ssl.get_server_certificate((address, port), timeout=3)
         cert = x509.load_pem_x509_certificate(pem.encode())
+        if readings is not None:
+            readings.update(tls_posture.certificate_readings(cert))
         issuer = cert.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)
         try:
             san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
@@ -167,27 +170,51 @@ def _headers_check(dev: Device | None, selection: str) -> dict[str, str]:
         connection.close()
 
 
-def _certificate_check(dev: Device | None, selection: str) -> dict[str, str]:
+def _certificate_check(dev: Device | None, selection: str) -> dict[str, Any]:
+    from cryptography import x509
+
     if selection not in {str(p) for p in _HTTPS}:
         raise HTTPException(400, "Choose a listed HTTPS port")
     port = int(selection)
     address, _ = _web_target(dev, port)
     context = ssl.create_default_context()
     context.minimum_version = ssl.TLSVersion.TLSv1_2
+    observer = tls_posture.ExchangeObserver()
+    observer.attach(context)
+    readings = {key: tls_posture.reading() for key in ("key", "signature", "exchange")}
     try:
         with (
             socket.create_connection((address, port), timeout=3) as sock,
             context.wrap_socket(sock, server_hostname=address) as tls,
         ):
             expires = (tls.getpeercert() or {}).get("notAfter", "unknown")
-            return {"state": "good", "text": f"{tls.version()} - trusted for {address}, expiry {expires}"}
+            cipher = tls.cipher()
+            suite = cipher[0] if cipher and isinstance(cipher[0], str) else ""
+            readings["exchange"] = tls_posture.exchange(observer.group, suite)
+            der = tls.getpeercert(binary_form=True)
+            if isinstance(der, bytes):
+                with suppress(ValueError):
+                    readings.update(tls_posture.certificate_readings(x509.load_der_x509_certificate(der)))
+            return {
+                "state": "good",
+                "text": f"{tls.version()} - trusted for {address}, expiry {expires}",
+                "cipher": suite,
+                "post_quantum": readings,
+            }
     except ssl.SSLCertVerificationError as exc:
+        readings["exchange"] = tls_posture.exchange(observer.group)
+        details = _leaf_details(address, port, readings)
         return {
+            "post_quantum": readings,
             "state": "warn",
-            "text": f"Certificate not verified for {address} - {exc.verify_message}" + _leaf_details(address, port),
+            "text": f"Certificate not verified for {address} - {exc.verify_message}" + details,
         }
     except OSError:
-        return {"state": "unknown", "text": "No verified TLS connection. Check reachability and service type."}
+        return {
+            "state": "unknown",
+            "post_quantum": readings,
+            "text": "No verified TLS connection. Check reachability and service type.",
+        }
 
 
 def _redirect_check(dev: Device | None) -> dict[str, str]:
