@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Operations — Net Sentry</title>
+    <link rel="icon" type="image/svg+xml" href="/static/radar.svg">
+    {% include "page_assets.html" %}
+    {% include "nearby_styles.html" %}
+    <script src="/static/js/operations.js" defer></script>
+    <style>{{ static_text('css/design.css') }}
+    {{ static_text('css/operations.css') }}</style>
+</head>
+<body class="page-operations">
+{% include "navigation.html" %}
+{% include "demo_banner.html" %}
+<header>
+    <h1>Operations</h1>
+    <a href="/statistics#scanner">Scanner statistics</a>
+    <a href="/api/v1/operations" download="operations.json">Download JSON</a>
+    <button class="theme-toggle" data-theme-toggle type="button">🌓</button>
+</header>
+<main>
+    <div class="ops-toolbar">
+        <h2>Collector health</h2>
+        <label><input id="ops-auto" type="checkbox" checked> Auto-refresh every 15s</label>
+        <button id="ops-refresh" type="button" class="btn">Refresh</button>
+    </div>
+    <p id="ops-error" role="alert" class="tone-danger" hidden></p>
+    {% include "operations_body.html" %}
+</main>
+</body>
+</html>

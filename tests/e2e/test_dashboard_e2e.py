@@ -2557,7 +2557,22 @@ def test_shared_navigation_and_live_logs(page: Page, base_url: str):
     expect(page.locator("#log-count")).to_contain_text("matching")
     page.get_by_role("button", name="Menu", exact=True).click()
     nav = page.get_by_role("navigation", name="Main navigation")
-    expect(nav.get_by_role("link")).to_have_count(10)
+    destinations = [
+        "/",
+        "/radio",
+        "/nearby",
+        "/internet",
+        "/statistics",
+        "/operations",
+        "/alerts",
+        "/groups",
+        "/security",
+        "/network-tools",
+        "/android",
+    ]
+    expect(nav.get_by_role("link")).to_have_count(len(destinations))
+    for destination in destinations:
+        expect(nav.locator(f'a[href="{destination}"]')).to_be_visible()
     nav.get_by_role("link", name="Network tools").click()
     expect(page.get_by_role("columnheader", name="Source IP")).to_be_visible()
     page.set_viewport_size({"width": 1600, "height": 900})
@@ -2816,3 +2831,23 @@ def test_retry_estimates(page: Page, base_url: str):
     expect(page.locator("#pause")).to_be_checked()
     expect(page.locator("#log-rows tr")).to_have_count(5)
     expect(page.locator("#capacity")).to_have_text("20000")
+
+
+@pytest.mark.e2e
+def test_operations_refresh_and_recovery(page: Page, base_url: str):
+    page.goto(base_url)
+    page.get_by_role("link", name="Operations", exact=True).click()
+    expect(page.get_by_role("heading", name="Collector health")).to_be_visible()
+    page.get_by_label("Auto-refresh every 15s").uncheck()
+    page.set_viewport_size({"width": 360, "height": 780})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    refresh = page.get_by_role("button", name="Refresh", exact=True)
+    pattern = "**/operations?partial=1"
+    page.route(pattern, lambda route: route.fulfill(status=503))
+    refresh.click()
+    expect(page.locator("#ops-error")).to_contain_text("503")
+    expect(page.get_by_text("Device sightings", exact=True)).to_be_visible()
+    page.unroute(pattern)
+    refresh.click()
+    expect(page.locator("#ops-error")).to_be_hidden()
+    expect(page.get_by_label("Auto-refresh every 15s")).not_to_be_checked()

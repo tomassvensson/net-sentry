@@ -1,0 +1,97 @@
+{% macro seconds(value) -%}
+    {% if value is none %}—{% elif value < 0.01 %}&lt;0.01s{% else %}{{ "%.2f"|format(value) }}s{% endif %}
+{%- endmacro %}
+{% set history = ops.history %}
+<div id="operations-report">
+    <div class="ops-summary">
+        <div>Dashboard updated<strong>{{ ops.updated }}</strong></div>
+        <div>Last recorded cycle<strong class="{{ 'tone-review' if ops.stale else '' }}">{{ ops.cycle_age }}{% if ops.stale %} · overdue{% endif %}</strong></div>
+        <div>Current phase<strong>{{ ops.active or ("Between cycles" if history and history.last_cycle and not ops.stale else "No active cycle") }}{% if ops.active %} · {{ ops.elapsed }}s{% endif %}</strong></div>
+        <div>Queued items<strong class="{{ 'tone-review' if ops.pending else '' }}">{{ ops.pending }}</strong></div>
+        <div>Database lock errors<strong class="{{ 'tone-review' if ops.locks else '' }}">{{ ops.locks }}</strong></div>
+    </div>
+    {% if history is none %}
+        <p class="tone-danger">Database history is unavailable. Live counters are still shown.</p>
+    {% elif not history.last_cycle %}
+        <p class="tone-review">No measured cycle in the past 48 hours. Check that the collector is running with timing enabled.</p>
+    {% endif %}
+    {% if ops.dropped or ops.log_errors %}
+        <p class="tone-danger">Dropped connectivity checks · {{ ops.dropped }} &nbsp; Log write or rotation errors · {{ ops.log_errors }}</p>
+    {% endif %}
+    <p class="tone-muted">Live counters cover the last {{ ops.uptime }} in this process. Success and queue ages are relative to the update time.</p>
+    <table class="ops-streams" aria-label="Live collector activity">
+        <thead><tr><th scope="col">Activity</th><th scope="col">Status</th><th scope="col">Last success</th><th scope="col">Failures</th><th scope="col">Queued</th><th scope="col">Oldest waiting</th></tr></thead>
+        <tbody>
+        {% for stream in ops.streams %}
+            <tr>
+                <th scope="row">{{ stream.name }}</th>
+                <td class="tone-{{ stream.tone }}">{{ stream.status }}</td>
+                <td data-field="Last success">{{ stream.success_age }}</td>
+                <td data-field="Failures" class="{{ 'tone-review' if stream.failures else '' }}">{{ stream.failures }}</td>
+                <td data-field="Queued">{{ stream.pending if stream.pending is not none else "—" }}</td>
+                <td data-field="Oldest waiting">{{ stream.waiting }}</td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% if history %}
+        <div class="ops-compare">
+            <section>
+                <h2>Daily comparison</h2>
+                <p class="tone-muted">{% if history.day_recorded %}Measurements span at least 24 hours.{% else %}Measured span · {{ history.span_hours }}h of 24h.{% endif %} A dash means no measurement.</p>
+                <table aria-label="Rolling 24-hour comparison">
+                    <thead><tr><th scope="col">Metric</th><th scope="col">Last 24h</th><th scope="col">Prior 24h</th></tr></thead>
+                    <tbody>
+                    {% for key, label in [
+                        ("cycles","Stored cycles"), ("measured","Cycles with counters"), ("median","Median duration"),
+                        ("p95","95th percentile"), ("maximum","Longest cycle"), ("locks_per_100","Lock errors / 100 measured cycles"),
+                        ("gaps","Check gaps over 25s"), ("dropped","Dropped checks"), ("syslog_flushes","Syslog saves"),
+                        ("syslog_rows","Syslog rows saved"), ("log_bytes","Log output (MiB)"), ("log_errors","Log errors")
+                    ] %}
+                        <tr>
+                            <th scope="row">{{ label }}</th>
+                            {% for period in (history.today, history.previous) %}
+                                {% set value = period[key] %}
+                                <td>{% if value is none %}—{% elif key in ("median","p95","maximum") %}{{ seconds(value) }}{% elif key == "log_bytes" %}{{ "%.3f"|format(value/1048576) }}{% else %}{{ value }}{% endif %}</td>
+                            {% endfor %}
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+                <p class="tone-muted">Gaps count breaks between internet checks, including restarts. An unsuccessful check still counts as a measurement.</p>
+                {% if history.workers %}
+                    <h3>During the longest measured cycle · {{ seconds(history.longest_measured) }}</h3>
+                    <p class="tone-muted">Successful background operations during this scan. Idle or disabled tasks can show zero.</p>
+                    <dl class="ops-workers">
+                        {% for name, count in history.workers.items() %}
+                            <div><dt>{{ name }}</dt><dd>{{ count }}</dd></div>
+                        {% endfor %}
+                    </dl>
+                {% endif %}
+            </section>
+            <section>
+                <h2>Time by phase</h2>
+                {% if history.phases %}
+                    <p class="tone-muted">Last 24h · Sorted by average time. The final column shows the longest measured cycle.</p>
+                    <table aria-label="Phase durations">
+                        <thead><tr><th scope="col">Phase</th><th scope="col">Average</th><th scope="col">Latest</th><th scope="col">Longest<br>cycle</th></tr></thead>
+                        <tbody>
+                        {% for phase in history.phases %}
+                            <tr>
+                                <th scope="row">{{ phase.name }}
+                                    <progress aria-hidden="true" max="{{ history.phases[0].mean or 1 }}" value="{{ phase.mean }}"></progress>
+                                </th>
+                                <td>{{ seconds(phase.mean) }}</td>
+                                <td>{{ seconds(phase.latest) }}</td>
+                                <td>{{ seconds(phase.slowest) }}</td>
+                            </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                {% else %}
+                    <p class="tone-muted">Phase times appear here after the first measured cycle completes.</p>
+                {% endif %}
+            </section>
+        </div>
+    {% endif %}
+</div>

@@ -63,7 +63,16 @@ from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response as StarletteResponse
 from starlette.types import ASGIApp
 
-from src import android_share, device_groups, device_settings, filter_routes, history_routes, network_tools
+from src import (
+    android_share,
+    device_groups,
+    device_settings,
+    filter_routes,
+    history_routes,
+    network_tools,
+    operations_routes,
+    security_routes,
+)
 from src.auth import (
     ACCESS_COOKIE_NAME,
     authenticate_user,
@@ -154,11 +163,12 @@ from src.notifications import (
     serialize_notification,
 )
 from src.number_format import compact_loss, compact_number
+from src.operations import monitor
 from src.oui_lookup import is_randomized_mac, mac_label
 from src.port_scanner import decode_open_ports
 from src.presence_calendar import as_naive_utc, device_presence
 from src.probe_history import history as probe_history
-from src.radio_diagnostics import capture_series, import_radar_events
+from src.radio_diagnostics import capture_series
 from src.service_probe import split_services
 from src.tracing import instrument_fastapi
 from src.udp_scanner import decode_udp_ports
@@ -557,7 +567,8 @@ async def _notification_task() -> None:
 
     while True:
         try:
-            await asyncio.to_thread(_evaluate_notifications_once)
+            with monitor.track("notifications"):
+                await asyncio.to_thread(_evaluate_notifications_once)
         except Exception:
             logger.warning("Notification check failed.", exc_info=True)
         await asyncio.sleep(EVALUATE_INTERVAL_SECONDS)
@@ -578,7 +589,7 @@ async def _retention_task() -> None:
                 continue
             retention_days = cfg.database.retention_days
             if retention_days > 0:
-                deleted = purge_old_windows(_engine, retention_days)
+                deleted = await asyncio.to_thread(purge_old_windows, _engine, retention_days)
                 logger.info("Retention job: purged %d windows (retention=%d days)", deleted, retention_days)
         except Exception:
             logger.exception("Retention task encountered an error")
@@ -616,6 +627,7 @@ def configure_app(config: Any) -> None:
     _allowed_hosts = list(config.api.allowed_hosts)
     _PHOTOS_DIR = Path(config.api.photo_directory).expanduser().resolve()
     _runtime_config = config
+    app.state.runtime_config = config
     _app_configured = True
     instrument_fastapi(app, enabled=config.tracing.enabled)
     logger.info("CORS origins: %s", _cors_origins)
@@ -1832,7 +1844,7 @@ def _detect_image_extension(header: bytes) -> str | None:
     },
 )
 @limiter.limit("20/minute")
-async def upload_device_photo(
+def upload_device_photo(
     request: Request,
     mac_address: str,
     photo: Annotated[UploadFile, File()],
@@ -1857,7 +1869,7 @@ async def upload_device_photo(
     if device is None:
         raise HTTPException(status_code=404, detail=_DEVICE_NOT_FOUND)
 
-    first_chunk = await photo.read(65536)
+    first_chunk = photo.file.read(65536)
     suffix = _detect_image_extension(first_chunk)
     if suffix is None:
         raise HTTPException(status_code=415, detail="Uploaded content is not a supported JPEG, PNG, GIF, or WebP image")
@@ -1868,33 +1880,44 @@ async def upload_device_photo(
     if supplied_suffix and supplied_suffix != suffix:
         raise HTTPException(status_code=415, detail="Filename extension does not match the uploaded image content")
 
-    _PHOTOS_DIR.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240  # one cheap call; the upload itself streams
+    _PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
     safe_filename = f"{uuid.uuid4()}{suffix}"
     dest = _PHOTOS_DIR / safe_filename
 
-    bytes_written = len(first_chunk)
-    if bytes_written > _MAX_PHOTO_BYTES:
-        raise HTTPException(status_code=413, detail="Photo exceeds 10 MB limit")
-    with dest.open("wb") as out_file:
-        out_file.write(first_chunk)
-        while chunk := await photo.read(65536):
-            bytes_written += len(chunk)
-            if bytes_written > _MAX_PHOTO_BYTES:
-                dest.unlink(missing_ok=True)
-                raise HTTPException(status_code=413, detail="Photo exceeds 10 MB limit")
-            out_file.write(chunk)
-
-    # Remove old photo if it exists
-    if device.photo_path:
-        old_file = (_PHOTOS_DIR / Path(device.photo_path).name).resolve()
-        if old_file.exists() and old_file.is_relative_to(_PHOTOS_DIR):
-            old_file.unlink(missing_ok=True)
-
+    previous = device.photo_path
     relative_url = f"/media/photos/{safe_filename}"
-    device.photo_path = relative_url
-    device.keep_activity_time()
-    session.commit()
+    committed = False
+    created = False
+    try:
+        with dest.open("xb") as out_file:
+            created = True
+            bytes_written = 0
+            chunk = first_chunk
+            while chunk:
+                bytes_written += len(chunk)
+                if bytes_written > _MAX_PHOTO_BYTES:
+                    raise HTTPException(status_code=413, detail="Photo exceeds 10 MB limit")
+                out_file.write(chunk)
+                chunk = photo.file.read(65536)
+        device.photo_path = relative_url
+        device.keep_activity_time()
+        session.commit()
+        committed = True
+    finally:
+        # Windows requires the handle to be closed before unlinking.
+        if created and not committed:
+            _remove_photo(dest)
+
+    if previous and re.fullmatch(r"/media/photos/[0-9a-fA-F-]{36}\.(?:jpg|png|gif|webp)", previous):
+        _remove_photo(_PHOTOS_DIR / Path(previous).name)
     return {"photo_url": relative_url}
+
+
+def _remove_photo(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        logger.warning("Could not remove a superseded or incomplete device photo.")
 
 
 @app.get("/media/photos/{filename}", response_class=FileResponse)
@@ -3226,6 +3249,16 @@ def internet_page(request: Request, session: DbSession, _user: UiAuthUser = None
     )
 
 
+@app.get("/operations", response_class=HTMLResponse)
+def operations_page(request: Request, _user: UiAuthUser = None, partial: bool = False) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request=request,
+        name="operations_body.html" if partial else "operations.html",
+        context={"ops": operations_routes.report(request)},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.get("/statistics", response_class=HTMLResponse)
 def statistics_page(request: Request, _user: UiAuthUser = None) -> HTMLResponse:
     """Charts across all devices: presence, connection quality, Wi-Fi roaming, traffic and the scanner."""
@@ -3287,62 +3320,10 @@ def security_page(request: Request, session: DbSession, _user: UiAuthUser) -> HT
     return templates.TemplateResponse(request=request, name="security.html", context=dashboard(session))
 
 
-@v1.get("/security/syslog")
-def security_syslog(
-    request: Request, _user: AuthUser = None, after: Annotated[str, Query(max_length=32)] = ""
-) -> StarletteResponse:
-    import gzip
-
-    from src.security_feed import updates
-
-    rows, capacity, resumed = updates(after)
-    headers = {
-        "Cache-Control": "no-store",
-        "Vary": "Accept-Encoding",
-        "X-Syslog-Capacity": str(capacity),
-        "X-Syslog-Resumed": "1" if resumed else "0",
-    }
-    body = json.dumps(rows, separators=(",", ":")).encode()
-    if len(body) > 4096 and "gzip" in request.headers.get("accept-encoding", "").lower().replace(" ", "").split(","):
-        body = gzip.compress(body, compresslevel=1)
-        headers["Content-Encoding"] = "gzip"
-    return StarletteResponse(body, media_type="application/json", headers=headers)
-
-
-@v1.post("/security/import")
-@limiter.limit("5/minute")
-def import_security(
-    request: Request,
-    session: DbSession,
-    log_text: Annotated[str, Form(max_length=200000)],
-    source: Annotated[str, Form(max_length=32)],
-    _user: AuthUser = None,
-) -> dict[str, int]:
-    from src.events.security import import_log
-
-    if source not in ("AiProtection", "ASUS", "Synology") or len(log_text.splitlines()) > 2000:
-        raise HTTPException(422, "Choose a supported source and up to 2,000 lines")
-    return {"imported": import_log(session, source, log_text, datetime.now(UTC))}
-
-
-@v1.post("/radio/events/import")
-@limiter.limit("5/minute")
-def import_radio_log(
-    request: Request,
-    session: DbSession,
-    log_text: Annotated[str, Form(max_length=200000)],
-    source: Annotated[str, Form(max_length=64)] = "Router log",
-    _user: AuthUser = None,
-) -> dict[str, int]:
-    """Import only explicit radar-detection messages from a pasted router log."""
-    if len(log_text.splitlines()) > 5000:
-        raise HTTPException(status_code=422, detail="Use at most 5,000 log lines per import")
-    imported = import_radar_events(session, log_text, source.strip() or "Router log")
-    return {"imported": imported}
-
-
 # Register all v1 routes with the app
 v1.include_router(device_settings.router)
 v1.include_router(history_routes.router)
 v1.include_router(filter_routes.router)
+v1.include_router(security_routes.router)
+v1.include_router(operations_routes.router)
 app.include_router(v1)
