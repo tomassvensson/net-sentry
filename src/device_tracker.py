@@ -134,43 +134,47 @@ def update_visibility(
         reconnected) and previous_last_seen is the last_seen of the most recent
         prior window (only set when is_new_window=True, None otherwise).
     """
-    cutoff = scan_time - timedelta(seconds=gap_seconds)
+    if scan_time.tzinfo is not None:
+        scan_time = as_utc(scan_time)
+    gap = timedelta(seconds=gap_seconds)
 
     # A merged record that is seen by itself again must not stay hidden.
     merged = session.query(Device).filter(Device.mac_address == mac_address, Device.merged_into.is_not(None)).first()
     if merged is not None:
         merged.merged_into = None
 
-    # Find the most recent open window for this device
+    # Background radio writes may arrive ahead of the older, slower scan cycle.
+    # Check both ends of the interval so an old sample cannot join a distant future window.
+    windows = session.query(VisibilityWindow).filter(VisibilityWindow.mac_address == mac_address)
     window = (
-        session.query(VisibilityWindow)
-        .filter(
-            VisibilityWindow.mac_address == mac_address,
-            VisibilityWindow.last_seen >= cutoff,
+        windows.filter(
+            VisibilityWindow.last_seen >= scan_time - gap,
+            VisibilityWindow.first_seen <= scan_time + gap,
         )
-        .order_by(VisibilityWindow.last_seen.desc())
+        .order_by(VisibilityWindow.last_seen.desc(), VisibilityWindow.id.desc())
         .first()
     )
-
     if window is not None:
-        # Extend existing window
-        window.last_seen = scan_time
+        if as_utc(scan_time) < as_utc(window.first_seen):
+            window.first_seen = scan_time
+        latest = as_utc(scan_time) >= as_utc(window.last_seen)
+        if latest:
+            window.last_seen = scan_time
         window.scan_count += 1
         if signal_dbm is not None:
-            window.signal_strength_dbm = signal_dbm
+            if latest or window.signal_strength_dbm is None:
+                window.signal_strength_dbm = signal_dbm
             if window.min_signal_dbm is None or signal_dbm < window.min_signal_dbm:
                 window.min_signal_dbm = signal_dbm
             if window.max_signal_dbm is None or signal_dbm > window.max_signal_dbm:
                 window.max_signal_dbm = signal_dbm
         return window, False, None
-    # Find the most recent prior window to determine how long the device was absent
-    prior_window = (
-        session.query(VisibilityWindow)
-        .filter(VisibilityWindow.mac_address == mac_address)
-        .order_by(VisibilityWindow.last_seen.desc())
-        .first()
+
+    prior_window = windows.order_by(VisibilityWindow.last_seen.desc()).first()
+    # Backfills are not a new return to the network.
+    previous_last_seen = (
+        prior_window.last_seen if prior_window and as_utc(prior_window.last_seen) < as_utc(scan_time) else None
     )
-    previous_last_seen = prior_window.last_seen if prior_window is not None else None
 
     # Create new visibility window
     new_window = VisibilityWindow(
@@ -271,10 +275,10 @@ def track_bluetooth_scan(
     # address continues.
     present = {bt_device.mac_address for bt_device in bt_devices}
     for bt_device in bt_devices:
-        known = session.query(Device.id).filter_by(mac_address=bt_device.mac_address).first() is not None
         device = upsert_bluetooth_device(session, bt_device)
         if device is None:
             continue
+        known = device not in session.new
         if merge is not None and merge.enabled:
             device = _follow_address(session, device, bt_device, known, present, merge)
         window, is_new, previous_last_seen = update_visibility(
@@ -345,24 +349,10 @@ def get_all_devices_with_latest_window(
     Returns:
         List of (Device, VisibilityWindow or None) tuples.
     """
-    devices = (
-        session.query(Device)
-        .filter(Device.merged_into.is_(None))
-        .order_by(Device.device_type, Device.mac_address)
-        .all()
-    )
-    results: list[tuple[Device, VisibilityWindow | None]] = []
+    from src.device_query import devices_with_latest
 
-    for device in devices:
-        window = (
-            session.query(VisibilityWindow)
-            .filter_by(mac_address=device.mac_address)
-            .order_by(VisibilityWindow.last_seen.desc())
-            .first()
-        )
-        results.append((device, window))
-
-    return results
+    query, _ = devices_with_latest(session)
+    return [(device, window) for device, window in query.order_by(Device.device_type, Device.mac_address)]
 
 
 def _bulk_upsert_portable(session: Session, rows: list[dict[str, Any]]) -> None:

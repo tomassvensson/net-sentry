@@ -153,13 +153,19 @@ def purge(session: Session, days: int, now: datetime) -> None:
 
 
 def record_scan(
-    session: Session, at: datetime, duration: float, counts: dict[str, int], failures: dict[str, str]
+    session: Session,
+    at: datetime,
+    duration: float,
+    counts: dict[str, int],
+    failures: dict[str, str],
+    operations: dict[str, object] | None = None,
 ) -> None:
     """Keep one scan cycle for the scanner health charts."""
     session.add(
         ScanSample(
             at=as_naive_utc(as_utc(at)),
             duration_seconds=round(duration, 2),
+            operations=operations,
             wifi=counts.get("wifi", 0),
             bluetooth=counts.get("bluetooth", 0),
             network=counts.get("network", 0),
