@@ -9,12 +9,17 @@ preventing log spam when a device flaps on/off.
 """
 
 import logging
+import threading
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.config import AlertConfig, AlertRule
 from src.http_json import is_http_url, post_json, url_scheme
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +103,31 @@ class WebhookDispatcher:
         return {"text": message}
 
 
+class PendingDiscoveries:
+    """One transaction's new devices. Deliver after commit, outside the storage lock."""
+
+    def __init__(self, alerts: "AlertManager") -> None:
+        self._alerts = alerts
+        self._pending: list[Callable[[], None]] = []
+
+    def on_new_device(
+        self,
+        mac_address: str,
+        device_type: str,
+        vendor: str | None = None,
+        device_name: str | None = None,
+        is_whitelisted: bool = False,
+    ) -> None:
+        self._pending.append(
+            partial(self._alerts.on_new_device, mac_address, device_type, vendor, device_name, is_whitelisted)
+        )
+
+    def deliver(self) -> None:
+        for notify in self._pending:
+            notify()
+        self._pending.clear()
+
+
 class AlertManager:
     """Manages alerts for new device discoveries."""
 
@@ -110,12 +140,23 @@ class AlertManager:
         self._config = config
         self._rules: list[AlertRule] = list(config.rules)
         self._alert_count = 0
+        self._cooldown_lock = threading.Lock()
+        self._unseen: set[str] = set()
+        self._log = _alert_logger
         # MAC address -> timestamp of last alert for deduplication
         self._last_alerted: dict[str, datetime] = {}
         self._webhook = WebhookDispatcher(config.webhook_url, config.webhook_format) if config.webhook_url else None
 
         if config.log_file:
             self._setup_file_handler(config.log_file)
+
+    def close(self) -> None:
+        """Release only this collector's private alert file."""
+        if self._log is not _alert_logger:
+            for handler in self._log.handlers[:]:
+                self._log.removeHandler(handler)
+                handler.close()
+            self._log = _alert_logger
 
     def _setup_file_handler(self, log_file: str) -> None:
         """Set up a file handler for alert logging.
@@ -128,8 +169,10 @@ class AlertManager:
             path.parent.mkdir(parents=True, exist_ok=True)
             handler = logging.FileHandler(str(path), encoding="utf-8")
             handler.setFormatter(logging.Formatter("%(asctime)s [ALERT] %(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
-            _alert_logger.addHandler(handler)
-            _alert_logger.setLevel(logging.INFO)
+            # A global handler would duplicate output on restart and write into other collectors' files.
+            self._log = logging.Logger(_alert_logger.name, logging.INFO)
+            self._log.parent = _alert_logger
+            self._log.addHandler(handler)
             logger.info("Alert log file: %s", log_file)
         except OSError:
             logger.exception("Failed to set up alert log file: %s", log_file)
@@ -159,11 +202,9 @@ class AlertManager:
 
         now_dt = datetime.now(UTC)
 
-        if self._is_in_cooldown(mac_address, now_dt):
+        if not self._claim(mac_address, now_dt):
             return
 
-        self._last_alerted[mac_address] = now_dt
-        self._alert_count += 1
         now = now_dt.strftime("%Y-%m-%d %H:%M:%S UTC")
 
         status = "TRUSTED" if is_whitelisted else "UNKNOWN"
@@ -205,11 +246,9 @@ class AlertManager:
 
         now_dt = datetime.now(UTC)
         cooldown_key = f"returning:{mac_address}"
-        if self._is_in_cooldown(cooldown_key, now_dt):
+        if not self._claim(cooldown_key, now_dt):
             return
 
-        self._last_alerted[cooldown_key] = now_dt
-        self._alert_count += 1
         status = "trusted" if is_whitelisted else "unknown"
         logger.warning(
             "Returning %s device (%s) reappeared after %.1f day(s) absent.",
@@ -217,11 +256,20 @@ class AlertManager:
             status,
             days_absent,
         )
-        _alert_logger.info(
+        self._log.info(
             "[RETURNING] %s device reappeared after %.1f day(s) absent",
             device_type,
             days_absent,
         )
+
+    def _claim(self, key: str, now_dt: datetime) -> bool:
+        """Reserve an alert across collector and radio threads. Never lock during delivery."""
+        with self._cooldown_lock:
+            if self._is_in_cooldown(key, now_dt):
+                return False
+            self._last_alerted[key] = now_dt
+            self._alert_count += 1
+            return True
 
     def _is_in_cooldown(self, key: str, now_dt: datetime) -> bool:
         """Return True if ``key`` was alerted within the cooldown window."""
@@ -245,7 +293,7 @@ class AlertManager:
                 logger.info("New trusted %s device detected.", device_type)
             else:
                 logger.warning("New unknown %s device detected.", device_type)
-        _alert_logger.info(message)
+        self._log.info(message)
         if self._webhook:
             self._webhook.dispatch(message)
 
@@ -273,10 +321,8 @@ class AlertManager:
         if not in_window:
             return
         rule_key = f"time_window:{mac_address}:{s}-{e}"
-        if self._is_in_cooldown(rule_key, now_dt):
+        if not self._claim(rule_key, now_dt):
             return
-        self._last_alerted[rule_key] = now_dt
-        self._alert_count += 1
         rule_number = self._rules.index(rule) + 1
         logger.warning(
             "Rule #%d: new %s device detected at hour %02d:xx",
@@ -284,7 +330,7 @@ class AlertManager:
             device_type,
             now_hour,
         )
-        _alert_logger.info("[RULE #%d] New %s device at %02d:xx", rule_number, device_type, now_hour)
+        self._log.info("[RULE #%d] New %s device at %02d:xx", rule_number, device_type, now_hour)
 
     def check_disappearance(self, last_seen_by_mac: dict[str, datetime]) -> None:
         """Check disappearance rules and fire alerts as needed.
@@ -292,6 +338,8 @@ class AlertManager:
         Args:
             last_seen_by_mac: Mapping of MAC address to the datetime it was last seen.
         """
+        if not self._config.enabled:
+            return
         now_dt = datetime.now(UTC)
         for rule in self._rules:
             if rule.rule_type != "disappearance" or not rule.mac_address:
@@ -312,10 +360,8 @@ class AlertManager:
         if elapsed_minutes < rule.threshold_minutes:
             return
         rule_key = f"disappearance:{rule.mac_address}"
-        if self._is_in_cooldown(rule_key, now_dt):
+        if not self._claim(rule_key, now_dt):
             return
-        self._last_alerted[rule_key] = now_dt
-        self._alert_count += 1
         self._fire_disappearance_alert(rule, elapsed_minutes)
 
     @staticmethod
@@ -332,7 +378,7 @@ class AlertManager:
         rule_number = self._rules.index(rule) + 1
         if elapsed_minutes == float("inf"):
             logger.warning("Rule #%d: configured device has never been seen", rule_number)
-            _alert_logger.info("[RULE #%d] Configured device never seen", rule_number)
+            self._log.info("[RULE #%d] Configured device never seen", rule_number)
         else:
             logger.warning(
                 "Rule #%d: configured device absent for %.1f min (threshold: %d min)",
@@ -340,7 +386,7 @@ class AlertManager:
                 elapsed_minutes,
                 rule.threshold_minutes,
             )
-            _alert_logger.info(
+            self._log.info(
                 "[RULE #%d] Configured device absent %.1f min",
                 rule_number,
                 elapsed_minutes,
@@ -356,41 +402,41 @@ class AlertManager:
             return
 
         now_dt = datetime.now(UTC)
-        two_weeks_seconds = 14 * 24 * 60 * 60
-
+        # The input is a complete snapshot. Forget recovered, merged and removed devices.
+        absent: set[str] = set()
         for mac_address, last_seen, device_type, device_name in all_devices:
-            if last_seen is None:
-                elapsed_seconds = float("inf")
-                elapsed_str = "never"
-            else:
+            if last_seen is not None:
                 if last_seen.tzinfo is None:
                     last_seen = last_seen.replace(tzinfo=UTC)
-                elapsed_seconds = int((now_dt - last_seen).total_seconds())
-                elapsed_str = f"{elapsed_seconds / 86400:.1f} days"
-
-            if elapsed_seconds <= two_weeks_seconds:
-                continue
-
-            alert_key = f"unseen:{mac_address}"
-            last_alerted = self._last_alerted.get(alert_key)
-            if last_alerted is not None and (now_dt - last_alerted).total_seconds() < self._config.cooldown_seconds:
-                continue
-
-            self._last_alerted[alert_key] = now_dt
-            self._alert_count += 1
-
-            device_label = device_name or mac_address
-            if elapsed_seconds == float("inf"):
-                message = f"Device {device_label} ({device_type}) has never been seen in the network"
-                logger.warning(message)
-                _alert_logger.info("[UNSEEN] %s", message)
+                seconds = int((now_dt - last_seen).total_seconds())
+                if seconds <= 14 * 86400:
+                    continue
+                reason = f"has not been seen for {seconds / 86400:.1f} days"
             else:
-                message = f"Device {device_label} ({device_type}) has not been seen for {elapsed_str}"
-                logger.warning(message)
-                _alert_logger.info("[UNSEEN] %s", message)
-
+                reason = "has never been seen in the network"
+            if mac_address in absent:
+                continue
+            absent.add(mac_address)
+            if mac_address in self._unseen and not self._config.repeat_unseen:
+                continue
+            key = f"unseen:{mac_address}"
+            if not self._claim(key, now_dt):
+                absent.discard(mac_address)
+                continue
+            # As for new devices, keep names and addresses out of both local logs.
+            self._log.warning("[UNSEEN] Device (%s) %s", device_type, reason)
             if self._webhook:
+                message = f"Device {device_name or mac_address} ({device_type}) {reason}"
                 self._webhook.dispatch(message, mac_address=mac_address, device_type=device_type)
+
+        self._unseen = absent
+        # Randomized addresses would otherwise accumulate for the lifetime of the service.
+        with self._cooldown_lock:
+            self._last_alerted = {
+                key: at
+                for key, at in self._last_alerted.items()
+                if (now_dt - at).total_seconds() < self._config.cooldown_seconds
+            }
 
     @property
     def alert_count(self) -> int:

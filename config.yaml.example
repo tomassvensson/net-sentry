@@ -93,7 +93,8 @@ alert:
   #   time_window   — fire if a new device is discovered during the given hour window
   #
   # NOTE: Net Sentry also automatically alerts for devices not seen in 2 weeks or never seen.
-  # This check runs during each scan cycle and respects the cooldown_seconds setting.
+  # Once per absence per collector run. Set true to repeat after every cooldown.
+  repeat_unseen: false
   rules: []
   # - rule_type: disappearance
   #   mac_address: "AA:BB:CC:DD:EE:FF"

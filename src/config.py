@@ -201,6 +201,7 @@ class AlertConfig:
     webhook_format: str = "slack"
     # Warn when a device reappears after being absent for at least this many days (0 = disabled)
     warn_returning_after_days: int = 14
+    repeat_unseen: bool = False
 
 
 @dataclass
@@ -525,6 +526,7 @@ def _parse_alert_section(al: dict[str, Any], default: AlertConfig) -> AlertConfi
         rules=_parse_alert_rules(al.get("rules", [])),
         webhook_url=al.get("webhook_url", default.webhook_url),
         webhook_format=al.get("webhook_format", default.webhook_format),
+        repeat_unseen=al.get("repeat_unseen", default.repeat_unseen),
         warn_returning_after_days=al.get("warn_returning_after_days", default.warn_returning_after_days),
     )
 
