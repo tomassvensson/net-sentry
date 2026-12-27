@@ -26,13 +26,45 @@
         const part = document.cookie.split('; ').find(item => item.startsWith('csrftoken='));
         return part ? decodeURIComponent(part.substring(10)) : '';
     }
-    /** @param {string} ids  comma-separated notification ids, or 'all' */
-    async function markRead(ids) {
+    const failure = el('div', 'ns-toast ns-collector_offline');
+    failure.setAttribute('role', 'alert');
+    let revision = 0;
+    let saving = false;
+    /** @param {string} [key]  Omit for all notifications through the newest one shown. */
+    async function dismiss(key) {
+        if (saving || !rendered.size) return;
+        const entry = key === undefined ? undefined : rendered.get(key);
+        if (key !== undefined && !entry) return;
         const body = new FormData();
-        body.append('ids', ids);
+        body.append('ids', entry ? entry.ids.join(',') : 'all');
+        if (!entry) body.append('through_id', String(Math.max(...Array.from(rendered.values()).flatMap(item => item.ids))));
+        saving = true;
+        revision++;
+        failure.remove();
+        container.querySelectorAll('button').forEach(button => { button.disabled = true; });
         try {
-            await fetch('/api/v1/notifications/read', {method: 'POST', body, credentials: 'same-origin', headers: {'X-CSRFToken': csrf()}});
-        } catch (error) { console.error(error); }
+            const response = await fetch('/api/v1/notifications/read', {
+                method: 'POST', body, credentials: 'same-origin', headers: {'X-CSRFToken': csrf()},
+                signal: AbortSignal.timeout(12000),
+            });
+            if (!response.ok || typeof (await response.json()).marked !== 'number') throw new Error('HTTP ' + response.status);
+            if (entry && key !== undefined) {
+                entry.element.remove();
+                rendered.delete(key);
+            } else {
+                rendered.forEach(item => item.element.remove());
+                rendered.clear();
+                overflow = 0;
+            }
+            updateDismissAll();
+        } catch (error) {
+            failure.textContent = new Date().toLocaleTimeString() + ' · Could not dismiss notifications. Try again. ' + String(error);
+            container.prepend(failure);
+            container.scrollTop = 0;
+        } finally {
+            saving = false;
+            container.querySelectorAll('button').forEach(button => { button.disabled = false; });
+        }
     }
     const fmt = /** @param {Date} date */ date => window.NetSentryTime ? window.NetSentryTime.format(date, 'weekday') : date.toISOString();
     const localiseText = /** @param {string} text */ text => window.NetSentryTime ? window.NetSentryTime.localiseText(text) : String(text);
@@ -70,7 +102,7 @@
         close.type = 'button';
         close.title = items.length > 1 ? 'Dismiss these ' + items.length + ' notifications' : 'Dismiss notification';
         close.setAttribute('aria-label', close.title);
-        close.addEventListener('click', () => dismiss(key));
+        close.addEventListener('click', () => run(dismiss(key)));
         const title = el('div', 'ns-title');
         title.append(deviceLink(latest, latest.title));
         head.append(title, close);
@@ -91,26 +123,12 @@
         }
         return toast;
     }
-    /** @param {string} batchId */
-    function dismiss(batchId) {
-        const entry = rendered.get(batchId);
-        if (!entry) return;
-        entry.element.remove();
-        rendered.delete(batchId);
-        run(markRead(entry.ids.join(',')));
-        updateDismissAll();
-    }
     function updateDismissAll() {
         if (dismissAll) dismissAll.textContent = 'Dismiss all' + (overflow ? ' (' + overflow + ' older not shown)' : '');
         if ((rendered.size > 1 || overflow) && !dismissAll) {
             dismissAll = (el('button', 'ns-all', 'Dismiss all' + (overflow ? ' (' + overflow + ' older not shown)' : '')));
             dismissAll.type = 'button';
-            dismissAll.addEventListener('click', () => {
-                rendered.forEach(entry => entry.element.remove());
-                rendered.clear();
-                run(markRead('all'));
-                updateDismissAll();
-            });
+            dismissAll.addEventListener('click', () => run(dismiss()));
             container.prepend(dismissAll);
         } else if (rendered.size <= 1 && !overflow && dismissAll) {
             dismissAll.remove();
@@ -118,12 +136,15 @@
         }
     }
     async function poll() {
+        if (saving) return;
+        const request = ++revision;
         /** @type {{notifications: Notice[], unread: number}} */
         let body;
         try {
             const response = await fetch('/api/v1/notifications?unread=true&limit=' + FETCH_LIMIT, {credentials: 'same-origin'});
             if (!response.ok) return;
             body = await response.json();
+            if (request !== revision) return;
         } catch (_) { return; }
         /** @type {Map<string, Notice[]>} */
         const groups = new Map();
@@ -146,6 +167,7 @@
             if (existing) existing.element.replaceWith(toast); else container.append(toast);
             rendered.set(key, {element: toast, ids});
         });
+        if (!rendered.size) failure.remove();
         overflow = body.unread > body.notifications.length ? body.unread - body.notifications.length : 0;
         updateDismissAll();
     }

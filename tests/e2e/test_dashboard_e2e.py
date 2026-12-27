@@ -872,6 +872,28 @@ def test_notification_toasts_group_per_device_expand_and_dismiss(page: Page, bas
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+def test_dismissal_failure_and_late_alert(page: Page, base_url: str) -> None:
+    _seed_notifications([(None, "collector_online", "Started"), ("02:E2:E0:00:00:05", "left", "Laptop left")])
+    page.clock.install()
+    page.goto(base_url)
+    toasts = page.locator(".ns-toast")
+    expect(toasts).to_have_count(2)
+    dismiss = page.get_by_role("button", name="Dismiss all", exact=True)
+    page.route("**/api/v1/notifications/read", lambda route: route.fulfill(status=503), times=1)
+    dismiss.click()
+    expect(page.get_by_text("Could not dismiss notifications.", exact=False)).to_be_visible()
+    expect(page.locator(".ns-title")).to_have_count(2)
+    _seed_notifications([(None, "alert_network_security", "New alert")], replace=False)
+    dismiss.click()
+    expect(toasts).to_have_count(0)
+    page.reload()
+    expect(toasts).to_have_count(1)
+    expect(toasts).to_contain_text("New alert")
+    _seed_notifications([])
+
+
+@pytest.mark.e2e
+@pytest.mark.timeout(60)
 def test_toasts_disappear_when_dismissed_in_another_tab(page: Page, base_url: str) -> None:
     mac = "02:E2:E0:00:00:05"
     _seed_notifications([(mac, "left", "Laptop has left")])

@@ -375,3 +375,16 @@ def test_presence_policy_holds_departure_and_ignores_weak_updates(db_session, cl
         clock.seen(MAC, minute)
         device.observations = {"signals": {"Ping reply": _m(0).timestamp(), "IPv4 neighbour": _m(minute).timestamp()}}
         assert clock.evaluate(minute) == ([(LEFT, MAC)] if minute == 4 else [])
+
+
+def test_saving_a_temporary_watch_makes_it_permanent(client, engine):
+    with get_session(engine) as session:
+        session.add(
+            PresenceWatch(mac_address=MAC, automatic_until=datetime.now(UTC).replace(tzinfo=None) + timedelta(days=7))
+        )
+    assert 'id="temporary-watch"' in client.get(f"/devices/{MAC}").text
+    assert "data-temporary-watches" in client.get("/alerts").text
+    url = f"/api/v1/devices/{MAC}/watch"
+    assert client.get(url).json()["watch"]["automatic_until"]
+    assert client.put(url, data={"notify_arrive": "true"}).json()["watch"]["automatic_until"] is None
+    assert 'id="temporary-watch"' not in client.get(f"/devices/{MAC}").text

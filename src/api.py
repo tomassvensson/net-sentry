@@ -1745,11 +1745,15 @@ def list_notifications(
 def mark_notifications_read(
     request: Request,
     ids: Annotated[str, Form(description="Comma-separated ids, or 'all'.", max_length=4000)],
+    through_id: Annotated[int | None, Form(ge=1, le=9223372036854775807)] = None,
     session: DbSession = None,  # type: ignore[assignment]
     _user: AuthUser = None,
 ) -> dict[str, Any]:
     """Dismiss notifications so their toasts are not shown again."""
     query = session.query(Notification).filter(Notification.read_at.is_(None))
+    # Do not dismiss newer alerts that arrived between the last poll and the click.
+    if through_id is not None:
+        query = query.filter(Notification.id <= through_id)
     if ids != "all":
         try:
             wanted = [int(value) for value in ids.split(",") if value.strip()]
