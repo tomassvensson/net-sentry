@@ -182,3 +182,38 @@ def test_router_only_device_page_does_not_create_a_device(client, engine) -> Non
     assert f'data-mac="{CLIENT}"' in page.text
     assert client.get(f"/api/v1/devices/{CLIENT}").status_code == 404
     assert client.get(f"/devices/{LINK_MAC}").status_code == 404
+
+
+def test_link_quality_legacy_and_compaction(session):
+    from src.link_quality import compact, report, save_quality
+    from src.models import LinkQuality
+
+    for n in range(3):
+        record(session, NOW - timedelta(seconds=30 - n * 10), {"Google": None})
+    for n, ms in enumerate([10, 14, None, 22, 18]):
+        save_quality(session, NOW + timedelta(seconds=n * 10), {"Google": 1}, {"Google": ms})
+    session.flush()
+    start, end = NOW - timedelta(hours=1), NOW + timedelta(hours=1)
+    data = report(session, start, end)
+    total = data["series"]["Google"]["total"]
+    assert data["legacy"] and total["loss"] == 20 and total["failure"] == 37.5
+    assert (total["minimum"], total["average"], total["maximum"], total["p95"], total["jitter"]) == (10, 16, 22, 22, 4)
+    compact(session, NOW + timedelta(days=8))
+    session.commit()
+    assert session.query(LinkQuality).one().hourly
+    assert report(session, start, end)["series"]["Google"]["total"] == total
+    compact(session, NOW + timedelta(days=91))
+    assert session.query(LinkQuality).count() == 0
+
+
+def test_quality_ranges_and_diagnosis(client):
+    from src.link_quality import diagnosis
+
+    with patch("src.adapters.adapters", return_value=[]):
+        assert client.get("/api/v1/internet/quality?hours=1").json()["series"] == {}
+        assert client.get("/api/v1/internet/quality?hours=-1").status_code == 422
+        assert client.get("/api/v1/internet/quality?start=2026-01-01T00:00:00Z").status_code == 422
+    assert "ISP" in diagnosis(DOWN, {})
+    assert "management" in diagnosis({**UP, "Router": None}, {"Router": 3})
+    assert "LAN" in diagnosis(dict.fromkeys(UP), {})
+    assert "Google" in diagnosis({**UP, "Google": None}, {})

@@ -1,0 +1,46 @@
+<section id="link-quality" aria-labelledby="quality-heading">
+    <h2 id="quality-heading">Internet quality</h2>
+    <form class="history-filters" id="quality-filter">
+        <label>Period
+            <select id="quality-range">
+                <option value="1">Last hour</option>
+                <option value="24" selected>24 hours</option>
+                <option value="168">7 days</option>
+                <option value="720">30 days</option>
+                <option value="custom">Custom</option>
+            </select>
+        </label>
+        <span id="quality-custom" hidden>
+            <label>From <input type="datetime-local" id="quality-start" required disabled></label>
+            <label>To <input type="datetime-local" id="quality-end" required disabled></label>
+        </span>
+        <button type="submit">Refresh</button>
+        <a href="/alerts#alert-link_quality">Quality alerts</a>
+    </form>
+    <p id="quality-state" role="status">Loading measurements…</p>
+    <div class="history-scroll">
+        <table class="history-table" aria-label="Internet quality by destination">
+            <thead><tr><th>Destination</th><th>TCP failed / checks</th><th>TCP failure</th><th>Lost / pings</th><th>Ping loss</th><th>Min</th><th>Mean</th><th>P95</th><th>Max</th><th>Jitter</th></tr></thead>
+            <tbody id="quality-summary"></tbody>
+        </table>
+    </div>
+    <p class="history-note" id="quality-resolution"></p>
+    <div class="history-grid">
+        <div class="chart" id="quality-failure"></div>
+        <div class="chart" id="quality-loss"></div>
+        <div class="chart" id="quality-jitter"></div>
+        <div style="min-width:0">
+            <label>Ping latency for <select id="quality-target"></select></label>
+            <div class="chart" id="quality-latency"></div>
+        </div>
+    </div>
+    <p class="history-note">Jitter is the mean absolute change between consecutive ping replies. P95 is the time within which 95% replied. Windows replies under 1 ms count as 1 ms. A host may limit ICMP even when TCP works. Gaps without measurements are excluded.</p>
+    <h3>Local network adapters</h3>
+    <div class="history-scroll">
+        <table class="history-table" aria-label="Local network adapters">
+            <thead><tr><th>Interface</th><th>IPv4</th><th>MAC address</th><th>Link speed</th><th>Gateway</th><th>Hardware</th></tr></thead>
+            <tbody id="quality-links"></tbody>
+        </table>
+    </div>
+    <a href="/security#arp-history">View ARP history</a>
+</section>

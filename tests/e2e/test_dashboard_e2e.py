@@ -2913,3 +2913,38 @@ def test_arp_ownership_history(page: Page, base_url: str):
     finally:
         with get_session(_engine) as session:
             session.query(EventState).filter_by(key=ARP_SPOOFING, subject=HISTORY).delete()
+
+
+@pytest.mark.e2e
+def test_internet_quality_workflow(page: Page, base_url: str):
+    from datetime import UTC, datetime, timedelta
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.link_quality import save_quality
+    from src.models import LinkQuality
+
+    now = datetime.now(UTC).replace(tzinfo=None)
+    with get_session(_engine) as session:
+        for i, value in enumerate((5, 7, None, 9)):
+            save_quality(
+                session,
+                now - timedelta(seconds=50 - i * 10),
+                {"Router": 2, "Google": 10},
+                {"Router": 1, "Google": value},
+            )
+    try:
+        page.goto(base_url + "/internet#link-quality")
+        expect(page.locator("#quality-summary")).to_contain_text("25 %", timeout=20000)
+        page.locator("#quality-range").select_option("1")
+        expect(page.locator("#quality-resolution")).to_contain_text("1 min.")
+        page.locator("#quality-target").select_option("Google")
+        expect(page.locator("#quality-latency svg").first).to_be_visible()
+        page.locator("#quality-range").select_option("custom")
+        page.locator("#quality-filter button").click()
+        expect(page.locator("#quality-filter button")).to_be_enabled()
+        page.set_viewport_size({"width": 390, "height": 840})
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    finally:
+        with get_session(_engine) as session:
+            session.query(LinkQuality).delete()

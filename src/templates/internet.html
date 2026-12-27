@@ -10,6 +10,7 @@
     <script src="/static/js/request-errors.js" defer></script>
     {% include "history_assets.html" %}
     <script src="/static/js/connectivity.js" defer></script>
+    <script src="/static/js/link-quality.js" defer></script>
 <style>{{ static_text('css/design.css') }}</style>
 </head>
 <body class="page-internet">
@@ -22,6 +23,7 @@
         <h2>Independent connectivity checks</h2>
         <div id="connectivity-result">{% include "connectivity.html" %}</div>
         <p id="connectivity-error" role="status" hidden></p>
+        {% include "link_quality.html" %}
     </section>
     {% endif %}
     {% for box in vpn %}

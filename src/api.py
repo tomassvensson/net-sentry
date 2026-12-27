@@ -3231,6 +3231,31 @@ def _connectivity_context(session: Session) -> dict[str, Any]:
     }
 
 
+@v1.get("/internet/quality")
+def internet_quality(
+    request: Request,
+    session: DbSession,
+    hours: int = 24,
+    start: datetime | None = None,
+    end: datetime | None = None,
+    _user: AuthUser = None,
+) -> dict[str, Any]:
+    from src.adapters import adapters
+    from src.link_quality import report
+
+    now = datetime.now(UTC)
+    if hours not in (1, 24, 168, 720) or (start is None) != (end is None):
+        raise HTTPException(422, "Choose a preset or both start and end times.")
+    if start is None or end is None:
+        end = now
+        start = end - timedelta(hours=hours)
+    if start.tzinfo is None or end.tzinfo is None or not timedelta(0) < end - start <= timedelta(days=90):
+        raise HTTPException(422, "Use a time zone and a positive range up to 90 days.")
+    data = report(session, start.astimezone(UTC).replace(tzinfo=None), end.astimezone(UTC).replace(tzinfo=None))
+    data["adapters"] = [] if request.scope.get("synthetic_demo") else adapters()
+    return data
+
+
 @app.get("/internet/connectivity", response_class=HTMLResponse)
 def connectivity_panel(request: Request, session: DbSession, _user: UiAuthUser = None) -> HTMLResponse:
     return templates.TemplateResponse(request=request, name="connectivity.html", context=_connectivity_context(session))
