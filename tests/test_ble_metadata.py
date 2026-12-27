@@ -66,3 +66,23 @@ def test_the_collector_keeps_every_advertised_message() -> None:
             )
             device = upsert_bluetooth_device(opened, seen)
         assert device.ble_metadata["kinds"] == ["Apple: Handoff (0x0C)", "Apple: Nearby info (0x10)"]
+
+
+def test_fast_pair_requires_service_data_for_model_hint_and_never_retains_bytes():
+    from src.ble_metadata import advertisement_metadata
+
+    uuid = "0000fe2c-0000-1000-8000-00805f9b34fb"
+    adv = SimpleNamespace(manufacturer_data={0x00E0: b"abcdef", 0x8802: b"other"})
+    company = advertisement_metadata(None, adv)
+    assert "kinds" not in company and "tx_power" not in company
+    assert any("0x8802" in name for name in company["companies"])
+    adv.service_uuids = [uuid]
+    service = advertisement_metadata(None, adv)
+    assert service["services"] == ["Google Fast Pair (0xFE2C)"]
+    assert "kinds" not in service
+    adv.service_data = {uuid: b"xyz"}
+    structured = advertisement_metadata(None, adv)
+    assert structured["kinds"] == ["Google Fast Pair: model ID advertised"]
+    assert "xyz" not in str(structured) and "abcdef" not in str(structured)
+    adv.service_data = {uuid: b"xyzw"}
+    assert "kinds" not in advertisement_metadata(None, adv)

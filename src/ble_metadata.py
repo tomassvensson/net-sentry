@@ -111,6 +111,14 @@ def advertisement_metadata(device: object, advertisement: object | None) -> dict
         except ValueError:
             continue
         label = uuidstr_to_str(uuid)
+        if uuid == "0000fe2c-0000-1000-8000-00805f9b34fb":
+            label = "Google Fast Pair"
+            payload = data.get(value) if isinstance(data, dict) else None
+            if isinstance(payload, (bytes, bytearray)) and len(payload) == 3:
+                kinds = result.setdefault("kinds", [])
+                hint = "Google Fast Pair: model ID advertised"
+                if hint not in kinds and len(kinds) < _LIMITS["kinds"]:
+                    kinds.append(hint)
         short = uuid.startswith("0000") and uuid.endswith("-0000-1000-8000-00805f9b34fb")
         code = f"0x{uuid[4:8].upper()}" if short else uuid
         labels.add(f"{label} ({code})")
