@@ -270,6 +270,15 @@ def _receive(listener: socket.socket) -> None:
 
 def configure(addresses_: tuple[str, str, str] | None) -> None:
     global _listener, _settings  # noqa: PLW0603
+    if addresses_:
+        # Validate before replacing a working listener. Never pass an empty host
+        # (INADDR_ANY) or a hostname to the OS, even when called outside the UI.
+        try:
+            receiver = ipaddress.IPv4Address(addresses_[0])
+        except ipaddress.AddressValueError as exc:
+            raise ValueError("Syslog requires a private LAN address") from exc
+        if not any(receiver in subnet for subnet in _PRIVATE):
+            raise ValueError("Syslog requires a private LAN address")
     if _settings == addresses_ and (_listener is None or _listener.fileno() >= 0):
         return
     if _listener:
@@ -284,7 +293,7 @@ def configure(addresses_: tuple[str, str, str] | None) -> None:
     local, asus, nas = addresses_
     listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        listener.bind((local, PORT))
+        listener.bind((str(receiver), PORT))
         listener.settimeout(1)
     except OSError:
         listener.close()
