@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from src.database import get_session
 from src.models import NearbyDevice, NearbyScan
 from src.nearby_notifications import notify_visible
+from src.operations import monitor
 from src.platform_utils import is_wsl
 
 SOURCES = frozenset({"WCN", "Wi-Fi Direct", "Bluetooth"})
@@ -177,7 +178,7 @@ def parse_capture(output: str, capture: NearbyCapture) -> None:
 
 def _store_snapshot(engine: Engine, capture: NearbyCapture) -> None:
     try:
-        with get_session(engine) as session:
+        with monitor.track("nearby"), get_session(engine) as session:
             store_nearby_capture(session, capture)
     except SQLAlchemyError:
         logger.warning("Could not save Windows nearby discovery snapshot.")

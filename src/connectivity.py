@@ -4,6 +4,7 @@ import logging
 import socket
 import threading
 import time
+from collections import deque
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -12,11 +13,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from src.config import AppConfig
 from src.database import get_session
 from src.models import ConnectivityPeriod
+from src.operations import monitor
 
 logger = logging.getLogger(__name__)
 INTERVAL = 10
@@ -76,15 +79,38 @@ def record(session: Session, at: datetime, readings: Readings) -> None:
         session.query(ConnectivityPeriod).filter(ConnectivityPeriod.checked_at < at - timedelta(days=90)).delete()
 
 
+class _PendingChecks:
+    """Retain up to ten minutes of checks across temporary database failures."""
+
+    def __init__(self) -> None:
+        self.rows: deque[tuple[datetime, Readings]] = deque(maxlen=600 // INTERVAL)
+
+    def save(self, engine: Engine, at: datetime, readings: Readings) -> None:
+        if len(self.rows) == self.rows.maxlen:
+            monitor.add("dropped")
+            logger.warning("Connectivity backlog full, dropping the oldest check.")
+        self.rows.append((at, readings))
+        monitor.queue("connectivity", len(self.rows), self.rows[0][0])
+        try:
+            with monitor.track("connectivity"), get_session(engine) as session:
+                for when, sample in self.rows:
+                    record(session, when, sample)
+        except OperationalError:
+            logger.warning("Database unavailable, retaining %d connectivity checks for retry.", len(self.rows))
+            return
+        self.rows.clear()
+        monitor.queue("connectivity", 0)
+
+
 def _run(engine: Engine, addresses: dict[str, tuple[str, int]], stop: threading.Event) -> None:
+    pending = _PendingChecks()
     with ThreadPoolExecutor(max_workers=len(addresses), thread_name_prefix="connectivity") as pool:
         while not stop.is_set():
             start = time.monotonic()
             at = datetime.now(UTC).replace(tzinfo=None)
             try:
                 readings = dict(zip(addresses, pool.map(check, addresses.values()), strict=True))
-                with get_session(engine) as session:
-                    record(session, at, readings)
+                pending.save(engine, at, readings)
             except Exception:
                 logger.exception("Could not save independent connectivity checks")
             stop.wait(max(0, INTERVAL - (time.monotonic() - start)))

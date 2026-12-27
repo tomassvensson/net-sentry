@@ -26,6 +26,7 @@ from src.config import AppConfig
 from src.database import get_session
 from src.http_json import post_json as _post_json  # tests patch src.notification_channels._post_json
 from src.models import Notification
+from src.operations import monitor
 
 logger = logging.getLogger(__name__)
 
@@ -292,9 +293,13 @@ def deliver_pending(engine: Engine, config: AppConfig, now: datetime | None = No
                     notification.delivery = "skipped: too old when the notifier ran"
             else:
                 todo.append(outgoing(notification))
+    created = {item.id: item.created_at for item in pending}
+    monitor.queue("delivery", len(todo), min((created[item.id] for item in todo if item.id is not None), default=None))
     results = {}
     for item in todo:  # network, outside the session
         outcomes = deliver(item, config)
+        for outcome in outcomes.values():
+            monitor.mark("delivery", outcome.startswith("sent"))
         # Alerts are retried, as "internet down" cannot leave while it is true. Only if every channel failed,
         # so that nothing arrives twice.
         failed = bool(outcomes) and all(text.startswith("failed:") for text in outcomes.values())
@@ -304,4 +309,6 @@ def deliver_pending(engine: Engine, config: AppConfig, now: datetime | None = No
         with get_session(engine) as session:
             for notification in session.query(Notification).filter(Notification.id.in_(list(results))):
                 notification.delivery = results[notification.id]
+    waiting = [created[key] for key, result in results.items() if key is not None and result.startswith(RETRYING)]
+    monitor.queue("delivery", len(waiting), min(waiting, default=None))
     return len(results)

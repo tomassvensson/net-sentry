@@ -16,6 +16,7 @@ JSON fields emitted per record:
 
 import logging
 import sys
+import time
 from typing import Any
 
 
@@ -73,10 +74,12 @@ def _build_json_formatter() -> logging.Formatter:
                 if "name" in log_record:
                     log_record["logger"] = log_record.pop("name")
 
-        return _CustomJsonFormatter(
+        formatter = _CustomJsonFormatter(
             fmt="%(asctime)s %(levelname)s %(name)s %(message)s",
             datefmt="%Y-%m-%dT%H:%M:%S+00:00",
         )
+        formatter.converter = time.gmtime
+        return formatter
     except ImportError:
         # python-json-logger is optional; fall back gracefully.
         logging.getLogger(__name__).warning("python-json-logger not installed; falling back to plain formatter.")

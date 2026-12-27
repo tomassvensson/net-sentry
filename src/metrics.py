@@ -1,8 +1,16 @@
 """Prometheus metrics for Net Sentry device scanner."""
 
+from __future__ import annotations
+
 import logging
+from collections import Counter as Counts
+from typing import TYPE_CHECKING
 
 from prometheus_client import Counter, Gauge, Histogram, Info
+
+if TYPE_CHECKING:
+    from src.models import Device
+    from src.whitelist import WhitelistManager
 
 logger = logging.getLogger(__name__)
 
@@ -23,13 +31,13 @@ SCAN_ERRORS = Counter("net_sentry_scan_errors_total", "Total scan errors", ["sca
 DEVICES_TOTAL = Gauge("net_sentry_devices_total", "Total known devices", ["device_type"])
 DEVICES_CURRENTLY_VISIBLE = Gauge(
     "net_sentry_devices_visible",
-    "Devices currently visible (seen in last scan)",
+    "Devices seen within the configured visibility gap",
     ["device_type"],
 )
 NEW_DEVICES_TOTAL = Counter("net_sentry_new_devices_total", "Total new devices discovered", ["device_type"])
 UNKNOWN_DEVICES_TOTAL = Counter(
     "net_sentry_unknown_devices_total",
-    "Total alerts for non-whitelisted devices",
+    "Total new devices outside the whitelist",
     ["device_type"],
 )
 
@@ -70,3 +78,27 @@ def record_scan_results(
     WIFI_NETWORKS_FOUND.set(wifi_count)
     BLUETOOTH_DEVICES_FOUND.set(bluetooth_count)
     ARP_HOSTS_FOUND.set(arp_count)
+
+
+_inventory_types: set[str] = {"wifi_ap", "wifi_client", "bluetooth", "network"}
+
+
+def record_inventory(devices: list[tuple[str, bool]]) -> None:
+    """Refresh all labels, including types that disappeared after a merge or deletion."""
+    total = Counts(kind for kind, _ in devices)
+    visible = Counts(kind for kind, present in devices if present)
+    _inventory_types.update(total)
+    for kind in _inventory_types:
+        DEVICES_TOTAL.labels(device_type=kind).set(total[kind])
+        DEVICES_CURRENTLY_VISIBLE.labels(device_type=kind).set(visible[kind])
+    ACTIVE_WINDOWS.set(visible.total())
+
+
+def record_new_devices(inserted: dict[str, Device], whitelist: WhitelistManager) -> None:
+    """Count newly committed records, excluding aliases linked to an existing device."""
+    for mac, device in inserted.items():
+        if device.merged_into:
+            continue
+        NEW_DEVICES_TOTAL.labels(device_type=device.device_type).inc()
+        if not whitelist.is_known(mac):
+            UNKNOWN_DEVICES_TOTAL.labels(device_type=device.device_type).inc()

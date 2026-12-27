@@ -11,10 +11,12 @@ from typing import Any
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Column, Engine, create_engine, inspect, text
+from sqlalchemy import Column, Engine, create_engine, event, inspect, text
+from sqlalchemy.engine import ExceptionContext
 from sqlalchemy.orm import Session, sessionmaker
 
 from src.models import Base
+from src.operations import monitor
 
 # ---------------------------------------------------------------------------
 # Python 3.12+ SQLite datetime adapter (I: compatibility fix)
@@ -56,8 +58,18 @@ def create_db_engine(database_url: str | None = None) -> Engine:
         SQLAlchemy Engine instance.
     """
     url = database_url or get_database_url()
-    logger.info("Connecting to database: %s", url.split("@")[-1] if "@" in url else url)
-    return create_engine(url, echo=False)
+    engine = create_engine(url, echo=False, hide_parameters=True)
+    if engine.dialect.name == "sqlite":
+        event.listen(engine, "handle_error", _count_contention)
+    logger.info("Connecting to %s database.", engine.dialect.name)
+    return engine
+
+
+def _count_contention(context: ExceptionContext) -> None:
+    """Count driver errors once before exceptions are re-raised through application layers."""
+    code = getattr(context.original_exception, "sqlite_errorcode", None)
+    if code is not None and (code & 255) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        monitor.add("locks")
 
 
 def init_database(database_url: str | None = None) -> Engine:
@@ -134,6 +146,13 @@ def _bootstrap_legacy_schema(engine: Engine) -> None:
     # schema that cannot uphold the application's core invariant.
     with engine.begin() as connection:
         connection.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_devices_mac_address ON devices (mac_address)"))
+        # This path stamps head directly, so apply the data repair from 045_window_bounds too.
+        connection.execute(
+            text(
+                "UPDATE visibility_windows SET first_seen = last_seen, last_seen = first_seen "
+                "WHERE first_seen > last_seen"
+            )
+        )
 
 
 def _build_default_clause(column: Column[Any], col_type: str) -> str:
@@ -220,7 +239,8 @@ def get_session(engine: Engine) -> Generator[Session]:
         session.commit()
     except Exception:
         session.rollback()
-        logger.exception("Database session error, rolling back.")
+        # Leave traceback logging to the caller, which knows which operation failed.
+        logger.debug("Database session rolled back.")
         raise
     finally:
         session.close()
