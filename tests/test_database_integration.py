@@ -288,6 +288,48 @@ class TestMigrateColumnsPostgres:
 class TestAlembicMigrationsPostgres:
     """Run Alembic migrations against PostgreSQL from scratch."""
 
+    @pytest.fixture(autouse=True)
+    def isolated_migrations(self, monkeypatch):
+        # Alembic prioritizes DATABASE_URL over its configuration, even for downgrade.
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    @pytest.mark.timeout(120)
+    def test_out_of_order_window_repair(self, pg_container) -> None:
+        from datetime import datetime
+
+        from alembic import command
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import Session
+
+        from src.database import _alembic_config
+        from src.models import ScanSample, VisibilityWindow
+        from src.operations import Monitor
+        from src.operations_report import rollup
+
+        url = pg_container.get_connection_url()
+        engine = create_engine(url)
+        cfg = _alembic_config(url)
+        try:
+            command.upgrade(cfg, "044_syslog")
+            start, end = datetime(2026, 1, 1), datetime(2026, 1, 2)
+            with Session(engine) as session:
+                session.add(
+                    VisibilityWindow(mac_address="02:00:5E:00:00:10", first_seen=end, last_seen=start, scan_count=2)
+                )
+                session.commit()
+            command.upgrade(cfg, "head")
+            with Session(engine) as session:
+                row = session.query(VisibilityWindow).one()
+                assert (row.first_seen, row.last_seen, row.scan_count) == (start, end, 2)
+                metrics = Monitor()
+                metrics.add("locks")
+                session.add(ScanSample(at=end, duration_seconds=1, operations=metrics.sample({"storage": 0.1})))
+                session.commit()
+                assert rollup(session, end)["today"]["locks_per_100"] == 100
+        finally:
+            self._drop_migrated_tables(engine)
+            engine.dispose()
+
     @staticmethod
     def _drop_migrated_tables(engine) -> None:
         from sqlalchemy import text

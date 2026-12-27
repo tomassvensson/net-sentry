@@ -78,7 +78,6 @@ from src.auth import (
 from src.categorizer import categorize_device, get_category_icon, get_category_label
 from src.dashboard_query import _NOT_MERGED as _NOT_MERGED
 from src.dashboard_query import _dashboard_context as _dashboard_context
-from src.dashboard_query import _devices_with_latest as _devices_with_latest
 from src.dashboard_query import _ping_loss_order as _ping_loss_order
 from src.dashboard_query import sort_query
 from src.database import get_session, init_database, purge_old_windows
@@ -86,6 +85,7 @@ from src.device_addresses import addresses_by_mac
 from src.device_filter import DeviceFilter
 from src.device_filter import options as filter_options
 from src.device_filter import requested as filter_requested
+from src.device_query import devices_with_latest
 from src.device_serialization import _build_timeline_api_entries as _build_timeline_api_entries
 from src.device_serialization import _serialize_device as _serialize_device
 from src.device_serialization import _serialize_devices as _serialize_devices
@@ -2134,7 +2134,7 @@ class BulkRequest(BaseModel):
 
 def _bulk_devices(session: Session, body: BulkRequest) -> list[Device]:
     if body.filter is not None:
-        query, latest = _devices_with_latest(session)
+        query, latest = devices_with_latest(session)
         rows = DeviceFilter.from_query_string(body.filter).apply(query, latest, datetime.now(UTC)).all()
         return [device for device, _ in rows]
     if not body.macs:

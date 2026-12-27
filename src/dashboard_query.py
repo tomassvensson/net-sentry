@@ -4,12 +4,13 @@ from datetime import UTC, datetime
 from ipaddress import ip_address
 from typing import Any
 
-from sqlalchemy import and_, case, func, select
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy import and_, case, func
+from sqlalchemy.orm import Session
 
 from src.categorizer import CATEGORY_LABELS
 from src.device_addresses import addresses_by_mac, shown_addresses
 from src.device_filter import DeviceFilter, hidden_condition
+from src.device_query import devices_with_latest
 from src.device_status import TRUST_STATUSES
 from src.history import queries as history
 from src.models import (
@@ -65,7 +66,7 @@ def _dashboard_context(
     device_filter = device_filter or DeviceFilter()
     now = datetime.now(UTC)
     total = session.query(func.count(Device.id)).filter(_NOT_MERGED).scalar() or 0
-    base, latest = _devices_with_latest(session)
+    base, latest = devices_with_latest(session)
     query = device_filter.apply(base, latest, now)
     shown = query.order_by(None).count()
     hidden = base.filter(hidden_condition(latest)).order_by(None).count()
@@ -130,21 +131,6 @@ def _dashboard_context(
         "now": datetime.now(UTC),
         "watched_macs": {mac for (mac,) in session.query(PresenceWatch.mac_address).all()},
     }
-
-
-def _devices_with_latest(session: Session) -> tuple[Any, Any]:
-    """Devices that are not merged into another, each with its latest visibility window (or None)."""
-    latest = aliased(VisibilityWindow)
-    latest_id = (
-        select(VisibilityWindow.id)
-        .where(VisibilityWindow.mac_address == Device.mac_address)
-        .order_by(VisibilityWindow.last_seen.desc(), VisibilityWindow.id.desc())
-        .limit(1)
-        .correlate(Device)
-        .scalar_subquery()
-    )
-    query = session.query(Device, latest).outerjoin(latest, latest.id == latest_id).filter(_NOT_MERGED)
-    return query, latest
 
 
 def _vendor_order_value() -> Any:
