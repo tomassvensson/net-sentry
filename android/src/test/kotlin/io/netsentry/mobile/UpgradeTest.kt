@@ -47,4 +47,23 @@ class UpgradeTest {
         assertTrue(row.favorite)
         assertNull(row.mac)
     }
+
+    @Test fun failedRestoreRollsBackAllRadiosInInventory() {
+        LocalStore(context, "restore-test.db").use { store ->
+            val saved = Reading("desk", "Desk", "test", 1, 2, 1, listOf(-45), alias = "Office")
+            store.save(Radio.LAN, listOf(saved))
+            val backup = linkedMapOf(Radio.LAN to listOf(saved.copy(last = 3, alias = null)),
+                Radio.BLE to listOf(saved.copy(address = "tag")))
+            val db = store.writableDatabase
+            db.execSQL("""CREATE TRIGGER stop_restore BEFORE INSERT ON readings
+                WHEN NEW.radio = 'BLE' BEGIN SELECT RAISE(ABORT, 'write failed'); END""")
+            assertTrue(runCatching { store.restore(backup) }.isFailure)
+            assertEquals(saved, store.load(Radio.LAN).sorted().single())
+            assertTrue(store.load(Radio.BLE).sorted().isEmpty())
+            db.execSQL("DROP TRIGGER stop_restore")
+            store.restore(backup)
+            assertEquals(saved.copy(last = 3), store.load(Radio.LAN).sorted().single())
+            assertEquals("tag", store.load(Radio.BLE).sorted().single().address)
+        }
+    }
 }

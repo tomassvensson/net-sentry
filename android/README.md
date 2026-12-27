@@ -26,7 +26,7 @@ Each tab states what it cannot see. When a scan returns nothing, a card says why
 
 The app is available in English, German and French. It follows the phone's language, which Android settings can override for this app. It also follows the system's light or dark theme. Messages from Android itself and the text saved by device diagnostics are not retranslated.
 
-**Advanced → Export backup** writes every inventory to a JSON file you choose. **Restore backup** merges such a file: newer readings win, and local names and favorites are kept. The file contains device addresses and names, so keep it private.
+**Advanced → Export backup** writes every inventory to a JSON file you choose. **Restore backup** merges such a file: newer readings win, and local names and favorites are kept. Each inventory restores in one transaction. If a later inventory fails, earlier completed inventories remain available. Duplicate addresses within the same inventory and radio are rejected before restore. The file contains device addresses and names, so keep it private.
 
 ## New devices, sharing and tools
 
@@ -58,7 +58,7 @@ The Android build uses the desktop category patterns and IEEE prefix table local
 
 ## Standalone storage
 
-The scanner stops when the activity leaves the foreground. Each finished or stopped scan saves changed addresses in an app-private SQLite database. The database worker serializes writes and clears. No history is uploaded. Android backup is disabled. Saved addresses remain until you clear that radio's history or remove the app. **Clear** requires confirmation and leaves the other radio untouched.
+The scanner stops when the activity leaves the foreground. Each finished or stopped scan saves changed addresses in an app-private SQLite database. The database worker serializes writes and clears. No history is uploaded. Automatic Android backup and direct device transfer exclude app data. Use the explicit export to move inventories. Saved addresses remain until you clear that radio's history or remove the app. **Clear** requires confirmation and leaves the other radio untouched.
 
 ## Wireless updates
 

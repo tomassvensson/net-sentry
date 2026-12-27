@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import androidx.core.database.sqlite.transaction
 
 /** Accessed only from the single database worker. */
 class LocalStore(context: Context, file: String = inventoryFile(context)) : SQLiteOpenHelper(context, file, null, 4) {
@@ -42,30 +43,39 @@ class LocalStore(context: Context, file: String = inventoryFile(context)) : SQLi
     }
 
     fun save(radio: Radio, rows: List<Reading>) {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            for (row in rows) {
-                val values = ContentValues().apply {
-                    put("radio", radio.name)
-                    put("address", row.address)
-                    put("name", row.name)
-                    put("detail", row.detail)
-                    put("mac", row.mac)
-                    put("vendor_hint", row.vendorHint)
-                    put("hostname", row.hostname)
-                    put("known", row.known)
-                    put("first", row.first)
-                    put("alias", row.alias)
-                    put("favorite", row.favorite)
-                    put("last", row.last)
-                    put("samples", row.count)
-                    put("history", row.history.joinToString(","))
-                }
-                check(db.replaceOrThrow("readings", null, values) != -1L)
+        writableDatabase.transaction { write(radio, rows) }
+    }
+
+    /** All radios in a single inventory must restore together, including merge reads. */
+    fun restore(radios: Map<Radio, List<Reading>>) {
+        writableDatabase.transaction {
+            for ((radio, rows) in radios) {
+                val current = load(radio).sorted().associateBy { it.address }
+                write(radio, rows.map { merge(current[it.address], it) })
             }
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        }
+    }
+
+    private fun SQLiteDatabase.write(radio: Radio, rows: List<Reading>) {
+        for (row in rows) {
+            val values = ContentValues().apply {
+                put("radio", radio.name)
+                put("address", row.address)
+                put("name", row.name)
+                put("detail", row.detail)
+                put("mac", row.mac)
+                put("vendor_hint", row.vendorHint)
+                put("hostname", row.hostname)
+                put("known", row.known)
+                put("first", row.first)
+                put("alias", row.alias)
+                put("favorite", row.favorite)
+                put("last", row.last)
+                put("samples", row.count)
+                put("history", row.history.joinToString(","))
+            }
+            check(replaceOrThrow("readings", null, values) != -1L)
+        }
     }
 
     fun clear(radio: Radio) {
