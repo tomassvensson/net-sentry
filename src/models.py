@@ -570,6 +570,7 @@ class ScanSample(Base):
     wifi: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # results per scanner
     bluetooth: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     network: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    operations: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # Scanner name -> reason, for the scanners that failed in this cycle.
     failures: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 

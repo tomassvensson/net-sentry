@@ -1,16 +1,22 @@
 """Persist discoveries and update their visibility windows."""
 
 import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
+from sqlalchemy import event
 from sqlalchemy.orm import Session as DbSession
 
-from src.alert import AlertManager
+from src.alert import AlertManager, PendingDiscoveries
 from src.categorizer import categorize_device
 from src.config import AppConfig
 from src.device_addresses import normalise
 from src.device_tracker import (
     update_visibility,
 )
+from src.events.catalogue import NEW_PORT
+from src.events.facts import PortScanObservation
+from src.events.store import active_option
 from src.home_assistant import HaDevice, enrich_from_ha
 from src.ipv6_scanner import Ipv6Neighbor
 from src.mdns_scanner import MdnsDevice
@@ -19,17 +25,43 @@ from src.network_discovery import (
     NetworkDevice,
 )
 from src.network_latency import PingResult, record_ping
+from src.port_scanner import decode_open_ports, encode_open_ports
+from src.presence_calendar import as_utc
+from src.scan_plan import (
+    _FULL_TCP_PORTS,
+    _classify_port_scan_target,
+    _PortScanResult,
+    _PortScanSummary,
+    _PortScanTarget,
+    _ScanPlan,
+)
 from src.ssdp_scanner import SsdpDevice
 from src.whitelist import WhitelistManager
 
 logger = logging.getLogger(__name__)
 
 
+def observe_inserts(session: DbSession) -> dict[str, Device]:
+    """Collect actual inserts across flushes in a single-use collector session.
+
+    Consume the result only after the transaction commits. The listener belongs to this
+    session alone, so unrelated API requests and rolled-back scans contribute nothing.
+    """
+    inserted: dict[str, Device] = {}
+
+    @event.listens_for(session, "pending_to_persistent")
+    def inserted_row(_session: DbSession, row: object) -> None:
+        if isinstance(row, Device):
+            inserted[row.mac_address] = row
+
+    return inserted
+
+
 def _upsert_network_device(
     session: DbSession,
     arp_dev: NetworkDevice,
     whitelist: WhitelistManager,
-    alert_mgr: AlertManager,
+    alert_mgr: AlertManager | PendingDiscoveries,
     netbios_names: dict[str, str],
     gap_seconds: int,
     config: AppConfig | None = None,
@@ -128,7 +160,7 @@ def _upsert_mdns_device(
     session: DbSession,
     mdns_dev: MdnsDevice,
     whitelist: WhitelistManager,
-    alert_mgr: AlertManager,
+    alert_mgr: AlertManager | PendingDiscoveries,
     gap_seconds: int,
 ) -> None:
     """Insert/update a device from mDNS discovery.
@@ -187,7 +219,7 @@ def _upsert_ssdp_device(
     session: DbSession,
     ssdp_dev: SsdpDevice,
     whitelist: WhitelistManager,
-    alert_mgr: AlertManager,
+    alert_mgr: AlertManager | PendingDiscoveries,
     gap_seconds: int,
 ) -> None:
     """Insert/update a device from SSDP discovery.
@@ -244,7 +276,7 @@ def _upsert_ipv6_device(
     session: DbSession,
     ipv6_dev: Ipv6Neighbor,
     whitelist: WhitelistManager,
-    alert_mgr: AlertManager,
+    alert_mgr: AlertManager | PendingDiscoveries,
     gap_seconds: int,
 ) -> None:
     """Insert/update a device from IPv6 neighbor discovery.
@@ -316,3 +348,91 @@ def _categorize_all_devices(session: DbSession, whitelist: WhitelistManager) -> 
                 device_type=device.device_type,
             )
             device.is_whitelisted = whitelist.is_known(device.mac_address)
+
+
+def _process_network_devices(
+    session: DbSession,
+    network_devices: list[NetworkDevice],
+    whitelist: WhitelistManager,
+    alert_mgr: AlertManager | PendingDiscoveries,
+    netbios_names: dict[str, str],
+    gap: int,
+    config: AppConfig | None,
+    ha_lookup: dict[str, Any] | None,
+    rescan_ports: bool,
+) -> tuple[list["_PortScanTarget"], "_PortScanSummary"]:
+    """Upsert each network device and collect port scan targets."""
+    port_summary = _PortScanSummary()
+    port_targets: list[_PortScanTarget] = []
+    port_scan_enabled = config is not None and config.port_scan.enabled
+    if config is not None and port_scan_enabled:
+        mode = "full" if config.port_scan.ports == _FULL_TCP_PORTS else "configured"
+        logger.info(
+            "Port scan phase started: %d network device(s), %d TCP port(s) per device, mode=%s, host_workers=%d.",
+            sum(1 for d in network_devices if d.ip_address),
+            len(config.port_scan.ports),
+            mode,
+            config.port_scan.host_workers,
+        )
+    refresh_after = None
+    if port_scan_enabled and (hours := active_option(session, NEW_PORT, "rescan_hours")):
+        refresh_after = timedelta(hours=hours)
+    for arp_dev in network_devices:
+        device = _upsert_network_device(
+            session,
+            arp_dev,
+            whitelist,
+            alert_mgr,
+            netbios_names,
+            gap,
+            config=config,
+            ha_lookup=ha_lookup or {},
+        )
+        if port_scan_enabled:
+            _classify_port_scan_target(arp_dev, device, rescan_ports, port_targets, port_summary, refresh_after)
+    return port_targets, port_summary
+
+
+def _store_port_results(
+    session: DbSession,
+    config: AppConfig,
+    plan: _ScanPlan,
+    scan_results: list[_PortScanResult],
+    started: datetime,
+    observations: list[PortScanObservation],
+) -> None:
+    """Discard stale replies when a device changed address or a newer UI scan finished."""
+    port_summary = plan.summary
+    probed = frozenset(config.port_scan.ports)
+    refreshed = {target.mac_address for target in plan.targets if target.keep_unprobed}
+    for scan_result in scan_results:
+        port_device = session.query(Device).filter_by(mac_address=scan_result.mac_address).first()
+        if port_device is None or port_device.merged_into or port_device.ip_address != scan_result.ip_address:
+            port_summary.skipped_hosts += 1
+            continue
+        stamps = port_device.quick_port_scan_at, port_device.full_port_scan_at
+        if any(stamp is not None and as_utc(stamp) >= started for stamp in stamps):
+            port_summary.skipped_hosts += 1
+            continue
+        found, before = scan_result.open_ports, port_device.open_ports
+        observations.append(
+            PortScanObservation(
+                mac=scan_result.mac_address,
+                ip=scan_result.ip_address,
+                open_ports={port.port: port.service for port in found},
+                probed=probed,
+                before=before,
+                reliable=bool(found) or not before,
+            )
+        )
+        if scan_result.mac_address in refreshed:
+            # Nothing answering at all is more likely a sleeping device than every port closed.
+            kept = [port for port in decode_open_ports(before) if not found or port.port not in probed]
+            found = sorted([*found, *kept], key=lambda port: port.port)
+        port_device.open_ports = encode_open_ports(found) if found else ""
+        if config.port_scan.ports == _FULL_TCP_PORTS:
+            port_device.full_port_scan_at = datetime.now(UTC)
+        else:
+            port_device.quick_port_scan_at = datetime.now(UTC)
+        port_summary.scanned_hosts += 1
+        port_summary.total_open_ports += len(scan_result.open_ports)

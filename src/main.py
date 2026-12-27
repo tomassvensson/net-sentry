@@ -15,15 +15,14 @@ import sys
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Engine, func
+from sqlalchemy import Engine
 from sqlalchemy.orm import Session as DbSession
 
 from src import connectivity, continuous_radio
-from src.alert import AlertManager
+from src.alert import AlertManager, PendingDiscoveries
 from src.bluetooth_scanner import BLE_PLATFORMS, BluetoothDevice, scan_ble_devices, scan_bluetooth_devices
 from src.cli_export import _run_cli_export as _run_cli_export
 from src.config import AppConfig, load_config
@@ -42,6 +41,7 @@ from src.device_dedup import (
     made_up_macs,
     resolve_unmatched_pings,
 )
+from src.device_query import devices_with_latest
 from src.device_tracker import (
     get_all_devices_with_latest_window as get_all_devices_with_latest_window,
 )
@@ -50,16 +50,15 @@ from src.device_tracker import (
     track_wifi_scan,
     update_visibility,
 )
-from src.events.catalogue import NEW_PORT
 from src.events.engine import evaluate_events, wanted_router_parts
 from src.events.facts import CycleFacts, PortScanObservation
-from src.events.store import active_option
 from src.history.record import recorder
 from src.home_assistant import HaDevice, build_ha_lookup, enrich_from_ha, fetch_ha_devices
+from src.identity import Evidence
 from src.ipv6_scanner import Ipv6Neighbor, scan_ipv6_neighbors
 from src.logging_setup import setup_logging
 from src.mdns_scanner import MdnsDevice
-from src.models import Device, VisibilityWindow
+from src.models import Device
 from src.monitor_scanner import MonitorCapture, MonitorModeDevice
 from src.network_discovery import (
     MAX_ADDRESSES_ONE_DEVICE,
@@ -69,14 +68,17 @@ from src.network_discovery import (
     scan_arp_table,
 )
 from src.network_latency import measure_network_latency
+from src.operations import monitor
 from src.oui_lookup import is_randomized_mac, lookup_vendor, normalize_mac
 from src.platform_utils import configure_output_streams
-from src.port_scanner import OpenPort, decode_open_ports, encode_open_ports, scan_host_ports
+from src.port_scanner import scan_host_ports
 from src.presence_calendar import as_utc, record_collector_heartbeat
 from src.presence_monitor import PresenceMonitor
 from src.routers.status import LINE, STATIONS, RouterState, poller
 from src.scan_health import collect_failures
+from src.scan_plan import _FULL_TCP_PORTS, _PortScanResult, _PortScanTarget, _ScanPlan
 from src.scan_storage import _categorize_all_devices as _categorize_all_devices
+from src.scan_storage import _process_network_devices, _store_port_results, observe_inserts
 from src.scan_storage import _upsert_ipv6_device as _upsert_ipv6_device
 from src.scan_storage import _upsert_mdns_device as _upsert_mdns_device
 from src.scan_storage import _upsert_network_device as _upsert_network_device
@@ -104,7 +106,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-_FULL_TCP_PORTS = list(range(1, 65536))
 _PLUGIN_TASK_PREFIX = "Plugin "
 
 
@@ -168,6 +169,7 @@ def run_scan(config: AppConfig | None = None, rescan_ports: bool = False) -> Non
     try:
         _run_scan_cycles(engine, config, whitelist, alert_mgr, presence_monitor, mqtt_pub, rescan_ports)
     finally:
+        alert_mgr.close()
         if mqtt_pub is not None:
             mqtt_pub.disconnect()
         engine.dispose()
@@ -208,12 +210,19 @@ def _save_radio(
 
     data = _ScanData()
     data.monitor_devices = capture
-    with continuous_radio.storage_lock, get_session(engine) as session:
+    pending = PendingDiscoveries(alert_mgr)
+    with monitor.track("radio"), continuous_radio.storage_lock, get_session(engine) as session:
+        inserted = observe_inserts(session)
         for device in capture:
-            _upsert_monitor_device(session, device, whitelist, alert_mgr, config.scan.gap_seconds)
+            _upsert_monitor_device(session, device, whitelist, pending, config.scan.gap_seconds)
         session.add(capture.diagnostics)
         session.flush()
         record_observations(session, data, datetime.now(UTC))
+    if config.metrics.enabled:
+        from src.metrics import record_new_devices
+
+        record_new_devices(inserted, whitelist)
+    pending.deliver()
 
 
 def _run_continuous_scan(
@@ -290,76 +299,78 @@ def _run_single_scan(
         mqtt_publisher: Optional MQTT publisher.
         rescan_ports: When True, force port re-scan even if cached data exists.
     """
+    before = monitor.worker_totals()
     scan_start = time.time()
-    _record_heartbeat(engine, config)
-    scan_data = _execute_all_scanners(config, force_host_discovery=rescan_ports)
+    started = time.monotonic()
+    timings: dict[str, float] = {}
+    with monitor.phase(timings, "heartbeat"):
+        _record_heartbeat(engine, config)
+    with monitor.phase(timings, "scanners"):
+        scan_data = _execute_all_scanners(config, force_host_discovery=rescan_ports)
     gap = config.scan.gap_seconds
-    _poll_routers(engine, config, scan_data)
+    with monitor.phase(timings, "routers"):
+        _poll_routers(engine, config, scan_data)
 
     # Fetch Home Assistant device names once per cycle (not per device)
     ha_lookup: dict[str, HaDevice] = {}
-    if config.home_assistant.enabled and config.home_assistant.url:
-        ha_devices = fetch_ha_devices(
-            ha_url=config.home_assistant.url,
-            token=config.home_assistant.token,
-            timeout=config.home_assistant.timeout_seconds,
-        )
-        ha_lookup = build_ha_lookup(ha_devices)
-        logger.info("Home Assistant: enriched lookup with %d entities.", len(ha_lookup))
+    with monitor.phase(timings, "home"):
+        if config.home_assistant.enabled and config.home_assistant.url:
+            ha_devices = fetch_ha_devices(
+                ha_url=config.home_assistant.url,
+                token=config.home_assistant.token,
+                timeout=config.home_assistant.timeout_seconds,
+            )
+            ha_lookup = build_ha_lookup(ha_devices)
+            logger.info("Home Assistant: enriched lookup with %d entities.", len(ha_lookup))
 
-    with continuous_radio.storage_lock, get_session(engine) as session:
+    # Commit observations before waiting on any remote service. SQLite has one writer,
+    # also needed by the independent connectivity, radio, syslog and notification tasks.
+    pending = PendingDiscoveries(alert_mgr)
+    with (
+        monitor.phase(timings, "storage"),
+        monitor.track("observations"),
+        continuous_radio.storage_lock,
+        get_session(engine) as session,
+    ):
         record_collector_heartbeat(session, config.scan.interval_seconds)
-        wifi_results, bt_results = _store_scan_results(
-            session, scan_data, whitelist, alert_mgr, gap, config, ha_lookup, rescan_ports
-        )
-        _apply_identification(session, config, scan_data, ha_lookup)
-        _categorize_all_devices(session, whitelist)
-        _alert_new_tracked_devices(wifi_results + bt_results, whitelist, alert_mgr)
+        inserted = observe_inserts(session)
+        plan = _store_scan_results(session, scan_data, whitelist, pending, gap, config, ha_lookup, rescan_ports)
+
+    if config.metrics.enabled:
+        from src.metrics import record_new_devices
+
+        record_new_devices(inserted, whitelist)
+    with monitor.phase(timings, "webhooks"):
+        pending.deliver()
+        _alert_new_tracked_devices(plan, set(inserted), whitelist, alert_mgr)
+    _enrich_scan(engine, config, scan_data, plan, ha_lookup, whitelist, timings)
+    with monitor.phase(timings, "presence"), get_session(engine) as session:
         presence_monitor.check(session, gap, datetime.now(UTC))
-        session.flush()
-        _display_results(session, whitelist)
+        if not config.json_logging and (not config.scan.continuous or sys.stdout.isatty()):
+            _display_results(session, whitelist)
 
-    recorder.maintain_pings(engine, config.ping_history.days, datetime.now(UTC))
-    recorder.maintain_bluetooth(engine, config.bluetooth_merge, datetime.now(UTC))
-    evaluate_events(engine, _cycle_facts(config, scan_data, datetime.fromtimestamp(scan_start, UTC)))
-    web_port_scan.retry_pending(engine, config.port_scan, gap_seconds=gap)
+    with monitor.phase(timings, "maintenance"):
+        recorder.maintain_pings(engine, config.ping_history.days, datetime.now(UTC))
+        recorder.maintain_bluetooth(engine, config.bluetooth_merge, datetime.now(UTC))
+    with monitor.phase(timings, "alerts"):
+        evaluate_events(engine, _cycle_facts(config, scan_data, datetime.fromtimestamp(scan_start, UTC)))
+    with monitor.phase(timings, "pending"):
+        web_port_scan.retry_pending(engine, config.port_scan, gap_seconds=gap)
 
-    # Check disappearance rules (E: configurable alert rules)
-    disappearance_macs = [r.mac_address for r in config.alert.rules if r.rule_type == "disappearance" and r.mac_address]
-    if disappearance_macs:
-        with get_session(engine) as session:
-            rows = (
-                session.query(VisibilityWindow.mac_address, func.max(VisibilityWindow.last_seen))
-                .filter(VisibilityWindow.mac_address.in_(disappearance_macs))
-                .group_by(VisibilityWindow.mac_address)
-                .all()
-            )
-        last_seen_by_mac = {mac: last for mac, last in rows if last is not None}
-        alert_mgr.check_disappearance(last_seen_by_mac)
+    with monitor.phase(timings, "inventory"):
+        if config.alert.enabled or config.metrics.enabled:
+            _review_inventory(engine, config, alert_mgr)
 
-    # Check for devices not seen in 2 weeks
-    with get_session(engine) as session:
-        device_last_seen = (
-            session.query(
-                Device.mac_address,
-                func.max(VisibilityWindow.last_seen),
-                Device.device_type,
-                Device.device_name,
-            )
-            .outerjoin(VisibilityWindow, Device.mac_address == VisibilityWindow.mac_address)
-            .filter(Device.merged_into.is_(None))
-            .group_by(Device.mac_address, Device.device_type, Device.device_name)
-            .all()
-        )
-    alert_mgr.check_unseen_devices([(mac, last_seen, kind, name) for mac, last_seen, kind, name in device_last_seen])
-
-    scan_duration = time.time() - scan_start
-    _record_scan(engine, scan_start, scan_duration, scan_data)
+    scan_duration = time.monotonic() - started
+    _record_scan(engine, scan_start, scan_duration, scan_data, timings, before)
 
     # Record metrics
     if config.metrics.enabled:
-        from src.metrics import SCAN_DURATION, SCAN_TOTAL, record_scan_results
+        from src.metrics import SCAN_DURATION, SCAN_ERRORS, SCAN_TOTAL, record_scan_results
 
+        for name in scan_data.scanner_failures:
+            # Router names are operator-provided and can contain private information.
+            SCAN_ERRORS.labels(scanner_type="Router" if name.startswith("Router ") else name).inc()
         SCAN_TOTAL.inc()
         SCAN_DURATION.observe(scan_duration)
         record_scan_results(
@@ -378,6 +389,26 @@ def _run_single_scan(
                 bluetooth_count=len(scan_data.bt_devices),
                 arp_count=len(scan_data.arp_devices),
             )
+
+
+def _review_inventory(engine: Engine, config: AppConfig, alert_mgr: AlertManager) -> None:
+    """Share one latest observation per device across inventory metrics and absence rules."""
+    with get_session(engine) as session:
+        query, latest = devices_with_latest(session, include_merged=True)
+        rows = query.with_entities(
+            Device.mac_address, latest.last_seen, Device.device_type, Device.device_name, Device.merged_into
+        ).all()
+    current = [(mac, last, kind, name) for mac, last, kind, name, merged in rows if not merged]
+    if config.metrics.enabled:
+        from src.metrics import record_inventory
+
+        cutoff = datetime.now(UTC) - timedelta(seconds=config.scan.gap_seconds)
+        record_inventory([(kind, last is not None and as_utc(last) >= cutoff) for _, last, kind, _ in current])
+    if not config.alert.enabled:
+        return
+    if any(rule.rule_type == "disappearance" for rule in config.alert.rules):
+        alert_mgr.check_disappearance({mac: last for mac, last, *_ in rows if last is not None})
+    alert_mgr.check_unseen_devices(current)
 
 
 def _cycle_facts(config: AppConfig, data: "_ScanData", started: datetime) -> CycleFacts:
@@ -402,7 +433,14 @@ def _cycle_facts(config: AppConfig, data: "_ScanData", started: datetime) -> Cyc
     )
 
 
-def _record_scan(engine: Engine, started: float, duration: float, data: "_ScanData") -> None:
+def _record_scan(
+    engine: Engine,
+    started: float,
+    duration: float,
+    data: "_ScanData",
+    timings: dict[str, float] | None = None,
+    before: dict[str, int] | None = None,
+) -> None:
     """Keep the cycle for the scanner health charts; never stops a scan."""
     from src.history.pings import record_scan
 
@@ -412,8 +450,15 @@ def _record_scan(engine: Engine, started: float, duration: float, data: "_ScanDa
         "network": len(data.arp_devices) + len(data.ping_sweep_devices),
     }
     try:
-        with get_session(engine) as session:
-            record_scan(session, datetime.fromtimestamp(started, UTC), duration, counts, dict(data.scanner_failures))
+        with monitor.track("history"), get_session(engine) as session:
+            record_scan(
+                session,
+                datetime.fromtimestamp(started, UTC),
+                duration,
+                counts,
+                dict(data.scanner_failures),
+                monitor.sample(timings or {}, before),
+            )
     except Exception:
         logger.exception("Could not record the scan cycle.")
 
@@ -482,36 +527,6 @@ class _ScanData:
         self.router_states: list[RouterState] = []
         self.scanner_results: dict[str, int] = {}
         self.scanner_failures: dict[str, str] = {}
-
-
-@dataclass
-class _PortScanSummary:
-    """Counters for one scan cycle's TCP port scanning."""
-
-    scanned_hosts: int = 0
-    cached_hosts: int = 0
-    skipped_hosts: int = 0
-    total_open_ports: int = 0
-
-
-@dataclass(frozen=True)
-class _PortScanTarget:
-    """A host queued for TCP port scanning."""
-
-    mac_address: str
-    ip_address: str
-    # An automatic rescan: keep stored ports that it does not probe, and all of them if nothing answers.
-    keep_unprobed: bool = False
-
-
-@dataclass
-class _PortScanResult:
-    """TCP port scan result for one host."""
-
-    mac_address: str
-    ip_address: str
-    open_ports: list[OpenPort]
-    elapsed_seconds: float
 
 
 def _build_scanner_tasks(
@@ -674,29 +689,39 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
     return data
 
 
+def _collect_identification(config: AppConfig, data: "_ScanData") -> dict[str, list[Evidence]]:
+    """Collect remote evidence only for devices confirmed and resolved during storage."""
+    from src.identification import Target, get_identifier
+
+    network = {dev.mac_address: dev.ip_address for dev in data.arp_devices + data.ping_sweep_devices if dev.ip_address}
+    if not network:
+        return {}
+    try:
+        return get_identifier(config).collect([Target(mac, ip) for mac, ip in network.items()])
+    except Exception:
+        logger.exception("Device identification failed; keeping earlier evidence.")
+        return {}
+
+
 def _apply_identification(
     session: DbSession,
-    config: AppConfig,
+    collected: dict[str, list[Evidence]],
     data: "_ScanData",
     ha_lookup: dict[str, HaDevice],
 ) -> None:
-    """Gather identification evidence for this cycle's network devices and update their name, OS and model."""
+    """Apply this cycle's pre-collected evidence without blocking on the network."""
     from src import identity
     from src.device_signatures import dns_evidence, port_evidence, ttl_evidence
-    from src.identification import Target, get_identifier
 
     network = {dev.mac_address: dev for dev in data.arp_devices + data.ping_sweep_devices if dev.ip_address}
     if not network:
         return
-    try:
-        collected = get_identifier(config).collect([Target(mac, dev.ip_address) for mac, dev in network.items()])
-    except Exception:
-        logger.exception("Device identification failed; keeping earlier evidence.")
-        collected = {}
     devices = session.query(Device).filter(Device.mac_address.in_(list(network))).all()
     now = datetime.now(UTC)
     for device in devices:
         dev = network[device.mac_address]
+        if device.ip_address != dev.ip_address or device.merged_into:
+            continue
         items: list[identity.Evidence | None] = list(collected.get(device.mac_address, []))
         ha = enrich_from_ha(dev.mac_address, dev.ip_address, ha_lookup)
         if ha and ha.friendly_name:
@@ -827,9 +852,7 @@ def _run_scanner[T](name: str, scanner_fn: Callable[[], list[T]], failures: dict
     Returns:
         Scanner results, or empty list on failure.
     """
-    import time as _time
-
-    start = _time.time()
+    start = time.monotonic()
     try:
         with collect_failures() as reasons:
             results = scanner_fn()
@@ -840,15 +863,9 @@ def _run_scanner[T](name: str, scanner_fn: Callable[[], list[T]], failures: dict
         logger.exception("%s scan failed", name)
         if failures is not None:
             failures[name] = " ".join(f"{type(exc).__name__}: {exc}".split())[:200]
-        try:
-            from src.metrics import SCAN_ERRORS
-
-            SCAN_ERRORS.labels(scanner_type=name).inc()
-        except Exception:  # pragma: no cover
-            pass
         return []
     finally:
-        elapsed = _time.time() - start
+        elapsed = time.monotonic() - start
         try:
             from src.metrics import SCAN_DURATION_BY_SCANNER
 
@@ -958,30 +975,13 @@ def _store_scan_results(
     session: DbSession,
     data: _ScanData,
     whitelist: WhitelistManager,
-    alert_mgr: AlertManager,
+    alert_mgr: AlertManager | PendingDiscoveries,
     gap: int,
     config: AppConfig | None = None,
     ha_lookup: dict[str, HaDevice] | None = None,
     rescan_ports: bool = False,
-) -> tuple[
-    list[tuple[Device, VisibilityWindow, datetime | None]],
-    list[tuple[Device, VisibilityWindow, datetime | None]],
-]:
-    """Store all scan results in the database.
-
-    Args:
-        session: Database session.
-        data: Collected scan data.
-        whitelist: Whitelist manager.
-        alert_mgr: Alert manager.
-        gap: Visibility gap threshold in seconds.
-        config: Application configuration (for port scan settings).
-        ha_lookup: Pre-fetched Home Assistant entity lookup dict.
-        rescan_ports: Force port re-scan even if cached data exists.
-
-    Returns:
-        Tuple of (wifi_results, bt_results) for alerting.
-    """
+) -> _ScanPlan:
+    """Persist observations and plan follow-up work without making network calls."""
     # Only use this cycle's router responses, never cached identification or DNS.
     associated: set[str] = set()
     for state in data.router_states:
@@ -1014,20 +1014,8 @@ def _store_scan_results(
             result.mac_address = owners[ip]
     all_network_devices = data.arp_devices + data.ping_sweep_devices
     port_targets, port_summary = _process_network_devices(
-        session, all_network_devices, whitelist, alert_mgr, data, gap, config, ha_lookup, rescan_ports
+        session, all_network_devices, whitelist, alert_mgr, data.netbios_names, gap, config, ha_lookup, rescan_ports
     )
-    if port_targets:
-        _run_port_scan_phase(session, config, port_targets, port_summary, data.port_scans)
-    if config is not None and config.port_scan.enabled:
-        logger.info(
-            "Port scan phase finished: scanned %d host(s), reused cached results for %d, "
-            "skipped %d, found %d open port(s).",
-            port_summary.scanned_hosts,
-            port_summary.cached_hosts,
-            port_summary.skipped_hosts,
-            port_summary.total_open_ports,
-        )
-
     for mdns_dev in data.mdns_devices:
         _upsert_mdns_device(session, mdns_dev, whitelist, alert_mgr, gap)
 
@@ -1061,7 +1049,39 @@ def _store_scan_results(
     record_addresses(session, sightings, now)
     fold_made_up_records(session, owners, now)
 
-    return wifi_results, bt_results
+    return _ScanPlan(wifi_results + bt_results, port_targets, port_summary)
+
+
+def _enrich_scan(
+    engine: Engine,
+    config: AppConfig,
+    data: _ScanData,
+    plan: _ScanPlan,
+    ha_lookup: dict[str, HaDevice],
+    whitelist: WhitelistManager,
+    timings: dict[str, float] | None = None,
+) -> None:
+    if timings is None:
+        timings = {}
+    started = datetime.now(UTC)
+    with monitor.phase(timings, "ports"):
+        results = _scan_port_targets_parallel(plan.targets, config) if plan.targets else []
+    with monitor.phase(timings, "identity"):
+        evidence = _collect_identification(config, data)
+    with monitor.phase(timings, "enrichment"), continuous_radio.storage_lock, get_session(engine) as session:
+        if results:
+            _store_port_results(session, config, plan, results, started, data.port_scans)
+        _apply_identification(session, evidence, data, ha_lookup)
+        _categorize_all_devices(session, whitelist)
+    if config.port_scan.enabled:
+        logger.info(
+            "Port scan phase finished: scanned %d host(s), reused cached results for %d, "
+            "skipped %d, found %d open port(s).",
+            plan.summary.scanned_hosts,
+            plan.summary.cached_hosts,
+            plan.summary.skipped_hosts,
+            plan.summary.total_open_ports,
+        )
 
 
 def _address_sightings(data: "_ScanData") -> list[tuple[str, str | None, str]]:
@@ -1092,137 +1112,18 @@ def _address_sightings(data: "_ScanData") -> list[tuple[str, str | None, str]]:
     return found
 
 
-def _process_network_devices(
-    session: DbSession,
-    network_devices: list[Any],
-    whitelist: WhitelistManager,
-    alert_mgr: AlertManager,
-    data: "_ScanData",
-    gap: int,
-    config: AppConfig | None,
-    ha_lookup: dict[str, Any] | None,
-    rescan_ports: bool,
-) -> tuple[list["_PortScanTarget"], "_PortScanSummary"]:
-    """Upsert each network device and collect port scan targets."""
-    port_summary = _PortScanSummary()
-    port_targets: list[_PortScanTarget] = []
-    port_scan_enabled = config is not None and config.port_scan.enabled
-    if port_scan_enabled:
-        mode = "full" if config.port_scan.ports == _FULL_TCP_PORTS else "configured"  # type: ignore[union-attr]
-        logger.info(
-            "Port scan phase started: %d network device(s), %d TCP port(s) per device, mode=%s, host_workers=%d.",
-            sum(1 for d in network_devices if d.ip_address),
-            len(config.port_scan.ports),  # type: ignore[union-attr]
-            mode,
-            config.port_scan.host_workers,  # type: ignore[union-attr]
-        )
-    refresh_after = None
-    if port_scan_enabled and (hours := active_option(session, NEW_PORT, "rescan_hours")):
-        refresh_after = timedelta(hours=hours)
-    for arp_dev in network_devices:
-        device = _upsert_network_device(
-            session,
-            arp_dev,
-            whitelist,
-            alert_mgr,
-            data.netbios_names,
-            gap,
-            config=config,
-            ha_lookup=ha_lookup or {},
-        )
-        if port_scan_enabled:
-            _classify_port_scan_target(arp_dev, device, rescan_ports, port_targets, port_summary, refresh_after)
-    return port_targets, port_summary
-
-
-def _classify_port_scan_target(
-    arp_dev: object,
-    device: Device,
-    rescan_ports: bool,
-    port_targets: list["_PortScanTarget"],
-    port_summary: "_PortScanSummary",
-    refresh_after: timedelta | None = None,
-) -> None:
-    """Classify a network device as a port-scan target, cached, or skipped."""
-    if not arp_dev.ip_address:  # type: ignore[attr-defined]
-        port_summary.skipped_hosts += 1
-    elif not rescan_ports and device.open_ports:
-        if refresh_after is not None and _port_scan_due(device, refresh_after):
-            port_targets.append(
-                _PortScanTarget(device.mac_address, arp_dev.ip_address, keep_unprobed=True)  # type: ignore[attr-defined]
-            )
-        else:
-            port_summary.cached_hosts += 1
-    else:
-        port_targets.append(_PortScanTarget(mac_address=device.mac_address, ip_address=arp_dev.ip_address))  # type: ignore[attr-defined]
-
-
-def _port_scan_due(device: Device, refresh_after: timedelta) -> bool:
-    """Whether the last scan of either kind is long enough ago."""
-    stamps = [as_utc(at) for at in (device.quick_port_scan_at, device.full_port_scan_at) if at is not None]
-    return not stamps or datetime.now(UTC) - max(stamps) >= refresh_after
-
-
-def _run_port_scan_phase(
-    session: DbSession,
-    config: AppConfig | None,
-    port_targets: list["_PortScanTarget"],
-    port_summary: "_PortScanSummary",
-    observations: list[PortScanObservation] | None = None,
-) -> None:
-    """Run port scans for all collected targets and persist results."""
-    if config is None or not config.port_scan.enabled:
-        return
-    session.flush()
-    scan_results = _scan_port_targets_parallel(port_targets, config)
-    probed = frozenset(config.port_scan.ports)
-    refreshed = {target.mac_address for target in port_targets if target.keep_unprobed}
-    for scan_result in scan_results:
-        port_device = session.query(Device).filter_by(mac_address=scan_result.mac_address).first()
-        if port_device is None:
-            continue
-        found, before = scan_result.open_ports, port_device.open_ports
-        if observations is not None:
-            observations.append(
-                PortScanObservation(
-                    mac=scan_result.mac_address,
-                    ip=scan_result.ip_address,
-                    open_ports={port.port: port.service for port in found},
-                    probed=probed,
-                    before=before,
-                    reliable=bool(found) or not before,
-                )
-            )
-        if scan_result.mac_address in refreshed:
-            # Nothing answering at all is more likely a sleeping device than every port closed.
-            kept = [port for port in decode_open_ports(before) if not found or port.port not in probed]
-            found = sorted([*found, *kept], key=lambda port: port.port)
-        port_device.open_ports = encode_open_ports(found) if found else ""
-        if config.port_scan.ports == _FULL_TCP_PORTS:
-            port_device.full_port_scan_at = datetime.now(UTC)
-        else:
-            port_device.quick_port_scan_at = datetime.now(UTC)
-        port_summary.scanned_hosts += 1
-        port_summary.total_open_ports += len(scan_result.open_ports)
-
-
 def _alert_new_tracked_devices(
-    tracked_results: list[tuple[Device, VisibilityWindow, datetime | None]],
+    plan: _ScanPlan,
+    new_macs: set[str],
     whitelist: WhitelistManager,
     alert_mgr: AlertManager,
 ) -> None:
-    """Send alerts for newly discovered tracked devices and returning devices.
-
-    Args:
-        tracked_results: List of (device, window, previous_last_seen) tuples from tracking.
-        whitelist: Whitelist manager.
-        alert_mgr: Alert manager.
-    """
+    """Report actual inserts, not devices whose unchanged fields happen to have equal timestamps."""
     warn_after_days = alert_mgr._config.warn_returning_after_days
     now = datetime.now(UTC)
-    for device, _window, previous_last_seen in tracked_results:
-        is_new_device = device.created_at == device.updated_at
-        if is_new_device:
+    for device, _window, previous_last_seen in plan.tracked:
+        if device.mac_address in new_macs:
+            new_macs.remove(device.mac_address)
             alert_mgr.on_new_device(
                 mac_address=device.mac_address,
                 device_type=device.device_type,
@@ -1284,7 +1185,7 @@ def _scan_port_target(target: _PortScanTarget, config: AppConfig) -> _PortScanRe
         "Port scan started for one host across %d TCP port(s).",
         len(config.port_scan.ports),
     )
-    scan_start = time.time()
+    scan_start = time.monotonic()
     open_ports = scan_host_ports(
         target.ip_address,
         ports=config.port_scan.ports,
@@ -1295,7 +1196,7 @@ def _scan_port_target(target: _PortScanTarget, config: AppConfig) -> _PortScanRe
         mac_address=target.mac_address,
         ip_address=target.ip_address,
         open_ports=open_ports,
-        elapsed_seconds=time.time() - scan_start,
+        elapsed_seconds=time.monotonic() - scan_start,
     )
 
 
@@ -1303,7 +1204,7 @@ def _upsert_monitor_device(
     session: DbSession,
     monitor_dev: MonitorModeDevice,
     whitelist: WhitelistManager,
-    alert_mgr: AlertManager,
+    alert_mgr: AlertManager | PendingDiscoveries,
     gap_seconds: int,
 ) -> None:
     """Insert/update a device seen by the WiFi monitor mode scanner.
@@ -1381,7 +1282,7 @@ def _upsert_plugin_result(
     session: DbSession,
     result: ScanResult,
     whitelist: WhitelistManager,
-    alert_mgr: AlertManager,
+    alert_mgr: AlertManager | PendingDiscoveries,
     gap_seconds: int,
 ) -> None:
     """Insert/update a device reported by a scanner plugin.

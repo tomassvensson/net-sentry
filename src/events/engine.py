@@ -91,6 +91,13 @@ def evaluate_events(engine: Engine, facts: CycleFacts, only: str | None = None) 
                 session.flush()
                 created = len(alerting.created)
             count += created
+            if facts.config.metrics.enabled and created:
+                from src.metrics import ALERTS_TOTAL
+
+                for notification in alerting.created:
+                    priority = notification.priority or 3
+                    severity = "high" if priority >= 4 else "low" if priority <= 2 else "normal"
+                    ALERTS_TOTAL.labels(severity=severity).inc()
         except Exception:
             logger.exception("The %s alert could not be evaluated.", key)
     return count

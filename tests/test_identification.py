@@ -125,7 +125,7 @@ def test_dhcp_and_wsd_evidence_are_collected():
 
 
 def test_collector_applies_evidence_to_devices(db_session):
-    from src.main import _apply_identification, _ScanData
+    from src.main import _apply_identification, _collect_identification, _ScanData
 
     db_session.add(
         Device(mac_address=PHONE.mac, device_type="network", ip_address=PHONE.ip, open_ports="62078/62078", ping_ttl=64)
@@ -145,7 +145,7 @@ def test_collector_applies_evidence_to_devices(db_session):
             return {PHONE.mac: [Evidence("mdns", name="Anna’s iPhone", model="iPhone (iPhone15,2)", os="iOS")]}
 
     with patch("src.identification.get_identifier", return_value=FakeIdentifier()):
-        _apply_identification(db_session, AppConfig(), data, {})
+        _apply_identification(db_session, _collect_identification(AppConfig(), data), data, {})
     phone = db_session.query(Device).filter_by(mac_address=PHONE.mac).one()
     assert (phone.device_name, phone.os_guess, phone.vendor, phone.category) == (
         "Anna’s iPhone",
@@ -161,19 +161,19 @@ def test_collector_applies_evidence_to_devices(db_session):
 
 
 def test_collector_survives_identifier_failure(db_session):
-    from src.main import _apply_identification, _ScanData
+    from src.main import _apply_identification, _collect_identification, _ScanData
 
     db_session.add(Device(mac_address=PHONE.mac, device_type="network", ip_address=PHONE.ip, ping_ttl=128))
     db_session.flush()
     data = _ScanData()
     data.arp_devices = [NetworkDevice(PHONE.ip, PHONE.mac)]
     with patch("src.identification.get_identifier", side_effect=RuntimeError("boom")):
-        _apply_identification(db_session, AppConfig(), data, {})
+        _apply_identification(db_session, _collect_identification(AppConfig(), data), data, {})
     assert db_session.query(Device).one().os_guess == "Windows (TTL 128 family)"
 
 
 def test_ttl_32_while_asleep_keeps_the_os_seen_while_awake(db_session):
-    from src.main import _apply_identification, _ScanData
+    from src.main import _apply_identification, _collect_identification, _ScanData
 
     device = Device(mac_address=PHONE.mac, device_type="network", ip_address=PHONE.ip, ping_ttl=64)
     db_session.add(device)
@@ -181,16 +181,16 @@ def test_ttl_32_while_asleep_keeps_the_os_seen_while_awake(db_session):
     data = _ScanData()
     data.arp_devices = [NetworkDevice(PHONE.ip, PHONE.mac)]
     with patch("src.identification.get_identifier", side_effect=RuntimeError("off")):
-        _apply_identification(db_session, AppConfig(), data, {})
+        _apply_identification(db_session, _collect_identification(AppConfig(), data), data, {})
         assert device.os_guess.startswith("Linux/Android/Apple")
         device.ping_ttl = 32
-        _apply_identification(db_session, AppConfig(), data, {})
+        _apply_identification(db_session, _collect_identification(AppConfig(), data), data, {})
     assert device.os_guess.startswith("Linux/Android/Apple")
     assert json.loads(device.identity)["ttl"]["detail"] == "ping reply TTL 64"
 
 
 def test_port_evidence_is_cleared_when_ports_no_longer_match(db_session):
-    from src.main import _apply_identification, _ScanData
+    from src.main import _apply_identification, _collect_identification, _ScanData
 
     device = Device(mac_address=PHONE.mac, device_type="network", ip_address=PHONE.ip, open_ports="62078/62078")
     db_session.add(device)
@@ -198,10 +198,10 @@ def test_port_evidence_is_cleared_when_ports_no_longer_match(db_session):
     data = _ScanData()
     data.arp_devices = [NetworkDevice(PHONE.ip, PHONE.mac)]
     with patch("src.identification.get_identifier", side_effect=RuntimeError("off")):
-        _apply_identification(db_session, AppConfig(), data, {})
+        _apply_identification(db_session, _collect_identification(AppConfig(), data), data, {})
         assert "ports" in json.loads(device.identity)
         device.open_ports = "22/ssh"
-        _apply_identification(db_session, AppConfig(), data, {})
+        _apply_identification(db_session, _collect_identification(AppConfig(), data), data, {})
     assert device.identity is None
 
 

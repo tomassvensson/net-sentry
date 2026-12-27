@@ -316,8 +316,14 @@ def test_automatic_rescan_keeps_what_it_did_not_probe(world, enabled, age_hours,
     found = [OpenPort(port, {22: "ssh", 23: "telnet"}[port]) for port in answers]
     whitelist = MagicMock()
     whitelist.is_known.return_value = False
-    with patch("src.main.scan_host_ports", return_value=found) as probe, get_session(world.engine) as session:
-        main._store_scan_results(session, data, whitelist, MagicMock(), 300, config)
+    whitelist.get_entry.return_value = None
+    with get_session(world.engine) as session:
+        plan = main._store_scan_results(session, data, whitelist, MagicMock(), 300, config)
+    with (
+        patch("src.main.scan_host_ports", return_value=found) as probe,
+        patch("src.main._collect_identification", return_value={}),
+    ):
+        main._enrich_scan(world.engine, config, data, plan, {}, whitelist)
     assert probe.called == (enabled and age_hours > 24)
     with get_session(world.engine) as session:
         assert session.query(Device).one().open_ports == stored
@@ -935,6 +941,7 @@ def test_scan_and_inbound_alerts_to_a_fake_ntfy_server(world) -> None:
         with (
             patch("src.main._execute_all_scanners", return_value=data),
             patch("src.main._cycle_facts", side_effect=cycle_facts),
+            patch("src.main._collect_identification", return_value={}),
             patch("src.main._apply_identification"),
             patch("src.main._display_results"),
             patch("src.main.web_port_scan.retry_pending"),
