@@ -5,6 +5,7 @@ from datetime import datetime
 from functools import cached_property
 from typing import Any
 
+from src.arp_sample import Sample
 from src.config import AppConfig
 from src.host_dns import host_dns_servers
 from src.network_discovery import NetworkDevice, discover_default_gateways
@@ -44,6 +45,9 @@ class CycleFacts:
     scanner_results: dict[str, int] = field(default_factory=dict)
     scanner_failures: dict[str, str] = field(default_factory=dict)
     routers: list[Any] = field(default_factory=list)  # src.routers.status.RouterState
+
+    arp_snapshot: list[NetworkDevice] | None = None
+    arp_sample: Sample = field(default_factory=Sample)
 
     @cached_property
     def dns_servers(self) -> list[str] | None:

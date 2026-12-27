@@ -56,6 +56,7 @@ def _offline() -> Generator[None]:
         patch("src.network_discovery.lookup_vendor", return_value=None),
         patch("src.wifi_scanner.lookup_vendor", return_value=None),
         patch("src.main.lookup_vendor", return_value=None),
+        patch("src.arp_sample._listen"),
     ):
         yield
 
@@ -413,7 +414,8 @@ def test_gateway_change(world) -> None:
     assert world.alerts() == []
     world.cycle(1, [GW], arp=[arp(B, GW, other_addresses=["192.168.1.66"])])
     assert world.alerts() == [f"Gateway {GW} has a different MAC address"]
-    assert "192.168.1.66" in world.last().message and world.last().priority == 5
+    assert "192.168.1.66" in world.last().message and world.last().priority == 3
+    assert "Suspicious" in world.last().message
 
 
 def test_expected_takeover(world) -> None:
@@ -1325,3 +1327,96 @@ def test_manual_watch_survives_follow_up_and_rule_removal(world):
         existing = session.query(PresenceWatch).one()
         assert existing.mac_address == B and existing.cooldown_minutes == 17
         assert existing.automatic_until is None
+
+
+def test_arp_sample_announcement_burst_and_persistent_history(world):
+    from types import SimpleNamespace
+
+    from src.arp_sample import Sample
+    from src.events.arp import history
+
+    world.on(catalogue.ARP_SPOOFING)
+    sample = Sample("Sampled eth0")
+    for _ in range(5):
+        sample.observe({"ARP": SimpleNamespace(op=1, psrc=GW, pdst=GW, hwsrc=A)}, "eth0")
+    world.cycle(0, [GW], arp_sample=sample)
+    assert world.last().priority == 5
+    assert "announced 5 times" in world.last().message
+    with get_session(world.engine) as session:
+        row = history(session)["rows"][-1]
+        assert row["level"] == "Critical" and row["scope"] == f"eth0@{GW}"
+        assert "announcement" in row["evidence"]
+
+
+def test_arp_stale_does_not_replace_gateway_and_direct_reply_escalates(world):
+    from src.arp_sample import Sample
+
+    world.on(catalogue.ARP_SPOOFING)
+    world.cycle(0, [GW], arp=[arp(A, GW, interface="eth0")])
+    world.cycle(1, [GW], arp=[arp(B, GW, interface="eth0", arp_cache_state="stale")])
+    assert not world.alerts()
+    sample = Sample()
+    sample.replies["eth0", GW, B] = 1
+    world.cycle(2, [GW], arp_sample=sample)
+    assert world.last().priority == 5 and "ARP reply" in world.last().message
+    assert A in world.last().message
+
+
+def test_arp_trust_scoped_to_interface_and_gateway(world):
+    world.on(catalogue.ARP_SPOOFING, gateway_trust=[f"eth0@{GW}={A}", f"eth0@{GW}={B}"])
+    for interface in ("eth0", "eth1"):
+        world.cycle(0, [GW], arp=[arp(A, GW, interface=interface)])
+        world.cycle(1, [GW], arp=[arp(B, GW, interface=interface)])
+    assert len(world.alerts()) == 1 and "eth1" in world.last().message
+    world.cycle(2, [GW], arp=[arp(C, GW, interface="eth0")])
+    assert world.last().priority == 5 and "eth0" in world.last().message
+    with pytest.raises(ValueError, match="gateway"):
+        world.on(catalogue.ARP_SPOOFING, gateway_trust=["invalid"])
+
+
+def test_arp_latest_snapshot_and_untrusted_claimant(world):
+    world.on(catalogue.ARP_SPOOFING, gateway_trust=[f"eth0@{GW}={A}"])
+    combined = [arp(A, GW, interface="eth0"), arp(B, GW, interface="eth0")]
+    world.cycle(0, [GW], arp=combined, arp_snapshot=combined[:1])
+    assert not world.alerts()
+    world.cycle(1, [GW], arp=combined, arp_snapshot=combined)
+    assert world.last().priority == 5 and B in world.last().message
+    assert "Untrusted gateway" in world.last().title
+
+
+def test_arp_mesh_node_and_reboot_use_recorded_router_context(world):
+    from src.config import RouterConfig
+    from src.models import ConnectivityPeriod, LineSample
+
+    world.config.routers = [RouterConfig(type="asuswrt", url=f"https://{GW}", name="Demo")]
+    world.on(catalogue.ARP_SPOOFING)
+    world.cycle(0, [GW], arp=[arp(A, GW)])
+    with get_session(world.engine) as session:
+        session.add(
+            LineSample(at=naive(at(1)), router="Demo", uptime=15, ethernet_ports={f"{B}/LAN 1": {"node": "Kitchen"}})
+        )
+        session.add(
+            ConnectivityPeriod(started_at=naive(at(0)), checked_at=naive(at(1)), readings={"Router": None}, checks=2)
+        )
+    world.cycle(2, [GW], arp=[arp(B, GW)])
+    assert world.last().priority == 1 and "AiMesh Kitchen" in world.last().message
+    assert "reboot" in world.last().message and "reachability loss" in world.last().message
+    world.cycle(3, [GW], arp=[arp(C, GW)])
+    assert world.last().priority == 3
+
+
+def test_arp_sample_only_when_enabled(world):
+    from src.arp_sample import sampling
+
+    with patch("src.arp_sample._listen") as listen:
+        with sampling(world.engine, True):
+            pass
+        listen.assert_not_called()
+        world.on(catalogue.ARP_SPOOFING)
+        with sampling(world.engine, True):
+            pass
+        listen.assert_called_once()
+        world.on(catalogue.ARP_SPOOFING, sample=False)
+        with sampling(world.engine, True):
+            pass
+        listen.assert_called_once()

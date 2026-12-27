@@ -4,6 +4,7 @@ Scans for WiFi networks, Bluetooth devices, and local network devices,
 then stores results in the database and displays a human-readable table.
 """
 
+import copy
 import functools
 import ipaddress
 import json
@@ -23,6 +24,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from src import connectivity, continuous_radio
 from src.alert import AlertManager, PendingDiscoveries
+from src.arp_sample import Sample, sampling
 from src.bluetooth_scanner import BLE_PLATFORMS, BluetoothDevice, scan_ble_devices, scan_bluetooth_devices
 from src.cli_export import _run_cli_export as _run_cli_export
 from src.config import AppConfig, load_config
@@ -305,8 +307,9 @@ def _run_single_scan(
     timings: dict[str, float] = {}
     with monitor.phase(timings, "heartbeat"):
         _record_heartbeat(engine, config)
-    with monitor.phase(timings, "scanners"):
+    with monitor.phase(timings, "scanners"), sampling(engine, config.scan.arp_enabled) as sample:
         scan_data = _execute_all_scanners(config, force_host_discovery=rescan_ports)
+    scan_data.arp_sample = sample
     gap = config.scan.gap_seconds
     with monitor.phase(timings, "routers"):
         _poll_routers(engine, config, scan_data)
@@ -418,6 +421,8 @@ def _cycle_facts(config: AppConfig, data: "_ScanData", started: datetime) -> Cyc
         finished=datetime.now(UTC),
         config=config,
         arp=data.arp_devices,
+        arp_sample=data.arp_sample,
+        arp_snapshot=data.arp_snapshot,
         pings=data.ping_sweep_devices,
         mdns=data.mdns_devices,
         ssdp=data.ssdp_devices,
@@ -491,6 +496,8 @@ class _ScanData:
 
     __slots__ = (
         "arp_devices",
+        "arp_sample",
+        "arp_snapshot",
         "bt_devices",
         "dhcp_devices",
         "ipv6_neighbors",
@@ -513,6 +520,8 @@ class _ScanData:
         self.wifi_networks: list[WifiNetwork] = []
         self.bt_devices: list[BluetoothDevice] = []
         self.arp_devices: list[NetworkDevice] = []
+        self.arp_sample = Sample()
+        self.arp_snapshot: list[NetworkDevice] | None = None
         self.ping_sweep_devices: list[NetworkDevice] = []
         self.mdns_devices: list[MdnsDevice] = []
         self.ssdp_devices: list[SsdpDevice] = []
@@ -654,6 +663,9 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
                 data.scanner_failures.setdefault(name, result.error or "no discovery protocol started")
             _dispatch_scanner_result(name, result, data)
 
+    # Discovery merges multiple reads and leases. Only the latest successful ARP read
+    # can establish simultaneous claims. Preserve it before discovery mutates entries.
+    data.arp_snapshot = [copy.copy(dev) for dev in data.arp_devices]
     # A sweep populates the OS ARP cache; refresh it afterwards so LAN hosts
     # are stored and port-scanned under their real MAC instead of pseudo-MACs.
     if data.ping_sweep_devices and config.scan.arp_enabled:
@@ -662,6 +674,8 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
         refreshed_arp = _run_scanner("ARP refresh", scan_arp_table, refresh_failures)
         if reason := refresh_failures.get("ARP refresh"):
             data.scanner_failures.setdefault("ARP", reason)
+        else:
+            data.arp_snapshot = [copy.copy(dev) for dev in refreshed_arp]
         data.arp_devices = _merge_network_devices_by_mac(data.arp_devices, refreshed_arp, keep_replaced=True)
         logger.info("ARP refresh finished: %d total ARP device(s).", len(data.arp_devices))
 
@@ -770,6 +784,7 @@ def _merge_network_devices_by_mac(
         current.vendor = device.vendor or current.vendor
         current.arp_type = device.arp_type or current.arp_type
         current.needs_confirmation = device.needs_confirmation
+        current.arp_cache_state = device.arp_cache_state
         current.network_segment = device.network_segment or current.network_segment
 
     return ordered

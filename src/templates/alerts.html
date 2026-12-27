@@ -85,6 +85,7 @@
                 </ul>
             </div>
             {% endif %}
+            {% if spec.key == 'arp_spoofing' %}<p><a href="/security#arp-history">View ARP ownership history and network identifiers</a></p>{% endif %}
             {% if spec.key in warnings %}<p class="warning">{{ warnings[spec.key] }}</p>{% endif %}
             {% if spec.key == 'inbound_activity' %}<p><a href="/network-tools#inbound">View live inbound activity</a></p>{% endif %}
         </div>

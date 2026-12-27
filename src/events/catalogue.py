@@ -1,5 +1,6 @@
 """Every alert and the options the operator can set."""
 
+import ipaddress
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -107,6 +108,20 @@ class Option:
             if re.fullmatch(r"[0-9]{1,5}", text) and 1 <= int(text) <= 65535:
                 return int(text)
             raise ValueError(f"{self.label}: {text[:20]!r} is not a TCP port")
+        if self.name == "gateway_trust":
+            scope, _, mac = text.partition("=")
+            interface, _, gateway = scope.partition("@")
+            if (
+                not interface.strip()
+                or len(interface) > 64
+                or not re.fullmatch(r"[a-fA-F0-9]{2}([:-][a-fA-F0-9]{2}){5}", mac.strip())
+            ):
+                raise ValueError("Use interface@gateway=MAC, one per line")
+            try:
+                address = ipaddress.IPv4Address(gateway.strip())
+            except ValueError as exc:
+                raise ValueError("Use an IPv4 gateway address") from exc
+            return f"{interface.strip()}@{address}={normalize_mac(mac.strip())}"
         if self.kind == "macs":
             if re.fullmatch(r"[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}", text):
                 return normalize_mac(text)
@@ -275,15 +290,24 @@ SPECS: tuple[EventSpec, ...] = (
         "Possible ARP spoofing",
         "The gateway's MAC address changes, or two MACs claim the same IP.",
         (
+            Option("sample", "flag", "Sample ARP packets for six seconds during discovery", True),
+            Option("burst", "number", "Announcements per sender in one sample before warning", 5, low=2, high=4096),
+            Option(
+                "gateway_trust",
+                "words",
+                "Trusted gateways by network",
+                [],
+                hint="Use interface@gateway=MAC from ARP history. On Windows the interface is the local IPv4 address.",
+            ),
             Option("gateway_change", "flag", "The gateway's MAC changes", True),
             Option("ip_conflict", "flag", "Two MACs claim one IP", True),
             Option("flip_minutes", "number", "An IP going back and forth within (minutes) is a conflict", 10, low=1),
             Option(
                 "expected_macs",
                 "macs",
-                "MACs that may take over an address",
+                "Allowed takeovers on every network (legacy)",
                 [],
-                hint="For example a backup router or a sleep proxy.",
+                hint="Prefer network-specific trust. This list also affects non-gateway IP conflicts.",
             ),
         ),
         priority=5,

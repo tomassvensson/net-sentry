@@ -1,6 +1,5 @@
 """Alerts about who is on the LAN: unknown devices, possible ARP spoofing, suspicious devices."""
 
-from collections import defaultdict
 from datetime import datetime, timedelta
 
 from sqlalchemy import func
@@ -9,7 +8,6 @@ from src.device_dedup import is_live, made_up_macs
 from src.events.facts import CycleFacts
 from src.events.store import Alerting, safe
 from src.models import Device, DeviceAddress, VisibilityWindow
-from src.network_discovery import MAX_ADDRESSES_ONE_DEVICE
 from src.notifications import clock_marker, format_duration
 from src.presence_calendar import as_naive_utc, as_utc, collector_intervals, observation_coverage, observed_time
 
@@ -89,85 +87,6 @@ def check_unknown_joins(alerting: Alerting, facts: CycleFacts) -> None:
             "|".join(sorted(mac for mac, _, _ in arrived)),
             f"{len(arrived)} unknown devices joined the LAN",
             f"Seen {clock_marker(alerting.now)}: {'; '.join(listed)}.",
-        )
-
-
-def check_arp_spoofing(alerting: Alerting, facts: CycleFacts) -> None:
-    """Report a changed gateway MAC and IPs claimed by two MACs."""
-    expected = set(alerting.options["expected_macs"])
-    if alerting.options["gateway_change"]:
-        _check_gateways(alerting, facts, expected)
-    if alerting.options["ip_conflict"]:
-        _check_conflicts(alerting, facts, expected)
-
-
-def _check_gateways(alerting: Alerting, facts: CycleFacts, expected: set[str]) -> None:
-    for gateway in facts.gateways:
-        owners = {
-            dev.mac_address
-            for dev in facts.arp
-            if dev.arp_type not in ("dhcp", "ping") and gateway in (dev.ip_address, *dev.other_addresses)
-        }
-        if not owners:
-            continue
-        subject = f"gateway|{gateway}"
-        state = alerting.get(subject)
-        if state is None:
-            alerting.put(subject, {"mac": min(owners)})
-            continue
-        if state["mac"] in owners:
-            continue  # a second claimant is reported as a conflict
-        mac = min(owners)
-        alerting.put(subject, {"mac": mac})
-        if mac in expected:
-            continue
-        others = sorted(
-            {ip for dev in facts.arp if dev.mac_address == mac for ip in (dev.ip_address, *dev.other_addresses)}
-            - {gateway}
-        )
-        also = f" The new MAC also answers for {', '.join(others[:5])}." if others else ""
-        alerting.alert(
-            f"{subject}|{mac}",
-            f"Gateway {gateway} has a different MAC address",
-            f"It was {alerting.who(state['mac'])} and is now {alerting.who(mac)}, seen {clock_marker(alerting.now)}."
-            f"{also} Possible ARP spoofing, unless you replaced the router or changed networks.",
-            mac=mac,
-        )
-
-
-def _check_conflicts(alerting: Alerting, facts: CycleFacts, expected: set[str]) -> None:
-    gateways = set(facts.gateways)
-    # (interface, IP): two networks on two adapters may both use 192.168.1.1
-    claims: dict[tuple[str, str], set[str]] = defaultdict(set)
-    for dev in facts.arp:
-        if not is_live(dev) or dev.mac_address in made_up_macs(dev.ip_address):
-            continue
-        ips = [dev.ip_address, *dev.other_addresses]
-        if len(ips) > MAX_ADDRESSES_ONE_DEVICE:
-            ips = [ip for ip in ips if ip in gateways]  # proxy ARP answers for everyone
-        for ip in ips:
-            claims[(dev.interface or "", ip)].add(dev.mac_address)
-    window = timedelta(minutes=alerting.options["flip_minutes"])
-    for (interface, ip), macs in claims.items():
-        subject = f"claim|{interface}|{ip}"
-        history: list[list[str]] = (alerting.get(subject) or {"history": []})["history"]
-        conflict: set[str] = set(macs) if len(macs) > 1 else set()
-        if len(macs) == 1:
-            mac = next(iter(macs))
-            if not history or history[-1][0] != mac:
-                history.append([mac, alerting.stamp()])
-                if len(history) >= 3 and history[-3][0] == mac and alerting.since(history[-2][1]) <= window:
-                    conflict = {mac, history[-2][0]}
-                alerting.put(subject, {"history": history[-4:]})
-        if len(conflict - expected) < 2:
-            continue
-        pair = sorted(conflict)
-        alerting.alert(
-            f"conflict|{interface}|{ip}|{pair}",
-            f"Two MAC addresses claim {safe(ip)}",
-            f"{' and '.join(alerting.who(mac) for mac in pair[:4])} both claim {safe(ip)}, "
-            f"seen {clock_marker(alerting.now)}. Possible ARP spoofing, or an IP address conflict.",
-            mac=None,
         )
 
 

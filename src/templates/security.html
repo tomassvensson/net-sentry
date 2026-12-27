@@ -52,7 +52,7 @@ summary { cursor:pointer }
 <main id="security-overview">
 <nav class="jump" aria-label="Security sections">
 <a href="#recent-alerts">Alerts ({{ alerts|length }})</a><a href="#syslog">Live syslog</a>
-<a href="#blocked">Firewall rankings</a><a href="#router-review">Router settings</a>
+<a href="#arp-history">ARP history</a><a href="#blocked">Firewall rankings</a><a href="#router-review">Router settings</a>
 </nav>
 <div class="grid">
 <section><h2>Live monitoring</h2>
@@ -95,6 +95,29 @@ summary { cursor:pointer }
 <div class="logs"><table aria-label="Received syslog messages">
 <thead><tr><th>Received (UTC)</th><th>Sender</th><th>Classification</th><th>Source</th><th>Destination</th><th>Protocol</th><th>TCP estimate</th><th>Details</th></tr></thead>
 <tbody id="log-rows"></tbody></table></div><p id="no-logs" hidden></p></div></section>
+<section id="arp-history">
+    <h2>ARP ownership history</h2>
+    <p><a href="/alerts#alert-arp_spoofing">Configure ARP alerts</a> · {% if not arp_enabled %}Monitoring off{% elif arp_history %}{{ arp_history.sample }}{% else %}Waiting for the first scan{% endif %}</p>
+    <p>Latest 500 changes and bursts. A cached address can be out of date. A captured reply confirms a claim, not the sender’s identity.</p>
+    {% if arp_history.rows %}
+    <div class="logs" tabindex="0" role="region" aria-label="ARP ownership records">
+        <table aria-label="ARP ownership history">
+            <thead><tr><th>Observed (UTC)</th><th>Confidence</th><th>Event</th><th>Interface @ IPv4</th><th>Claimants and evidence</th><th>Previous MAC</th><th>Context</th></tr></thead>
+            <tbody>
+            {% for row in arp_history.rows|reverse %}
+                <tr>
+                    <td>{{ row.at[:19]|replace('T',' ') }}</td>
+                    <td class="{{ 'tone-danger' if row.level == 'Critical' else 'tone-review' if row.level == 'Suspicious' else 'tone-info' }}">{{ row.level }}</td>
+                    <td>{{ row.reason }}</td>
+                    <td>{{ row.scope }}{% if row.gateway %} · Gateway{% endif %}</td>
+                    <td>{{ row.evidence }}</td><td>{{ row.previous or '—' }}</td><td>{{ row.context or '—' }}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}<p>No ownership changes recorded.</p>{% endif %}
+</section>
 <section id="router-review"><h2>Router security settings</h2>
 <p>First readings establish a baseline. Later changes use <a href="/alerts#alert-network_security">Network security signals</a>. Wi-Fi alerts cover downgrades. Forwarding rules show a count and fingerprint, so an edit can be detected even when the count stays the same.</p>
 {% for audit in audits %}
@@ -233,6 +256,9 @@ function renderLogs(){
     body.replaceChildren();
     for(const entry of rows.slice(logPage*pageSize,(logPage+1)*pageSize)){
         const row=body.insertRow();
+        if(entry.kind==='Security warning') row.className='security-warning';
+        else if(entry.kind==='Failed login') row.className='login-failure';
+        else if(entry.kind==='Firewall block') row.className='firewall-block';
         for(const key of ['at','sender','kind','source','destination','protocol','estimate','detail']) row.insertCell().textContent=entry[key]||'—';
     }
     field('log-count').textContent=rows.length+' of '+logs.length+' matching · '+(field('pause').checked?'Paused':'refresh every 5 s');

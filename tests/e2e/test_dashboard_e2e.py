@@ -2871,3 +2871,45 @@ def test_long_absence_alert_settings(page: Page, base_url: str):
     expect(card.get_by_role("switch")).to_be_checked()
     card.get_by_role("switch").click()
     expect(card.locator(".message")).to_have_text("Switched off.")
+
+
+@pytest.mark.e2e
+def test_arp_ownership_history(page: Page, base_url: str):
+    import json
+
+    from src.api import _engine
+    from src.database import get_session
+    from src.events.arp import HISTORY
+    from src.events.catalogue import ARP_SPOOFING
+    from src.models import EventState
+
+    row = {
+        "at": "2026-01-02T03:04:05",
+        "scope": "eth0@192.0.2.1",
+        "reason": "Gateway change",
+        "gateway": True,
+        "evidence": "02:00:00:00:00:01 (ARP reply)",
+        "previous": None,
+        "context": "AiMesh Kitchen",
+        "level": "Critical",
+    }
+    with get_session(_engine) as session:
+        session.merge(
+            EventState(
+                key=ARP_SPOOFING,
+                subject=HISTORY,
+                updated_at=datetime.now(),
+                data=json.dumps({"sample": "Sampled eth0", "rows": [row]}),
+            )
+        )
+    try:
+        page.goto(base_url + "/alerts")
+        page.get_by_role("link", name="View ARP ownership history and network identifiers").click()
+        table = page.get_by_role("table", name="ARP ownership history")
+        expect(table).to_contain_text("AiMesh Kitchen")
+        expect(table).to_contain_text("Critical")
+        page.set_viewport_size({"width": 390, "height": 840})
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    finally:
+        with get_session(_engine) as session:
+            session.query(EventState).filter_by(key=ARP_SPOOFING, subject=HISTORY).delete()

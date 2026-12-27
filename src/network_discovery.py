@@ -51,6 +51,7 @@ class NetworkDevice:
     ping_ttl: int | None = None
     # Cached addresses remain probe candidates, even when they cannot prove presence.
     needs_confirmation: bool = False
+    arp_cache_state: str = ""
 
     def __post_init__(self) -> None:
         """Post-initialization: look up vendor and check for randomization."""
@@ -198,6 +199,7 @@ def _parse_arp_entry(
         mac_address=mac,
         interface=interface,
         arp_type=arp_type,
+        arp_cache_state="cache only",
         needs_confirmation=True,  # Windows arp -a does not report reachability.
     )
     seen_macs[mac] = device
@@ -260,6 +262,7 @@ def _parse_ip_neigh_output(output: str) -> list[NetworkDevice]:
             interface=interface,
             arp_type=arp_type,
             needs_confirmation=state != "reachable",
+            arp_cache_state=state,
         )
         devices.append(seen_macs[mac])
 

@@ -3157,7 +3157,7 @@ def _alert_learned(session: Session) -> dict[str, list[str]]:
     learned: dict[str, list[str]] = {ARP_SPOOFING: [], EVIL_TWIN: [], DNS_CHANGED: [], SECOND_DHCP: []}
     for row in session.query(EventState).filter(EventState.key.in_(list(learned))).order_by(EventState.subject):
         data = json.loads(row.data)
-        if row.key == ARP_SPOOFING and row.subject.startswith("gateway|"):
+        if row.key == ARP_SPOOFING and row.subject.startswith("gateway|") and data.get("mac"):
             learned[row.key].append(f"Gateway {row.subject.partition('|')[2]}: {data['mac']}")
         elif row.key == EVIL_TWIN and row.subject.startswith("ssid|"):
             learned[row.key].append(f"{data['ssid']}: {', '.join(sorted(data['aps'])) or 'none'}")
@@ -3324,9 +3324,18 @@ def radio_diagnostics_page(
 
 @app.get("/security", response_class=HTMLResponse)
 def security_page(request: Request, session: DbSession, _user: UiAuthUser) -> HTMLResponse:
+    from src.events.arp import history
     from src.events.security import dashboard
 
-    return templates.TemplateResponse(request=request, name="security.html", context=dashboard(session))
+    return templates.TemplateResponse(
+        request=request,
+        name="security.html",
+        context={
+            **dashboard(session),
+            "arp_history": history(session),
+            "arp_enabled": general_setting(session)[0] and resolve(session, ARP_SPOOFING).enabled,
+        },
+    )
 
 
 # Register all v1 routes with the app
