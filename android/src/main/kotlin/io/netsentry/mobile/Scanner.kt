@@ -1,5 +1,6 @@
 package io.netsentry.mobile
 
+import androidx.core.content.edit
 import android.Manifest.permission.*
 import android.annotation.SuppressLint
 import android.app.Application
@@ -14,6 +15,7 @@ import android.bluetooth.le.*
 import android.content.*
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.util.isNotEmpty
 import android.location.LocationManager
 import android.net.wifi.WifiManager
 import android.os.*
@@ -386,7 +388,7 @@ class Scanner(private val app: Application) : AndroidViewModel(app) {
                 try {
                     val ad = result.scanRecord
                     val ids = ad?.manufacturerSpecificData
-                    val company = if (ids != null && ids.size() > 0) ids.keyAt(0) else null
+                    val company = if (ids != null && ids.isNotEmpty()) ids.keyAt(0) else null
                     val detail = bleDetail(company, ad?.serviceUuids.orEmpty().map { it.toString() },
                         result.isConnectable, ad?.txPowerLevel)
                     record(result.device.address, ad?.deviceName?.takeIf { it.isNotBlank() } ?: result.device.name, detail, result.rssi,
@@ -476,14 +478,13 @@ class Scanner(private val app: Application) : AndroidViewModel(app) {
             buffer.toByteArray()
         }
         val restored = decodeBackup(bytes.decodeToString())
-        for ((name, radios) in restored) withInventory(name) { store ->
-            for ((radio, rows) in radios) {
-                val current = store.load(radio).sorted().associateBy { it.address }
-                store.save(radio, rows.map { merge(current[it.address], it) })
+        for ((name, radios) in restored) {
+            withInventory(name) { it.restore(radios) }
+            // Each inventory has a separate DB. Keep completed restores accessible if a later one fails.
+            app.getSharedPreferences("inventories", Context.MODE_PRIVATE).edit {
+                putStringSet("names", inventories() + name)
             }
         }
-        app.getSharedPreferences("inventories", Context.MODE_PRIVATE).edit()
-            .putStringSet("names", inventories() + restored.keys).apply()
         restored.values.sumOf { radios -> radios.values.sumOf { it.size } }
     }
 

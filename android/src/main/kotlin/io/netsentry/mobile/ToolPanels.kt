@@ -1,5 +1,6 @@
 package io.netsentry.mobile
 
+import androidx.core.content.edit
 import androidx.activity.compose.LocalActivity
 import android.content.Context
 import android.content.Intent
@@ -43,7 +44,10 @@ fun ToolsBar(s: Screen) {
     val prefs = profiles(context)
     val names = prefs.getStringSet("names", setOf("Default")).orEmpty() + "Default"
     fun switch(value: String) {
-        prefs.edit().putStringSet("names", names + value).putString("active", value).apply()
+        prefs.edit {
+            putStringSet("names", names + value)
+            putString("active", value)
+        }
         activity.startActivity(Intent(context, MainActivity::class.java))
         activity.finish()
     }

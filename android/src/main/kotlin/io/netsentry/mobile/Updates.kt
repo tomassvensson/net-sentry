@@ -1,11 +1,12 @@
 package io.netsentry.mobile
 
+import androidx.core.content.edit
 import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -67,12 +68,12 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
         private set
 
     init {
-        prefs.edit().putString("history", installHistory.joinToString("\n")).apply()
+        prefs.edit { putString("history", installHistory.joinToString("\n")) }
         if (host.isNotEmpty()) checkNow(save = false)
     }
 
     fun forget() {
-        prefs.edit().putString("host", "").apply()
+        prefs.edit { putString("host", "") }
         host = ""
         ready = false
         status = ui(R.string.upd_off)
@@ -86,7 +87,7 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
             status = ui(R.string.upd_enter_ip)
             return
         }
-        if (save) prefs.edit().putString("host", address).apply()
+        if (save) prefs.edit { putString("host", address) }
         busy = true
         ready = false
         status = ui(R.string.upd_checking)
@@ -103,7 +104,7 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
                 }
             } finally {
                 lastCheck = "${stamp(System.currentTimeMillis())} · ${status(app.resources)}"
-                prefs.edit().putString("lastCheck", lastCheck).apply()
+                prefs.edit { putString("lastCheck", lastCheck) }
                 busy = false
             }
         }
@@ -161,7 +162,7 @@ class Updates(private val app: Application) : AndroidViewModel(app) {
         try {
             if (!pm.canRequestPackageInstalls()) {
                 status = ui(R.string.upd_allow)
-                context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}")))
+                context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${app.packageName}".toUri()))
                 return
             }
             val uri = FileProvider.getUriForFile(context, "${app.packageName}.updates", apk)

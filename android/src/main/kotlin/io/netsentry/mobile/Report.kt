@@ -1,5 +1,6 @@
 package io.netsentry.mobile
 
+import androidx.core.content.edit
 import android.app.ActivityManager
 import android.app.Application
 import android.app.ApplicationExitInfo
@@ -45,7 +46,7 @@ object Crashes {
 
     fun dismiss(context: Context) {
         file(context).delete()
-        prefs(context).edit().putLong("seen", System.currentTimeMillis()).apply()
+        prefs(context).edit { putLong("seen", System.currentTimeMillis()) }
     }
 }
 

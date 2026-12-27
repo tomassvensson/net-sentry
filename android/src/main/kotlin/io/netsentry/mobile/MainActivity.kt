@@ -1,9 +1,10 @@
 package io.netsentry.mobile
 
+import androidx.core.content.edit
 import android.Manifest
 import android.content.Intent
 import android.net.ConnectivityManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -135,7 +136,7 @@ class MainActivity : ComponentActivity() {
         val cm = getSystemService(ConnectivityManager::class.java)
         val gateway = cm.getLinkProperties(cm.activeNetwork)?.routes.orEmpty().filter { it.isDefaultRoute }
             .mapNotNull { it.gateway?.hostAddress }.firstOrNull { privateHost(it) != null } ?: return false
-        return runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://$gateway/"))) }.isSuccess
+        return runCatching { startActivity(Intent(Intent.ACTION_VIEW, "http://$gateway/".toUri())) }.isSuccess
     }
 
     override fun onStart() {

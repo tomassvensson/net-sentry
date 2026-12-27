@@ -1,5 +1,6 @@
 package io.netsentry.mobile
 
+import androidx.core.content.edit
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -76,8 +77,11 @@ object Watch {
     fun enable(context: Context, inventory: String): Boolean {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         val network = cm.activeNetwork?.let(cm::fingerprintOf) ?: return false
-        prefs(context).edit().putString("network", network).putString("inventory", inventory)
-            .putBoolean("baseline", true).apply()
+        prefs(context).edit {
+            putString("network", network)
+            putString("inventory", inventory)
+            putBoolean("baseline", true)
+        }
         val request = PeriodicWorkRequestBuilder<WatchWorker>(15, TimeUnit.MINUTES)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
         WorkManager.getInstance(context)
@@ -86,7 +90,7 @@ object Watch {
     }
 
     fun disable(context: Context) {
-        prefs(context).edit().clear().apply()
+        prefs(context).edit { clear() }
         WorkManager.getInstance(context).cancelUniqueWork(WORK)
     }
 
@@ -108,7 +112,7 @@ object Watch {
             store.save(Radio.LAN, outcome.changed)
             outcome.added
         }
-        prefs.edit().putBoolean("baseline", false).apply()
+        prefs.edit { putBoolean("baseline", false) }
         if (added.isNotEmpty()) notify(context, added)
     }
 

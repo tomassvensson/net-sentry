@@ -2,7 +2,7 @@ package io.netsentry.mobile
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -38,7 +38,7 @@ enum class Problem(val title: Int, val text: Int, val fix: Int?) {
 
     /** The settings screen that solves this, or null when scanning again is the remedy. */
     fun settings(context: Context): Intent? = when (this) {
-        PERMISSION -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+        PERMISSION -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${context.packageName}".toUri())
         LOCATION -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
         WIFI, LAN -> Intent(Settings.Panel.ACTION_WIFI)
         BLUETOOTH -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
