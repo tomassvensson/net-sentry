@@ -27,6 +27,7 @@ fun decodeBackup(text: String): Inventories {
     return all.keys().asSequence().associateWith { name ->
         require(name.matches(inventoryName)) { "Bad inventory name" }
         val list = all.getJSONArray(name)
+        val seen = mutableSetOf<Pair<Radio, String>>()
         List(list.length()) { index ->
             val row = list.getJSONObject(index)
             fun optional(key: String) = if (row.isNull(key)) null else row.getString(key).take(500)
@@ -38,7 +39,9 @@ fun decodeBackup(text: String): Inventories {
                 optional("hostname"), row.optBoolean("known"))
             require(reading.address.isNotBlank() && reading.address.length <= 100 && reading.first > 0 &&
                 reading.last >= reading.first && reading.count > 0) { "Bad entry" }
-            Radio.valueOf(row.getString("radio")) to reading
+            val radio = Radio.valueOf(row.getString("radio"))
+            require(seen.add(radio to reading.address)) { "Duplicate reading in inventory" }
+            radio to reading
         }.groupBy({ it.first }, { it.second })
     }
 }

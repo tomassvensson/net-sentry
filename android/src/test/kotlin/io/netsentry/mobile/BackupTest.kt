@@ -13,6 +13,13 @@ class BackupTest {
         assertEquals(inventories, decodeBackup(encodeBackup(inventories)))
     }
 
+    @Test fun rejectsDuplicateAddressesOnlyWithinOneRadioAndInventory() {
+        val invalid = encodeBackup(mapOf("Default" to mapOf(Radio.LAN to listOf(row, row))))
+        assertTrue(runCatching { decodeBackup(invalid) }.isFailure)
+        val valid = mapOf("Default" to mapOf(Radio.LAN to listOf(row), Radio.BLE to listOf(row)))
+        assertEquals(valid, decodeBackup(encodeBackup(valid)))
+    }
+
     @Test fun rejectsDamagedFiles() {
         val good = encodeBackup(mapOf("Default" to mapOf(Radio.LAN to listOf(row))))
         for (bad in listOf("", "{}", good.dropLast(5), good.replace("\"format\":1", "\"format\":9"),
