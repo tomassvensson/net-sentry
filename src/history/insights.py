@@ -19,6 +19,7 @@ from src.history.record import TOTAL
 from src.models import (
     AccessPointSample,
     Device,
+    EventState,
     PingSample,
     ScanSample,
     TrafficCounter,
@@ -411,8 +412,15 @@ def roaming(session: Session, hours: int, now: datetime) -> dict[str, Any]:
     """Which access point and band each Wi-Fi device used over time, and clients per access point and band."""
     start, end = _window(hours, now)
     grid = _Grid(start, end, step_seconds(timedelta(hours=hours), 900))
+    import json
+
+    aliases = {}
+    for subject, raw in session.query(EventState.subject, EventState.data).filter(EventState.subject.like("mesh|%")):
+        label, _, mac = subject.removeprefix("mesh|").rpartition("|")
+        if name := json.loads(raw).get("name"):
+            aliases[label, mac.upper()] = name
     rows = (
-        session.query(WifiSample.mac_address, WifiSample.at, WifiSample.via, WifiSample.band)
+        session.query(WifiSample.mac_address, WifiSample.at, WifiSample.via, WifiSample.band, WifiSample.router)
         .filter(WifiSample.at >= start, WifiSample.at <= end)
         .order_by(WifiSample.mac_address, WifiSample.at)
     )
@@ -420,8 +428,9 @@ def roaming(session: Session, hours: int, now: datetime) -> dict[str, Any]:
     per_band: dict[str, list[set[str]]] = defaultdict(lambda: [set() for _ in grid.seconds])
     spans: dict[str, list[list[Any]]] = defaultdict(list)
     switches: dict[str, int] = defaultdict(int)
-    for mac, at, via, band in rows:
-        node, radio = via or "Router", _band(band)
+    unknown = "Unknown access point"
+    for mac, at, via, band, router in rows:
+        node, radio = aliases.get((router, (via or "").upper()), via or unknown), _band(band)
         index = grid.index(at)
         if 0 <= index < len(grid.seconds):
             per_node[node][index].add(mac)
@@ -430,7 +439,7 @@ def roaming(session: Session, hours: int, now: datetime) -> dict[str, Any]:
         if own and own[-1][2] == node and own[-1][3] == radio and at - own[-1][1] <= _SPAN_GAP:
             own[-1][1] = at
             continue
-        if own and own[-1][2] != node and at - own[-1][1] <= _SPAN_GAP:
+        if own and own[-1][2] != node and unknown not in (own[-1][2], node) and at - own[-1][1] <= _SPAN_GAP:
             switches[mac] += 1
         own.append([at, at + timedelta(minutes=5), node, radio])
     names = _names(session, spans)

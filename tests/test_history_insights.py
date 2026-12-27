@@ -214,7 +214,7 @@ def test_roaming_spans_and_clients_per_access_point(session) -> None:
     )
     session.flush()
     data = insights.roaming(session, 6, NOW_UTC)
-    assert data["nodes"] == ["Hall", "Loft", "Router"] and data["bands"] == ["2.4 GHz", "5 GHz", "6 GHz"]
+    assert data["nodes"] == ["Hall", "Loft", "Unknown access point"] and data["bands"] == ["2.4 GHz", "5 GHz", "6 GHz"]
     phone = data["devices"][0]
     assert (phone["name"], phone["switches"]) == ("Phone", 1)
     # The 30-minute silence ends the Loft span: a new one starts.
@@ -330,3 +330,22 @@ def test_statistics_api_and_page(client, part) -> None:
     page = client.get("/statistics")
     assert page.status_code == 200 and "/static/js/statistics.js" in page.text
     assert 'href="/statistics"' in client.get("/").text
+
+
+def test_roaming_resolves_mesh_alias_and_excludes_unknown_switches(session):
+    import json
+
+    from src.models import EventState
+
+    mac = "02:00:00:00:00:01"
+    session.add(
+        EventState(key="mesh_offline", subject="mesh|box|" + mac, data=json.dumps({"name": "Kitchen"}), updated_at=NOW)
+    )
+    for n, name in enumerate(["Kitchen", mac, None, "Hall"]):
+        session.add(
+            WifiSample(mac_address=PHONE, router="box", at=NOW - timedelta(minutes=20 - 5 * n), via=name, band="5 GHz")
+        )
+    session.flush()
+    result = insights.roaming(session, 6, NOW_UTC)
+    assert result["nodes"] == ["Hall", "Kitchen", "Unknown access point"]
+    assert result["devices"][0]["switches"] == 0
