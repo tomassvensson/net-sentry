@@ -145,7 +145,7 @@ def test_inbound_alert_cooldown_and_pause(world):
 
 
 def test_every_alert_has_a_detector_and_fits_the_columns() -> None:
-    assert set(DETECTORS) == set(catalogue.BY_KEY) and len(catalogue.SPECS) == 25
+    assert set(DETECTORS) == set(catalogue.BY_KEY) and len(catalogue.SPECS) == 26
     assert {spec.group for spec in catalogue.SPECS} == {group for group, _ in catalogue.GROUPS}
     for spec in catalogue.SPECS:
         assert len(spec.kind) <= 30
@@ -1451,3 +1451,19 @@ def test_adapter_scope_after_renewal_and_two_interfaces(world):
     world.cycle(0, [GW], arp=entries, arp_sample=Sample(links=links))
     assert len(world.alerts()) == 1 and world.last().priority == 5
     assert "nic" in world.last().message
+
+
+def test_internet_quality_alert_and_recovery(world):
+    from src.link_quality import save_quality
+
+    world.on(catalogue.LINK_QUALITY, minutes=1)
+    for minute, values in enumerate(([None, 200, 300, None, 200, 300], [5] * 6), 1):
+        with get_session(world.engine) as session:
+            for i, ms in enumerate(values):
+                save_quality(
+                    session, naive(at(minute)) - timedelta(seconds=50 - i * 10), {"Google": 10}, {"Google": ms}
+                )
+        world.cycle(minute)
+        if minute == 1:
+            assert all(s in world.last().message for s in ("loss", "mean", "jitter"))
+    assert world.alerts() == ["Internet quality degraded · Google", "Internet quality recovered · Google"]

@@ -40,6 +40,7 @@ DETECTORS: dict[str, Callable[[Alerting, CycleFacts], None]] = {
     catalogue.NEARBY_LEAVES: nearby.check_nearby_leaves,
     catalogue.SCANNER_FAILING: health.check_scanners,
     catalogue.PING_DEGRADED: health.check_ping,
+    catalogue.LINK_QUALITY: internet.check_quality,
     catalogue.INTERNET_DOWN: internet.check_internet,
     catalogue.DSL_SYNC: internet.check_dsl_sync,
     catalogue.DSL_QUALITY: internet.check_dsl_quality,

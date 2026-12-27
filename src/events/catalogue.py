@@ -20,6 +20,7 @@ SUSPICIOUS_VISIBLE = "suspicious_visible"
 NEARBY_LINGERS = "nearby_lingers"
 NEARBY_LEAVES = "nearby_leaves"
 SCANNER_FAILING = "scanner_failing"
+LINK_QUALITY = "link_quality"
 PING_DEGRADED = "ping_degraded"
 INTERNET_DOWN = "internet_down"
 DSL_SYNC = "dsl_sync"
@@ -418,6 +419,23 @@ SPECS: tuple[EventSpec, ...] = (
         cooldown_minutes=30,
         note="One ping per scan, so it first needs some minutes of history. Sleeping phones lose pings normally.",
         group="health",
+    ),
+    EventSpec(
+        LINK_QUALITY,
+        "Internet quality degraded",
+        "Report sustained ping loss, slow replies or jitter for each destination.",
+        (
+            Option("minutes", "number", "Averaging window (minutes)", 5, low=1, high=60),
+            Option("loss", "number", "Ping loss (%)", 20, high=100),
+            Option("average", "number", "Mean ping (ms)", 150),
+            Option("jitter", "number", "Mean jitter (ms)", 40),
+            Option("router", "flag", "Include router", True),
+            Option("recovered", "flag", "Notify on recovery", True),
+        ),
+        group="internet",
+        cooldown_minutes=60,
+        note="Set a threshold to zero to disable it. Evaluated at each discovery cycle. "
+        "ICMP filtering can look like loss.",
     ),
     EventSpec(
         INTERNET_DOWN,

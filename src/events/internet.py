@@ -1,5 +1,6 @@
 """Alerts from the router about the internet connection and the DSL line."""
 
+import itertools
 from datetime import timedelta
 from statistics import median
 from typing import Any
@@ -194,3 +195,51 @@ def check_public_ip(alerting: Alerting, facts: CycleFacts) -> None:
             "Public IP address changed",
             f"Noticed {clock_marker(alerting.now)}. {detail}",
         )
+
+
+def check_quality(alerting: Alerting, facts: CycleFacts) -> None:
+    from src.link_quality import Stats
+    from src.models import LinkQuality
+
+    options = alerting.options
+    minutes = options["minutes"]
+    since = alerting.now - timedelta(minutes=minutes)
+    rows = (
+        alerting.session.query(LinkQuality)
+        .filter(LinkQuality.at > since, LinkQuality.at <= alerting.now, LinkQuality.hourly.is_(False))
+        .order_by(LinkQuality.at)
+        .all()
+    )
+    if not rows or alerting.now - rows[-1].at > timedelta(seconds=25) or rows[0].at - since > timedelta(seconds=15):
+        return
+    if any(b.at - a.at > timedelta(seconds=25) for a, b in itertools.pairwise(rows)):
+        return
+    for name in rows[-1].data["ping"]:
+        if name == "Router" and not options["router"]:
+            continue
+        stats = Stats()
+        for i, row in enumerate(rows):
+            # The first stored delta may be relative to a ping outside this window.
+            stats.sample(name, row.data if i else {**row.data, "delta": {}})
+        if stats.sent < minutes * 5:
+            continue
+        values = stats.values()
+        reasons = [
+            f"{label} {values[k]:g}{unit}"
+            for k, label, unit in (("loss", "loss", "%"), ("average", "mean", " ms"), ("jitter", "jitter", " ms"))
+            if options[k] and values[k] is not None and values[k] >= options[k]
+        ]
+        key = "quality|" + name
+        if reasons:
+            if alerting.alert(
+                "bad|" + name,
+                f"Internet quality degraded · {name}",
+                f"{minutes} min · {stats.sent} pings · " + ", ".join(reasons),
+            ):
+                alerting.put(key, {"bad": True})
+        elif (alerting.get(key) or {}).get("bad") and stats.pairs and stats.hist:
+            if options["recovered"]:
+                alerting.alert(
+                    "ok|" + name, f"Internet quality recovered · {name}", f"Within thresholds over {minutes} min."
+                )
+            alerting.put(key, {"bad": False})
