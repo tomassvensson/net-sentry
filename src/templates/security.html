@@ -109,7 +109,7 @@ summary { cursor:pointer }
                     <td>{{ row.at[:19]|replace('T',' ') }}</td>
                     <td class="{{ 'tone-danger' if row.level == 'Critical' else 'tone-review' if row.level == 'Suspicious' else 'tone-info' }}">{{ row.level }}</td>
                     <td>{{ row.reason }}</td>
-                    <td>{{ row.scope }}{% if row.gateway %} · Gateway{% endif %}</td>
+                    <td style="overflow-wrap:anywhere">{% if row.adapter %}{{ row.adapter }}<br>{% endif %}{{ row.scope }}{% if row.gateway %} · Gateway{% endif %}</td>
                     <td>{{ row.evidence }}</td><td>{{ row.previous or '—' }}</td><td>{{ row.context or '—' }}</td>
                 </tr>
             {% endfor %}

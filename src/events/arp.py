@@ -125,8 +125,9 @@ def _reason(
 def _evaluate(
     alerting: Alerting, facts: CycleFacts, interface: str, ip: str, evidence: dict[str, str], rows: list[dict[str, Any]]
 ) -> None:
-    scope = f"{interface}@{ip}"
-    gateway = ip in facts.gateways
+    link = facts.arp_sample.links.get(interface)
+    scope = f"{link['scope'] if link else interface}@{ip}"
+    gateway = ip in (link["gateways"] if link else facts.gateways)
     subject = ("gateway|" if gateway else "owner|") + scope
     state = alerting.get(subject) or {}
     owners = set(evidence)
@@ -137,12 +138,18 @@ def _evaluate(
         old = (alerting.get(f"gateway|{ip}") or {}).get("mac")
     current = old if old in active or not active else min(active)
     trusted = (
-        {s.split("=")[1] for s in alerting.options["gateway_trust"] if s.startswith(scope + "=")} if gateway else set()
+        {
+            s.split("=")[1]
+            for s in alerting.options["gateway_trust"]
+            if s.startswith((scope + "=", f"{interface}@{ip}="))
+        }
+        if gateway
+        else set()
     )
     allowed = set(alerting.options["expected_macs"])
     unexpected = bool(trusted and active - trusted)
     changed = bool(old and current != old)
-    conflict = _flip(alerting, interface, ip, active) if active else set()
+    conflict = _flip(alerting, link["scope"] if link else interface, ip, active) if active else set()
     announcements = {
         m: n for (iface, address, m), n in facts.arp_sample.announcements.items() if (iface, address) == (interface, ip)
     }
@@ -195,6 +202,7 @@ def _evaluate(
             {
                 "at": alerting.stamp(),
                 "scope": scope,
+                "adapter": link["name"] if link else "",
                 "ip": ip,
                 "gateway": gateway,
                 "macs": signature[:6],
@@ -205,7 +213,8 @@ def _evaluate(
                 "previous": old,
             }
         )
-    message = f"{level} · {safe(scope)} · {observations}. {detail}".strip()
+    display = f"{link['name']} · {ip}" if link else scope
+    message = f"{level} · {safe(display)} · {observations}. {detail}".strip()
     priority = min(alerting.options["priority"], {INFO: 1, REVIEW: 3, HIGH: 5}[level])
     if burst:
         alerting.alert(f"burst|{scope}", f"Repeated ARP announcements for {ip}", message, priority=priority)

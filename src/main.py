@@ -679,6 +679,9 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
         data.arp_devices = _merge_network_devices_by_mac(data.arp_devices, refreshed_arp, keep_replaced=True)
         logger.info("ARP refresh finished: %d total ARP device(s).", len(data.arp_devices))
 
+    elif data.arp_devices:
+        data.arp_devices = _merge_network_devices_by_mac([], data.arp_devices, keep_replaced=True)
+
     # Merge after any ARP refresh, with ARP last so a live address beats the one in a lease.
     if data.dhcp_devices:
         data.arp_devices = _merge_network_devices_by_mac(data.dhcp_devices, data.arp_devices)

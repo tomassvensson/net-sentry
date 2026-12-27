@@ -13,6 +13,7 @@ from typing import Any
 
 from sqlalchemy import Engine
 
+from src.adapters import adapters
 from src.database import get_session
 from src.oui_lookup import is_multicast_mac, normalize_mac
 
@@ -23,6 +24,7 @@ Key = tuple[str, str, str]
 @dataclass
 class Sample:
     status: str = "Off"
+    links: dict[str, dict[str, Any]] = field(default_factory=dict)
     replies: Counter[Key] = field(default_factory=Counter)
     announcements: Counter[Key] = field(default_factory=Counter)
 
@@ -52,16 +54,24 @@ def _listen(sample: Sample) -> None:
     if not address or address.startswith("127.") or address == "0.0.0.0":  # nosec B104
         raise RuntimeError("No default interface")
     interface = address if sys.platform == "win32" else str(getattr(iface, "name", iface))
+    interfaces = {iface: interface}
+    if sys.platform == "win32" and sample.links:
+        interfaces = {
+            nic: address
+            for nic in conf.ifaces.values()
+            for address, link in sample.links.items()
+            if link["gateways"] and str(getattr(nic, "guid", "")).lower() == link["id"].lower()
+        } or interfaces
     start = time.monotonic()
     sniff(
-        iface=iface,
+        iface=interfaces,
         filter="arp",
         store=False,
         count=4096,
         timeout=6,
-        prn=lambda packet: sample.observe(packet, interface),
+        prn=lambda packet: sample.observe(packet, packet.sniffed_on),
     )
-    sample.status = f"Sampled {interface} for {time.monotonic() - start:.1f}s (4,096 frame limit)"
+    sample.status = f"Sampled {', '.join(interfaces.values())} for {time.monotonic() - start:.1f}s (4,096 frame limit)"
 
 
 @contextmanager
@@ -83,6 +93,8 @@ def sampling(engine: Engine, enabled: bool) -> Iterator[Sample]:
         try:
             with get_session(engine) as session:
                 wanted = active_option(session, ARP_SPOOFING, "sample")
+            if sys.platform == "win32":
+                sample.links = {row["address"]: row for row in adapters()}
             if wanted is True:
                 worker = threading.Thread(target=capture, daemon=True, name="arp-sample")
                 worker.start()
@@ -96,6 +108,7 @@ def sampling(engine: Engine, enabled: bool) -> Iterator[Sample]:
     finally:
         if worker:
             worker.join(timeout=8)
+        result.links = sample.links
         if worker and worker.is_alive():
             result.status = "Capture timed out"
         else:

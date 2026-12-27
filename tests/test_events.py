@@ -57,6 +57,7 @@ def _offline() -> Generator[None]:
         patch("src.wifi_scanner.lookup_vendor", return_value=None),
         patch("src.main.lookup_vendor", return_value=None),
         patch("src.arp_sample._listen"),
+        patch("src.arp_sample.adapters", return_value=[]),
     ):
         yield
 
@@ -1420,3 +1421,33 @@ def test_arp_sample_only_when_enabled(world):
         with sampling(world.engine, True):
             pass
         listen.assert_called_once()
+
+
+def test_adapter_scope_after_renewal_and_two_interfaces(world):
+    from src.adapters import windows_adapter
+    from src.arp_sample import Sample
+    from src.network_discovery import _parse_arp_output
+
+    def link(ip, ident):
+        return windows_adapter(
+            {
+                "address": ip,
+                "id": ident,
+                "name": ident,
+                "mask": "255.255.255.0",
+                "mac": "001122334455",
+                "gateways": [GW],
+            }
+        )
+
+    old = link("192.168.1.2", "nic")
+    renewed = link("192.168.1.3", "nic")
+    second = link("192.168.1.4", "other")
+    assert old["scope"] == renewed["scope"] != second["scope"]
+    world.on(catalogue.ARP_SPOOFING, gateway_trust=[f"{old['scope']}@{GW}={A}"])
+    links = {i["address"]: i for i in [renewed, second]}
+    entries = _parse_arp_output("".join(f"Interface: {ip} --- 0x4\n {GW} {B} dynamic\n" for ip in links))
+    assert len(entries) == 2
+    world.cycle(0, [GW], arp=entries, arp_sample=Sample(links=links))
+    assert len(world.alerts()) == 1 and world.last().priority == 5
+    assert "nic" in world.last().message

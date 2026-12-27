@@ -141,6 +141,8 @@ def _parse_arp_output(output: str) -> list[NetworkDevice]:
         # The label is translated (German: "Schnittstelle"), so match the structure: "<label>: <ip> --- 0x4".
         iface_match = re.match(r"^\S+:\s*(\d+\.\d+\.\d+\.\d+)\s+---", line)
         if iface_match:
+            # Keep each interface independent for ARP analysis. Discovery merges later.
+            seen_macs = {}
             current_interface = iface_match.group(1)
             continue
 

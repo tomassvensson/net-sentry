@@ -297,7 +297,8 @@ SPECS: tuple[EventSpec, ...] = (
                 "words",
                 "Trusted gateways by network",
                 [],
-                hint="Use interface@gateway=MAC from ARP history. On Windows the interface is the local IPv4 address.",
+                hint="Use interface@gateway=MAC from ARP history. "
+                "Windows uses the adapter ID and subnet so DHCP renewals keep the same rule.",
             ),
             Option("gateway_change", "flag", "The gateway's MAC changes", True),
             Option("ip_conflict", "flag", "Two MACs claim one IP", True),
