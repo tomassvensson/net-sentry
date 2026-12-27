@@ -8,11 +8,11 @@
     <string name="tab_wifi">Wi-Fi</string>
     <string name="tab_ble">Bluetooth</string>
     <string name="tab_classic">BT classique</string>
-    <string name="count_lan">%1$d sur %2$d adresses réseau</string>
-    <string name="count_wifi">%1$d sur %2$d points d’accès</string>
-    <string name="count_ble">%1$d sur %2$d adresses Bluetooth LE</string>
-    <string name="count_classic">%1$d sur %2$d appareils Bluetooth</string>
-    <string name="summary">"%1$d vus en 5 min  ·  %2$d favoris"</string>
+    <string name="count_lan">Adresses réseau · %1$d/%2$d</string>
+    <string name="count_wifi">Points d’accès · %1$d/%2$d</string>
+    <string name="count_ble">Adresses BLE · %1$d/%2$d</string>
+    <string name="count_classic">Appareils Bluetooth · %1$d/%2$d</string>
+    <string name="summary">Vus en 5 min %1$d  ·  Favoris %2$d</string>
     <string name="limits_lan">Trouve les appareils qui répondent au ping ou annoncent un service. Les appareils en veille, protégés par un pare-feu ou isolés peuvent manquer, et beaucoup n’ont pas de nom. Android ne révèle pas les adresses MAC des autres appareils. N’analysez que les réseaux qui vous appartiennent ou autorisés.</string>
     <string name="limits_wifi">Affiche les points d’accès Wi-Fi (routeurs et répéteurs), pas les téléphones ou ordinateurs qui y sont connectés.</string>
     <string name="limits_ble">Affiche les signaux Bluetooth LE proches. Un appareil peut apparaître plusieurs fois car son adresse change, et beaucoup n’envoient pas de nom.</string>
@@ -48,7 +48,7 @@
     <string name="name_label">Nom local</string>
     <string name="name_help">Laissez vide pour reprendre le nom annoncé.</string>
     <string name="clear_title">Effacer l’historique %1$s ?</string>
-    <string name="clear_text">Supprimer les %1$d entrées enregistrées, y compris les favoris, les noms et les relevés ? Exportez d’abord une sauvegarde pour les conserver.</string>
+    <string name="clear_text">Supprimer toutes les entrées (%1$d), y compris les favoris, les noms et les relevés ? Exportez d’abord une sauvegarde pour en garder une copie.</string>
     <string name="clear_confirm">Effacer l’historique</string>
     <string name="star_add">Ajouter aux favoris</string>
     <string name="star_remove">Retirer des favoris</string>
@@ -81,8 +81,8 @@
     <string name="mac_hint">Un ping ne donne qu’une adresse IP. Certains services annoncent aussi une adresse MAC.</string>
     <string name="ble_hint">Les adresses Bluetooth LE peuvent changer. L’appareil peut utiliser le format d’une autre société.</string>
     <string name="first_seen">"Vu la première fois  ·  %1$s"</string>
-    <string name="sightings">%1$d observations</string>
-    <string name="readings_plotted">"%1$d relevés  ·  %2$d derniers tracés"</string>
+    <string name="sightings">Observations · %1$d</string>
+    <string name="readings_plotted">Relevés %1$d  ·  Affichés %2$d</string>
     <string name="range">"Plage  %1$d à %2$d dBm"</string>
     <string name="advanced">Avancé</string>
     <string name="discover_only">Chercher seulement les services annoncés (sans ping)</string>
@@ -94,13 +94,12 @@
     <string name="msg_clear_failed">Impossible d’effacer la base.</string>
     <string name="msg_stopped">Analyse arrêtée.</string>
     <string name="msg_complete">Analyse terminée.</string>
-    <string name="msg_updated">%1$s %2$d mis à jour.</string>
-    <string name="msg_pinging">%1$s · ping de %2$d adresses…</string>
-    <string name="msg_progress">%1$s · %2$d/%3$d vérifiées · %4$d réponses</string>
-    <string name="msg_errors">%1$s · %2$d erreurs</string>
+    <string name="msg_updated">%1$s Entrées mises à jour · %2$d</string>
+    <string name="msg_pinging">%1$s · Ping des adresses (%2$d)…</string>
+    <string name="msg_progress">%1$s · Vérifiées %2$d/%3$d · Réponses %4$d</string>
+    <string name="msg_errors">%1$s · Erreurs %2$d</string>
     <string name="subnet_24">/24 local seulement</string>
     <string name="subnet">/%1$d local</string>
-    <string name="msg_no_targets">Aucune autre adresse utilisable sur ce sous-réseau.</string>
     <string name="problem_permission_title">Autorisation requise</string>
     <string name="problem_permission_text">Android n’a pas autorisé cette analyse. Autorisez-la dans les réglages de l’application, rubrique Autorisations.</string>
     <string name="problem_permission_fix">Ouvrir les réglages de l’appli</string>
@@ -170,7 +169,7 @@
     <string name="d_open">Ouvert</string>
     <string name="d_enhanced_open">Ouvert amélioré</string>
     <string name="d_enterprise">Entreprise</string>
-    <string name="tools_network">"Réseau · %1$s  /  Outils · %2$d indices de caméra"</string>
+    <string name="tools_network">Réseau · %1$s  /  Outils · Indices de caméra (%2$d)</string>
     <string name="tools_channels">"Réseau · %1$s  /  Graphique des canaux"</string>
     <string name="tools_inventories">"Réseau · %1$s  /  Inventaires"</string>
     <string name="tools_title">Réseau · %1$s</string>
@@ -188,8 +187,8 @@
     <string name="backup_note">La désinstallation supprime toutes les entrées. Le fichier de sauvegarde contient tous les inventaires, avec adresses et noms d’appareils : gardez-le privé.</string>
     <string name="backup_export">Exporter la sauvegarde</string>
     <string name="backup_import">Restaurer une sauvegarde</string>
-    <string name="backup_exported">Sauvegarde enregistrée : %1$d entrées.</string>
-    <string name="backup_imported">%1$d entrées restaurées.</string>
+    <string name="backup_exported">Sauvegarde enregistrée. Entrées exportées · %1$d</string>
+    <string name="backup_imported">Entrées restaurées · %1$d</string>
     <string name="backup_failed">Impossible de lire ou d’écrire le fichier.</string>
     <string name="tools_dns_trace">DNS et traceroute</string>
     <string name="tools_diagnostics">Diagnostic de l’appareil</string>
@@ -204,7 +203,7 @@
     <string name="own_devices">À utiliser seulement sur vos propres appareils locaux.</string>
     <string name="ping_continuous">Ping continu</string>
     <string name="timeout">Délai dépassé</string>
-    <string name="ping_stats">%1$s · %2$d/%3$d perdus (%4$d %%)</string>
+    <string name="ping_stats">%1$s · Pertes %2$d/%3$d (%4$d %%)</string>
     <string name="netbios">Nom NetBIOS et MAC</string>
     <string name="ssdp">Identité UPnP / SSDP</string>
     <string name="ports_router">Vérifier le routeur · 13 ports TCP</string>
@@ -269,9 +268,9 @@
     <string name="upd_allow">Autorisez les installations depuis Net Sentry, revenez et touchez à nouveau Installer.</string>
     <string name="upd_installer_failed">Impossible d’ouvrir l’installateur Android. Vérifiez les autorisations et réessayez.</string>
     <string name="lan_none">Aucun service Bonjour résolu.</string>
-    <string name="lan_resolved">%1$d services résolus.</string>
-    <string name="lan_pending">%1$d non résolus.</string>
-    <string name="lan_errors">%1$d erreurs de découverte.</string>
+    <string name="lan_resolved">Services résolus · %1$d.</string>
+    <string name="lan_pending">Non résolus · %1$d.</string>
+    <string name="lan_errors">Erreurs de découverte · %1$d.</string>
     <string name="crash_title">Net Sentry s’est arrêté de façon inattendue</string>
     <string name="crash_text">Vous pouvez signaler ce qui s’est passé. Le rapport s’affiche avant tout partage.</string>
     <string name="crash_review">Voir le rapport</string>
@@ -302,7 +301,7 @@
     <string name="speed_failed">Le test a échoué. Vérifiez la connexion Internet.</string>
     <string name="tile_label">Analyser le réseau</string>
     <string name="missing_link">Vous n’avez pas trouvé ce que vous cherchiez ?</string>
-    <string name="match_total">%1$d appareils sur %2$d</string>
+    <string name="match_total">Appareils · %1$d/%2$d</string>
     <string name="reset_filters">Réinitialiser les filtres</string>
     <string name="find_devices">Recherche et filtres · %1$d sur %2$d</string>
 </resources>

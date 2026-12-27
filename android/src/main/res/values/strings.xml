@@ -9,11 +9,11 @@
     <string name="tab_wifi">Wi-Fi</string>
     <string name="tab_ble">Bluetooth</string>
     <string name="tab_classic">BT classic</string>
-    <string name="count_lan">%1$d of %2$d network addresses</string>
-    <string name="count_wifi">%1$d of %2$d access points</string>
-    <string name="count_ble">%1$d of %2$d Bluetooth LE addresses</string>
-    <string name="count_classic">%1$d of %2$d Bluetooth devices</string>
-    <string name="summary">"%1$d seen in 5 min  ·  %2$d starred"</string>
+    <string name="count_lan">Network addresses · %1$d/%2$d</string>
+    <string name="count_wifi">Access points · %1$d/%2$d</string>
+    <string name="count_ble">BLE addresses · %1$d/%2$d</string>
+    <string name="count_classic">Bluetooth devices · %1$d/%2$d</string>
+    <string name="summary">Seen in 5 min %1$d  ·  Starred %2$d</string>
     <string name="limits_lan">Finds devices that answer a ping or announce a service. Sleeping, firewalled or isolated devices can be missing, and many show no name. Android does not reveal other devices’ MAC addresses. Only scan networks you own or may scan.</string>
     <string name="limits_wifi">Shows Wi-Fi access points (routers and repeaters), not the phones or computers connected to them.</string>
     <string name="limits_ble">Shows Bluetooth LE signals heard nearby. One device can appear several times because its address changes, and many send no name.</string>
@@ -49,7 +49,7 @@
     <string name="name_label">Local name</string>
     <string name="name_help">Leave blank to restore the advertised name.</string>
     <string name="clear_title">Clear %1$s history?</string>
-    <string name="clear_text">Remove all %1$d saved entries, including starred ones, names and readings? Export a backup first if you want to keep them.</string>
+    <string name="clear_text">Remove all saved entries (%1$d), including stars, names and readings? Export a backup first to keep a copy.</string>
     <string name="clear_confirm">Clear history</string>
     <string name="star_add">Add to favorites</string>
     <string name="star_remove">Remove from favorites</string>
@@ -82,8 +82,8 @@
     <string name="mac_hint">A ping only gives an IP address. Some services also announce a MAC.</string>
     <string name="ble_hint">Bluetooth LE addresses can change. The device may use another company’s format.</string>
     <string name="first_seen">"First seen  ·  %1$s"</string>
-    <string name="sightings">%1$d sightings</string>
-    <string name="readings_plotted">"%1$d readings  ·  Last %2$d plotted"</string>
+    <string name="sightings">Sightings · %1$d</string>
+    <string name="readings_plotted">Readings %1$d  ·  Plotted %2$d</string>
     <string name="range">"Range  %1$d to %2$d dBm"</string>
     <string name="advanced">Advanced</string>
     <string name="discover_only">Find announced services only (no ping)</string>
@@ -95,13 +95,12 @@
     <string name="msg_clear_failed">Couldn’t clear the database.</string>
     <string name="msg_stopped">Scan stopped.</string>
     <string name="msg_complete">Scan complete.</string>
-    <string name="msg_updated">%1$s %2$d updated.</string>
-    <string name="msg_pinging">%1$s · Pinging %2$d addresses…</string>
-    <string name="msg_progress">%1$s · %2$d/%3$d checked · %4$d replies</string>
-    <string name="msg_errors">%1$s · %2$d errors</string>
+    <string name="msg_updated">%1$s Updated entries · %2$d</string>
+    <string name="msg_pinging">%1$s · Pinging addresses (%2$d)…</string>
+    <string name="msg_progress">%1$s · Checked %2$d/%3$d · Replies %4$d</string>
+    <string name="msg_errors">%1$s · Errors %2$d</string>
     <string name="subnet_24">Local /24 only</string>
     <string name="subnet">Local /%1$d</string>
-    <string name="msg_no_targets">No other usable addresses on this subnet.</string>
     <string name="problem_permission_title">Permission needed</string>
     <string name="problem_permission_text">Android has not allowed this scan. Allow it in the app’s settings under Permissions.</string>
     <string name="problem_permission_fix">Open app settings</string>
@@ -171,7 +170,7 @@
     <string name="d_open">Open</string>
     <string name="d_enhanced_open">Enhanced Open</string>
     <string name="d_enterprise">Enterprise</string>
-    <string name="tools_network">"Network · %1$s  /  Tools · %2$d camera hints"</string>
+    <string name="tools_network">Network · %1$s  /  Tools · Camera hints (%2$d)</string>
     <string name="tools_channels">"Network · %1$s  /  Channel chart"</string>
     <string name="tools_inventories">"Network · %1$s  /  Inventories"</string>
     <string name="tools_title">Network · %1$s</string>
@@ -189,8 +188,8 @@
     <string name="backup_note">Uninstalling the app deletes all saved entries. A backup file holds every inventory. It contains device addresses and names, so keep it private.</string>
     <string name="backup_export">Export backup</string>
     <string name="backup_import">Restore backup</string>
-    <string name="backup_exported">Backup saved: %1$d entries.</string>
-    <string name="backup_imported">Restored %1$d entries.</string>
+    <string name="backup_exported">Backup saved. Entries exported · %1$d</string>
+    <string name="backup_imported">Entries restored · %1$d</string>
     <string name="backup_failed">Could not read or write the backup file.</string>
     <string name="tools_dns_trace">DNS and traceroute</string>
     <string name="tools_diagnostics">Device diagnostics</string>
@@ -205,7 +204,7 @@
     <string name="own_devices">Use only on your own local devices.</string>
     <string name="ping_continuous">Continuous ping</string>
     <string name="timeout">Timeout</string>
-    <string name="ping_stats">%1$s · %2$d/%3$d lost (%4$d%%)</string>
+    <string name="ping_stats">%1$s · Lost %2$d/%3$d (%4$d%%)</string>
     <string name="netbios">NetBIOS name and MAC</string>
     <string name="ssdp">UPnP / SSDP identity</string>
     <string name="ports_router">Check router · 13 TCP ports</string>
@@ -270,9 +269,9 @@
     <string name="upd_allow">Allow installs from Net Sentry, return here and tap Install again.</string>
     <string name="upd_installer_failed">Could not open the Android installer. Check permissions and retry.</string>
     <string name="lan_none">No Bonjour services resolved.</string>
-    <string name="lan_resolved">%1$d services resolved.</string>
-    <string name="lan_pending">%1$d unresolved.</string>
-    <string name="lan_errors">%1$d discovery errors.</string>
+    <string name="lan_resolved">Services resolved · %1$d.</string>
+    <string name="lan_pending">Unresolved · %1$d.</string>
+    <string name="lan_errors">Discovery errors · %1$d.</string>
     <string name="crash_title">Net Sentry stopped unexpectedly</string>
     <string name="crash_text">You can report what happened. You will see the report before anything is shared.</string>
     <string name="crash_review">Review report</string>
@@ -303,7 +302,7 @@
     <string name="speed_failed">The speed test failed. Check the internet connection.</string>
     <string name="tile_label">Scan network</string>
     <string name="missing_link">Didn’t find what you were looking for?</string>
-    <string name="match_total">%1$d of %2$d devices</string>
+    <string name="match_total">Devices · %1$d/%2$d</string>
     <string name="reset_filters">Reset filters</string>
     <string name="find_devices">Search and filters · %1$d of %2$d</string>
 </resources>
