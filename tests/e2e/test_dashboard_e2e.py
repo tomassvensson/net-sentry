@@ -828,8 +828,16 @@ def test_presence_calendar_reports_load_errors(page: Page, base_url: str) -> Non
     expect(page.locator("#presence-calendar .pc-status")).to_contain_text("Load presence calendar failed")
 
 
+@pytest.fixture
+def seeded_toasts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # These tests supply their own notifications. A previous test's collector
+    # heartbeat can otherwise generate a new toast at any point in the test.
+    monkeypatch.setattr("src.api.evaluate_notifications", lambda _session: [])
+
+
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+@pytest.mark.usefixtures("seeded_toasts")
 def test_notification_toasts_group_per_device_expand_and_dismiss(page: Page, base_url: str) -> None:
     from urllib.parse import quote
 
@@ -872,6 +880,7 @@ def test_notification_toasts_group_per_device_expand_and_dismiss(page: Page, bas
 
 @pytest.mark.e2e
 @pytest.mark.timeout(60)
+@pytest.mark.usefixtures("seeded_toasts")
 def test_dismissal_failure_and_late_alert(page: Page, base_url: str) -> None:
     _seed_notifications([(None, "collector_online", "Started"), ("02:E2:E0:00:00:05", "left", "Laptop left")])
     page.clock.install()
