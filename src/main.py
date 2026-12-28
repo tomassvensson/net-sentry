@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session as DbSession
 
 from src import connectivity, continuous_radio
@@ -80,7 +81,7 @@ from src.routers.status import LINE, STATIONS, RouterState, poller
 from src.scan_health import collect_failures
 from src.scan_plan import _FULL_TCP_PORTS, _PortScanResult, _PortScanTarget, _ScanPlan
 from src.scan_storage import _categorize_all_devices as _categorize_all_devices
-from src.scan_storage import _process_network_devices, _store_port_results, observe_inserts
+from src.scan_storage import _process_network_devices, _store_port_results, observe_inserts, save_reachability
 from src.scan_storage import _upsert_ipv6_device as _upsert_ipv6_device
 from src.scan_storage import _upsert_mdns_device as _upsert_mdns_device
 from src.scan_storage import _upsert_network_device as _upsert_network_device
@@ -308,7 +309,7 @@ def _run_single_scan(
     with monitor.phase(timings, "heartbeat"):
         _record_heartbeat(engine, config)
     with monitor.phase(timings, "scanners"), sampling(engine, config.scan.arp_enabled) as sample:
-        scan_data = _execute_all_scanners(config, force_host_discovery=rescan_ports)
+        scan_data = _execute_all_scanners(config, force_host_discovery=rescan_ports, engine=engine)
     scan_data.arp_sample = sample
     gap = config.scan.gap_seconds
     with monitor.phase(timings, "routers"):
@@ -621,7 +622,9 @@ def _dispatch_scanner_result(name: str, result: list[Any], data: "_ScanData") ->
         data.plugin_results.extend(result)
 
 
-def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False) -> _ScanData:
+def _execute_all_scanners(
+    config: AppConfig, force_host_discovery: bool = False, *, engine: Engine | None = None
+) -> _ScanData:
     """Run all enabled scanners and return collected data.
 
     Independent scanners (WiFi, Bluetooth, ARP, mDNS, SSDP, IPv6, Monitor,
@@ -646,6 +649,7 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
             discover_subnets_from_routing_table(),
         )
 
+    early: dict[tuple[str, str], NetworkDevice] = {}
     tasks = _build_scanner_tasks(config, ping_sweep_subnets)
     logger.info("Scanner phase started: %s.", ", ".join(tasks) if tasks else "no scanners enabled")
 
@@ -662,6 +666,10 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
             if isinstance(result, NearbyCapture) and not result.protocols_started:
                 data.scanner_failures.setdefault(name, result.error or "no discovery protocol started")
             _dispatch_scanner_result(name, result, data)
+            if name == "ARP" and config.scan.network_ping_enabled and engine is not None:
+                # Deduplicate multiple Windows interface observations for the same device/IP.
+                early = {(dev.mac_address, dev.ip_address): copy.copy(dev) for dev in result if is_live(dev)}
+                _measure_and_save(list(early.values()), engine, config.scan.gap_seconds)
 
     # Discovery merges multiple reads and leases. Only the latest successful ARP read
     # can establish simultaneous claims. Preserve it before discovery mutates entries.
@@ -697,13 +705,37 @@ def _execute_all_scanners(config: AppConfig, force_host_discovery: bool = False)
     )
 
     if config.scan.network_ping_enabled:
-        measure_network_latency(data.arp_devices + data.ping_sweep_devices)
+        remaining = []
+        for device in data.arp_devices + data.ping_sweep_devices:
+            prior = early.get((device.mac_address, device.ip_address))
+            if prior is None:
+                remaining.append(device)
+            else:
+                device.ping_rtt_ms, device.ping_rtt_upper_bound = prior.ping_rtt_ms, prior.ping_rtt_upper_bound
+                device.ping_checked_at, device.ping_ttl = prior.ping_checked_at, prior.ping_ttl
+                device.ping_attempts, device.ping_replies = prior.ping_attempts, prior.ping_replies
+                device.reachability_saved = prior.reachability_saved
+        _measure_and_save(remaining, engine, config.scan.gap_seconds)
 
     # NetBIOS depends on ARP results — must run after
     if config.scan.netbios_enabled and data.arp_devices:
         data.netbios_names = _resolve_netbios(data.arp_devices)
 
     return data
+
+
+def _measure_and_save(devices: list[NetworkDevice], engine: Engine | None, gap_seconds: int) -> None:
+    measure_network_latency(devices)
+    if engine is None or not any(item.ping_replies for item in devices):
+        return
+    try:
+        with get_session(engine) as session:
+            saved = save_reachability(session, devices, gap_seconds)
+    except OperationalError:
+        logger.warning("Early reachability save unavailable. Retrying in the main scan transaction.")
+    else:
+        for device in saved:
+            device.reachability_saved = True
 
 
 def _collect_identification(config: AppConfig, data: "_ScanData") -> dict[str, list[Evidence]]:

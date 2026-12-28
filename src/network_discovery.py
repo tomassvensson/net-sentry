@@ -52,6 +52,7 @@ class NetworkDevice:
     # Cached addresses remain probe candidates, even when they cannot prove presence.
     needs_confirmation: bool = False
     arp_cache_state: str = ""
+    reachability_saved: bool = False
 
     def __post_init__(self) -> None:
         """Post-initialization: look up vendor and check for randomization."""

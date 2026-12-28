@@ -360,3 +360,48 @@ def test_radio_and_collector_claim_one_alert_without_locking_delivery():
             release.set()
         first.result()
     manager._webhook.dispatch.assert_called_once()
+
+
+def test_known_ping_reply_is_committed_before_slow_discovery_finishes(disk_db):
+    from threading import Event
+
+    from src.models import VisibilityWindow
+    from src.network_latency import PingResult
+
+    engine, _ = disk_db
+    config = AppConfig()
+    config.scan.network_ping_enabled = True
+    config.scan.netbios_enabled = False
+    config.port_scan.enabled = False
+    config.metrics.enabled = False
+    with get_session(engine) as session:
+        session.add(Device(mac_address=MAC, ip_address=IP, device_type="network"))
+
+    saved = Event()
+    persist = main._measure_and_save
+
+    def notify_saved(devices, engine, gap_seconds):
+        persist(devices, engine, gap_seconds)
+        if devices:
+            saved.set()
+
+    def slow_scan():
+        assert saved.wait(10)
+        with get_session(engine) as session:
+            assert session.query(VisibilityWindow).filter_by(mac_address=MAC).one().ping_replies == 1
+        return ["finished"]
+
+    with (
+        patch(
+            "src.main._build_scanner_tasks", return_value={"mDNS": slow_scan, "ARP": lambda: [NetworkDevice(IP, MAC)]}
+        ),
+        patch("src.main._measure_and_save", side_effect=notify_saved),
+        patch("src.network_latency.ping_latency", return_value=PingResult(2)) as ping,
+    ):
+        result = main._execute_all_scanners(config, engine=engine)
+    assert result.mdns_devices == ["finished"]
+    assert ping.call_count == 1
+    with get_session(engine) as session:
+        item = main._upsert_network_device(session, result.arp_devices[0], Mock(), Mock(), {}, config.scan.gap_seconds)
+        assert item.ping_replies == 1
+        assert session.query(VisibilityWindow).filter_by(mac_address=MAC).one().scan_count == 1

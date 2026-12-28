@@ -57,6 +57,34 @@ def observe_inserts(session: DbSession) -> dict[str, Device]:
     return inserted
 
 
+def save_reachability(session: DbSession, results: list[NetworkDevice], gap_seconds: int) -> list[NetworkDevice]:
+    """Record replies for existing MAC/IP pairs before discovery waits on slower work."""
+    responders = {item.mac_address: item for item in results if item.ping_replies and item.ping_checked_at}
+    claims: dict[str, set[str]] = {}
+    for item in results:
+        claims.setdefault(item.ip_address, set()).add(item.mac_address)
+    if not responders:
+        return []
+    saved = []
+    devices = session.query(Device).filter(Device.mac_address.in_(responders), Device.merged_into.is_(None))
+    for device in devices:
+        item = responders[device.mac_address]
+        if device.ip_address != item.ip_address or item.ping_checked_at is None or len(claims[item.ip_address]) != 1:
+            continue
+        window, _, _ = update_visibility(session, item.mac_address, item.ping_checked_at, gap_seconds=gap_seconds)
+        record_ping(
+            session,
+            device,
+            PingResult(item.ping_rtt_ms, item.ping_rtt_upper_bound),
+            item.ping_checked_at,
+            attempts=item.ping_attempts,
+            replies=item.ping_replies,
+            window=window,
+        )
+        saved.append(item)
+    return saved
+
+
 def _upsert_network_device(
     session: DbSession,
     arp_dev: NetworkDevice,
@@ -131,19 +159,23 @@ def _upsert_network_device(
             existing.network_segment = arp_dev.network_segment
         device = existing
 
-    window, _, _ = update_visibility(
-        session,
-        mac_address=arp_dev.mac_address,
-        scan_time=arp_dev.scan_time,
-        gap_seconds=gap_seconds,
-    )
+    window = None
+    if not arp_dev.reachability_saved:
+        window, _, _ = update_visibility(
+            session,
+            mac_address=arp_dev.mac_address,
+            scan_time=arp_dev.ping_checked_at
+            if arp_dev.ping_replies and arp_dev.ping_checked_at
+            else arp_dev.scan_time,
+            gap_seconds=gap_seconds,
+        )
     if address_changed:
         device.ping_rtt_ms = None
         device.ping_rtt_upper_bound = None
         device.ping_checked_at = None
     if arp_dev.ping_ttl is not None:
         device.ping_ttl = arp_dev.ping_ttl
-    if arp_dev.ping_checked_at is not None:
+    if arp_dev.ping_checked_at is not None and not arp_dev.reachability_saved:
         record_ping(
             session,
             device,
