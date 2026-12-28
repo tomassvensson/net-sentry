@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from src.models import CollectorRun, Device, DeviceGroup, NearbyWatch, Notification, PresenceWatch, VisibilityWindow
 from src.notification_channels import NTFY, TOAST, decode_channels, encode_channels
+from src.operations import monitor
 from src.presence_calendar import (
     as_naive_utc,
     as_utc,
@@ -225,7 +226,12 @@ def _notify(
 
 
 def _evaluate_watch(
-    session: Session, batch: NotificationBatch, watch: PresenceWatch, coverage: list[tuple[datetime, datetime]]
+    session: Session,
+    batch: NotificationBatch,
+    watch: PresenceWatch,
+    coverage: list[tuple[datetime, datetime]],
+    *,
+    defer_departures: bool = False,
 ) -> None:
     if watch.last_seen_at is None and not watch.leave_notified:
         initialise_watch(session, watch, batch.now)
@@ -272,7 +278,7 @@ def _evaluate_watch(
         watch.leave_notified = False
         return
 
-    if previous is None or watch.leave_notified or not watch.notify_leave:
+    if defer_departures or previous is None or watch.leave_notified or not watch.notify_leave:
         return
     if current and device and device.preferences:
         return
@@ -292,6 +298,7 @@ def _evaluate_watch(
 
 def evaluate_notifications(session: Session, now: datetime | None = None) -> list[Notification]:
     """Check the collector and all watches once; return the notifications created."""
+    scan_in_progress = monitor.scan_in_progress()
     batch = NotificationBatch(session, as_utc(now or datetime.now(UTC)))
     for expired in session.query(PresenceWatch).filter(PresenceWatch.automatic_until <= as_naive_utc(batch.now)):
         session.delete(expired)
@@ -308,11 +315,14 @@ def evaluate_notifications(session: Session, now: datetime | None = None) -> lis
         if not general_setting(session)[0]:
             watches = watches.filter(PresenceWatch.automatic_until.is_(None))
         for watch in watches.all():
-            _evaluate_watch(session, batch, watch, coverage)
+            _evaluate_watch(
+                session, batch, watch, coverage, defer_departures=scan_in_progress or monitor.scan_in_progress()
+            )
         from src.device_groups import evaluate_group  # that module imports this one
 
-        for group in session.query(DeviceGroup).all():
-            evaluate_group(session, batch, group, coverage)
+        if not scan_in_progress and not monitor.scan_in_progress():
+            for group in session.query(DeviceGroup).all():
+                evaluate_group(session, batch, group, coverage)
     session.query(Notification).filter(
         or_(
             Notification.read_at < as_naive_utc(batch.now - timedelta(days=KEEP_READ_DAYS)),

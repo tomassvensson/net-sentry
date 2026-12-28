@@ -47,7 +47,22 @@ class Monitor:
         self.run = uuid4().hex
         self.counts: Counter[str] = Counter()
         self.streams: dict[str, dict[str, Any]] = {key: {} for key in STREAMS}
+        self._scans = 0
         self.active: tuple[str, float] | None = None
+
+    @contextmanager
+    def scan(self) -> Iterator[None]:
+        with self.lock:
+            self._scans += 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self._scans -= 1
+
+    def scan_in_progress(self) -> bool:
+        with self.lock:
+            return self._scans > 0
 
     def add(self, key: str, amount: int = 1) -> None:
         with self.lock:

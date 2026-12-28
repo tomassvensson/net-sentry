@@ -388,3 +388,18 @@ def test_saving_a_temporary_watch_makes_it_permanent(client, engine):
     assert client.get(url).json()["watch"]["automatic_until"]
     assert client.put(url, data={"notify_arrive": "true"}).json()["watch"]["automatic_until"] is None
     assert 'id="temporary-watch"' not in client.get(f"/devices/{MAC}").text
+
+
+def test_departure_waits_for_scan_to_finish(db_session, clock):
+    from src.operations import monitor
+
+    clock.seen(MAC, 0)
+    clock.seen(MAC2, 0)
+    _watch(db_session)
+    _watch(db_session, MAC2)
+    clock.heartbeat(11)
+    with monitor.scan():
+        assert clock.evaluate(11) == []
+        clock.seen(MAC, 11)
+        assert clock.evaluate(11) == []
+    assert clock.evaluate(11) == [(LEFT, MAC2)]

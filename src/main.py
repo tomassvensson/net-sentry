@@ -282,6 +282,7 @@ def _record_heartbeat(engine: Engine, config: AppConfig) -> None:
         logger.warning("Could not record collector heartbeat.", exc_info=True)
 
 
+@monitor.scan()
 def _run_single_scan(
     engine: Engine,
     config: AppConfig,
