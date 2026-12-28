@@ -299,9 +299,9 @@ home_assistant:
 
 api:
   enabled: true
-  host: "0.0.0.0"
+  host: "127.0.0.1"
   port: 8000
-  auth_enabled: true      # on in config.yaml.example; off if the key is missing from your config
+  auth_enabled: false     # localhost-only example
 
 mqtt:
   enabled: false
@@ -666,8 +666,10 @@ On **Nearby devices**, **Include only** and **Exclude only** match a single dist
 
 ## Security
 
-- JWT authentication on the API is **enabled in `config.yaml.example`**, but off if `api.auth_enabled`
-  is missing from your config. Keep it on for any internet-facing deployment. Set `NET_SENTRY_JWT_SECRET`
+- `config.yaml.example` binds to `127.0.0.1` with API authentication disabled. Omitting
+  `api.auth_enabled` also leaves authentication disabled. Before exposing the dashboard beyond
+  localhost, set `api.auth_enabled: true`, configure at least one bcrypt-hashed `api_users` entry,
+  and serve it over HTTPS with secure cookies. Set `NET_SENTRY_JWT_SECRET`
   through your deployment's secret management to keep tokens valid across restarts. An unset or placeholder
   key falls back to one random key held only in process memory; Net Sentry never writes generated keys to
   configuration files. Tokens signed with the fallback key expire when the application restarts.
